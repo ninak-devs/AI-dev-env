@@ -1,0 +1,94 @@
+classDiagram
+  class Todo {
+    +String title
+    +Date dueDate
+    +String notes
+    +TodoStatus status
+    +validateTitle() bool
+    +markDone() void
+    +reopen() void
+  }
+
+  class Country {
+    +String isoCode
+    +String name
+    +BoundingBox boundingBox
+    +hasMapData() bool
+    +fittedViewport() BoundingBox
+  }
+
+  class Location {
+    +String name
+    +double latitude
+    +double longitude
+    +LocationCategory category
+    +String notes
+    +validateName() bool
+    +roundToSixDecimals() void
+  }
+
+  class Trip {
+    +String name
+    +Date startDate
+    +Date endDate
+    +TripType type
+    +String notes
+    +validateDates() bool
+    +addStop(Location) void
+    +reorderStop(int, int) void
+    +removeStop(TripStop) void
+  }
+
+  class TripStop {
+    +int orderIndex
+    +String note
+    +moveUp() void
+    +moveDown() void
+  }
+
+  class BackupFile {
+    +int schemaVersion
+    +DateTime exportedAt
+    +export() BackupFile
+    +import(BackupFile) void
+  }
+
+  class GeocodingResult {
+    +String displayName
+    +String shortAddress
+    +double latitude
+    +double longitude
+  }
+
+  class TodoStatus {
+    <<enumeration>>
+    Open
+    Done
+  }
+
+  class TripType {
+    <<enumeration>>
+    Day
+    Weekend
+  }
+
+  class LocationCategory {
+    <<enumeration>>
+    Sight
+    Food
+    Housing
+    University
+    Other
+  }
+
+  Todo "0..*" --> "1" TodoStatus : has status
+  Country "1" --> "0..*" Location : contains
+  Location "1" --> "0..*" TripStop : is referenced by
+  Trip "1" --> "1..*" TripStop : consists of
+  Trip "0..*" --> "1" Country : planned in
+  Trip "1" --> "1" TripType : classified as
+  Location "1" --> "1" LocationCategory : classified as
+  BackupFile "1" --> "0..*" Todo : snapshots
+  BackupFile "1" --> "0..*" Location : snapshots
+  BackupFile "1" --> "0..*" Trip : snapshots
+  GeocodingResult "0..*" --> "0..1" Location : seeds

@@ -1,0 +1,84 @@
+sequenceDiagram
+  actor User
+  participant CLI as CommandParser
+  participant Val as InputValidator
+  participant Svc as TaskService
+  participant Repo as TaskRepository
+  participant DB as SQLiteDatabase
+
+  Note over User,DB: Flow 1 - create a task (validation strictly before persistence)
+  User->>CLI: todo add "Buy milk" --priority high --tags shopping,home --due 2024-06-01
+  CLI->>Val: validate(title, priority, tags, dueDate)
+  alt title blank, priority not in {low,medium,high}, or dueDate not ISO-8601
+    Val-->>CLI: ValidationError
+    CLI-->>User: stderr single-line error, exit code 1
+  else input valid
+    Val-->>CLI: ok
+    CLI->>Svc: createTask(title, priority, tags, dueDate)
+    Svc->>Repo: insert(Task)
+    Repo->>DB: INSERT (parameterised, dueDate as ISO-8601 text or NULL)
+    DB-->>Repo: newId
+    Repo-->>Svc: Task(id, status=Open, dueDate)
+    Svc-->>CLI: Task
+    CLI-->>User: stdout "1", exit code 0
+  end
+
+  Note over User,DB: Flow 2 - search with combined filters
+  User->>CLI: todo search milk --priority high --status open
+  CLI->>Val: validate(query, filters)
+  Val-->>CLI: ok
+  CLI->>Svc: search(SearchCriteria)
+  Svc->>Repo: search(criteria)
+  Repo->>DB: SELECT ... WHERE (title LIKE ? OR tag LIKE ?) AND priority = ? AND status = ? (parameterised)
+  DB-->>Repo: rows
+  alt zero rows
+    Repo-->>Svc: empty list
+    Svc-->>CLI: empty list
+    CLI-->>User: stdout "No tasks found", exit code 0
+  else one or more rows
+    Repo-->>Svc: List<Task>
+    Svc-->>CLI: List<Task>
+    CLI-->>User: stdout one line per task, exit code 0
+  end
+
+  Note over User,DB: Flow 3 - permanent delete with confirmation
+  User->>CLI: todo delete 1
+  CLI->>Val: validateId(1)
+  Val-->>CLI: ok
+  CLI->>Svc: findById(1)
+  Svc->>Repo: findById(1)
+  Repo->>DB: SELECT ... WHERE id = ? (parameterised)
+  DB-->>Repo: row
+  alt task not found
+    Repo-->>Svc: null
+    Svc-->>CLI: NotFound
+    CLI-->>User: stderr "task 1 not found", exit code 1
+  else task found
+    CLI-->>User: prompt "Delete task 1 permanently? [y/N]"
+    User->>CLI: yes
+    CLI->>Svc: deletePermanently(1)
+    Svc->>Repo: deleteById(1)
+    Repo->>DB: DELETE FROM task WHERE id = ? (no soft-delete column)
+    DB-->>Repo: 1 row removed
+    Repo-->>Svc: ok
+    Svc-->>CLI: ok
+    CLI-->>User: stdout "deleted", exit code 0
+  end
+
+  Note over User,DB: Flow 4 - list overdue tasks (derived, no stored flag)
+  User->>CLI: todo list --overdue
+  CLI->>Val: validate(filters)
+  Val-->>CLI: ok
+  CLI->>Svc: listOverdue(today)
+  Svc->>Repo: findOverdue(today)
+  Repo->>DB: SELECT ... WHERE dueDate IS NOT NULL AND dueDate < ? AND status = 'Open' (parameterised)
+  DB-->>Repo: rows
+  alt zero rows
+    Repo-->>Svc: empty list
+    Svc-->>CLI: empty list
+    CLI-->>User: stdout "No tasks found", exit code 0
+  else one or more rows
+    Repo-->>Svc: List<Task>
+    Svc-->>CLI: List<Task>
+    CLI-->>User: stdout one line per task with due date and OVERDUE marker, exit code 0
+  end

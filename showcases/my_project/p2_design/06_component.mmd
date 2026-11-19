@@ -1,0 +1,47 @@
+flowchart LR
+  subgraph Device["Exchange Semester Planner (on device)"]
+    TodoUI["<<component>>\nTodoUI"]
+    MapUI["<<component>>\nMapUI"]
+    TripUI["<<component>>\nTripUI"]
+    TodoManager["<<component>>\nTodoManager"]
+    LocationManager["<<component>>\nLocationManager"]
+    TripPlanner["<<component>>\nTripPlanner"]
+    CountryCatalog["<<component>>\nCountryCatalog"]
+    Persistence["<<component>>\nPersistenceService"]
+    BackupService["<<component>>\nBackupService"]
+    ErrorPresenter["<<component>>\nErrorPresenter"]
+    TileAdapter["<<component>>\nTileAdapter"]
+    GeocodingAdapter["<<component>>\nGeocodingAdapter"]
+    ITodoService(["<<interface>>\nITodoService"])
+    ILocationService(["<<interface>>\nILocationService"])
+    ITripService(["<<interface>>\nITripService"])
+    IRepository(["<<interface>>\nIRepository"])
+    ITileSource(["<<interface>>\nITileSource"])
+    IGeocodingSource(["<<interface>>\nIGeocodingSource"])
+  end
+
+  OSM(["OpenStreetMap Tile Server"])
+  Nominatim(["Nominatim Service"])
+
+  TodoManager -.->|"<<provides>>"| ITodoService
+  TodoUI -.->|"<<use>>"| ITodoService
+  LocationManager -.->|"<<provides>>"| ILocationService
+  MapUI -.->|"<<use>>"| ILocationService
+  TripPlanner -.->|"<<provides>>"| ITripService
+  TripUI -.->|"<<use>>"| ITripService
+  Persistence -.->|"<<provides>>"| IRepository
+  TodoManager -.->|"<<use>>"| IRepository
+  LocationManager -.->|"<<use>>"| IRepository
+  TripPlanner -.->|"<<use>>"| IRepository
+  CountryCatalog -.->|"<<use>>"| IRepository
+  BackupService -.->|"<<use>>"| IRepository
+  TileAdapter -.->|"<<provides>>"| ITileSource
+  MapUI -.->|"<<use>>"| ITileSource
+  GeocodingAdapter -.->|"<<provides>>"| IGeocodingSource
+  LocationManager -.->|"<<use>>"| IGeocodingSource
+  TileAdapter -.->|"<<use>>"| OSM
+  GeocodingAdapter -.->|"<<use>>"| Nominatim
+  TodoUI -.->|"<<use>>"| ErrorPresenter
+  MapUI -.->|"<<use>>"| ErrorPresenter
+  TripUI -.->|"<<use>>"| ErrorPresenter
+  BackupService -.->|"<<use>>"| ErrorPresenter

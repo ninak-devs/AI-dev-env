@@ -1,0 +1,33 @@
+flowchart LR
+  ActorStaff(["Staff Member"])
+  ActorOps(["Operations Engineer"])
+  subgraph SystemBoundary["Room Booking System"]
+    UC1(["Create Staff Member"])
+    UC2(["View Staff Members"])
+    UC3(["Create Room"])
+    UC4(["View Rooms"])
+    UC5(["Create Hourly Booking"])
+    UC6(["Query Bookings"])
+    UC7(["Cancel Booking"])
+    UC8(["Validate Booking Request"])
+    UC9(["Enforce Slot Uniqueness"])
+    UC10(["Persist Booking Data"])
+    UC11(["View API Documentation"])
+    UC12(["Deploy as Docker Container"])
+  end
+  ActorStaff --> UC1
+  ActorStaff --> UC2
+  ActorStaff --> UC3
+  ActorStaff --> UC4
+  ActorStaff --> UC5
+  ActorStaff --> UC6
+  ActorStaff --> UC7
+  ActorStaff --> UC11
+  ActorOps --> UC12
+  UC5 -.->|"<<include>>"| UC8
+  UC5 -.->|"<<include>>"| UC9
+  UC5 -.->|"<<include>>"| UC10
+  UC7 -.->|"<<include>>"| UC10
+  UC1 -.->|"<<include>>"| UC10
+  UC3 -.->|"<<include>>"| UC10
+  UC9 -.->|"<<extend>>"| UC5

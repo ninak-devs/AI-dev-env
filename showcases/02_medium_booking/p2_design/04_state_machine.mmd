@@ -1,0 +1,5 @@
+stateDiagram-v2
+  [*] --> Confirmed : POST /bookings [body valid AND hour-aligned AND room and staff exist AND slot free in DB]
+  Confirmed --> Cancelled : DELETE /bookings/{id} [booking exists]
+  Cancelled --> [*] : row deleted, slot freed
+  Confirmed --> [*] : slot_end reached [record retained for history]

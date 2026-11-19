@@ -1,0 +1,19 @@
+flowchart TB
+  subgraph Client["<<device>> Staff Workstation"]
+    Browser["<<artifact>>\nHTTP client / browser using /docs UI"]
+  end
+  subgraph DockerHost["<<device>> Docker Host (1 vCPU, 1 GB RAM)"]
+    subgraph Compose["<<executionEnvironment>> docker compose project"]
+      subgraph Container["<<executionEnvironment>> booking-api container (pinned python:3.12-slim)"]
+        Uvicorn["<<artifact>>\nuvicorn app.main:app on port 8000"]
+        AppCode["<<artifact>>\nFastAPI application + SQLite driver"]
+      end
+      Volume[("<<artifact>>\nHost dir / named volume mounted at /app/data")]
+      DbFile["<<artifact>>\nbookings.db (staff, rooms, bookings)"]
+    end
+  end
+  Browser -->|"HTTP: JSON requests and responses (staff email, room, slot_start)"| Uvicorn
+  Uvicorn --> AppCode
+  AppCode -->|"file I/O: parameterised SQL reads and writes of staff, rooms, bookings"| DbFile
+  Volume -->|"host filesystem mount: single SQLite file survives container recreation"| DbFile
+  AppCode -->|"HTTP: GET /health 200 for compose healthcheck"| Compose

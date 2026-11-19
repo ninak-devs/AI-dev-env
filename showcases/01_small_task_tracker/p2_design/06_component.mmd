@@ -1,0 +1,21 @@
+flowchart LR
+    CliParser["<<component>>\nCliParser"]
+    Validator["<<component>>\nValidator"]
+    CommandHandler["<<component>>\nCommandHandler"]
+    ErrorReporter["<<component>>\nErrorReporter"]
+    TaskStore["<<component>>\nTaskStore"]
+    SearchQueryBuilder["<<component>>\nSearchQueryBuilder"]
+    SqliteAdapter["<<component>>\nSqliteAdapter"]
+    SchemaManager["<<component>>\nSchemaManager"]
+    Port["<<interface>>\nTaskStorePort"]
+    DB[("todo.db")]
+
+    CliParser -.->|"<<use>>"| Validator
+    CliParser -.->|"<<use>>"| CommandHandler
+    CliParser -.->|"<<use>>"| ErrorReporter
+    CommandHandler -.->|"<<use>>"| Port
+    TaskStore -.->|"<<implement>>"| Port
+    TaskStore -.->|"<<use>>"| SearchQueryBuilder
+    TaskStore -.->|"<<use>>"| SqliteAdapter
+    SqliteAdapter -.->|"<<use>>"| SchemaManager
+    SqliteAdapter -->|"sqlite3 API: parameter-bound SQL statements"| DB

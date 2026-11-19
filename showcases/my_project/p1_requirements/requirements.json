@@ -1,0 +1,284 @@
+{
+  "raw_prompt": "I want to build an app, that helps me plan my exchange semester. It should have an todo list where the user can write what you need to do, then there should be a function where you can select any country and then you see a map of that country and there you can select and save locations you want to go and then you can plan day and weekend trips from there",
+  "is_ambiguous": false,
+  "clarification_questions": [
+    {
+      "id": "Q1",
+      "category": "Scope",
+      "question": "Is the app intended for a single user on a single device, or must multiple users each have their own account and data set?",
+      "answer": "single user on a single device"
+    },
+    {
+      "id": "Q2",
+      "category": "Data Persistence",
+      "question": "Where must todos, saved locations and trips be stored, and must they survive app reinstallation and be available on a second device?",
+      "answer": "make a database for that, yes and if possible yes."
+    },
+    {
+      "id": "Q3",
+      "category": "Ambiguity",
+      "question": "Which map source provides the country map and the location search, and must the map work without an internet connection?",
+      "answer": "think of something, and no, it can require internet connection if needed"
+    },
+    {
+      "id": "Q4",
+      "category": "Error Handling",
+      "question": "What should the app do when a country has no map data available, a location search returns no result, or the map service cannot be reached?",
+      "answer": "then say, sorry for this country there is no map available, this location was not found - try a different one, if the map cant be reached say that we are sorry there has been a problem with the map, its not you, try again later."
+    },
+    {
+      "id": "Q5",
+      "category": "Privacy",
+      "question": "May saved locations, trip plans or todo texts be transmitted to any external service, and if so which data and for what purpose?",
+      "answer": null
+    }
+  ],
+  "user_requirements": [
+    "UR-1: The user must be able to keep a todo list of everything that needs to be done for the exchange semester.",
+    "UR-2: The user must be able to select any country and see a map of that country.",
+    "UR-3: The user must be able to select locations on the country map and save them for later.",
+    "UR-4: The user must be able to plan day trips and weekend trips based on the saved locations.",
+    "UR-5: Todos, saved locations and trips must be stored in a database, survive app restarts and reinstallation, and be transferable to a second device where possible.",
+    "UR-6: The app must respond to missing map data, unsuccessful location searches and unreachable map services with clear, friendly messages."
+  ],
+  "system_requirements": [
+    {
+      "id": "REQ-1.1",
+      "user_requirement_ref": "UR-1",
+      "title": "Create a todo",
+      "specification": "The app provides a todo list screen with an 'Add todo' action. A todo consists of a mandatory title (1-200 characters), an optional due date, optional notes (max 2000 characters) and a completion status that defaults to 'open'. Saving a todo with a valid title stores it in the local database and shows it in the list immediately.",
+      "acceptance_criteria": [
+        "Adding a todo with title 'Apply for visa' and no other fields creates an open todo visible at the top of the list.",
+        "Saving a todo with an empty or whitespace-only title is rejected and an inline message 'Please enter a title' is shown; no record is created.",
+        "A title of 201 characters is rejected with an inline length message; a title of 200 characters is accepted.",
+        "The created todo is still present after closing and reopening the app."
+      ]
+    },
+    {
+      "id": "REQ-1.2",
+      "user_requirement_ref": "UR-1",
+      "title": "Edit, complete and delete todos",
+      "specification": "Each todo can be edited (title, due date, notes), marked as done or reopened, and deleted. Deleting requires a confirmation dialog. All changes are written to the local database immediately.",
+      "acceptance_criteria": [
+        "Tapping the checkbox of an open todo marks it done and the change persists after an app restart.",
+        "Editing a todo's due date updates the displayed date without creating a duplicate entry.",
+        "Deleting a todo shows a confirmation dialog; confirming removes it from the list and the database, cancelling keeps it.",
+        "Reopening a done todo sets its status back to open."
+      ]
+    },
+    {
+      "id": "REQ-1.3",
+      "user_requirement_ref": "UR-1",
+      "title": "Filter and sort todos",
+      "specification": "The todo list can be filtered by status (All / Open / Done) and sorted by due date ascending (todos without a due date last) or by creation date. The selected filter and sort persist for the session.",
+      "acceptance_criteria": [
+        "With three open and two done todos, selecting 'Open' shows exactly the three open todos.",
+        "Sorting by due date places the earliest due date first and undated todos after all dated todos.",
+        "Switching the filter does not modify any todo data."
+      ]
+    },
+    {
+      "id": "REQ-2.1",
+      "user_requirement_ref": "UR-2",
+      "title": "Select a country",
+      "specification": "The app provides a country selection screen listing all ISO 3166-1 countries in a searchable list. Typing in the search field filters the list case-insensitively by country name. Selecting a country opens its map view.",
+      "acceptance_criteria": [
+        "The list contains all 249 ISO 3166-1 entries.",
+        "Typing 'port' filters the list to Portugal (and any other matching country names) within 300 ms.",
+        "Selecting 'Japan' opens the map view for Japan.",
+        "The last selected country is remembered and preselected on the next app start."
+      ]
+    },
+    {
+      "id": "REQ-2.2",
+      "user_requirement_ref": "UR-2",
+      "title": "Display a country map",
+      "specification": "The map view renders an interactive map using OpenStreetMap raster tiles via the Leaflet map library, with the initial viewport fitted to the selected country's bounding box. Pan and zoom are enabled. An internet connection is required for map tiles.",
+      "acceptance_criteria": [
+        "Selecting 'France' shows a map whose initial viewport contains the full territory of metropolitan France.",
+        "Pinch-zoom and drag gestures change the map zoom level and center.",
+        "With the device offline, the map area shows the map-error message defined in REQ-6.3 instead of a blank or broken view."
+      ]
+    },
+    {
+      "id": "REQ-2.3",
+      "user_requirement_ref": "UR-2",
+      "title": "Country without map data",
+      "specification": "If the selected country has no bounding box or no map tiles can be resolved for it, the app displays the message 'Sorry, for this country there is no map available.' in place of the map, with a back action to the country list.",
+      "acceptance_criteria": [
+        "Forcing a country record with an empty bounding box shows exactly the text 'Sorry, for this country there is no map available.'",
+        "The message screen offers a working 'Back' action returning to the country list.",
+        "No crash or empty white screen occurs in this case."
+      ]
+    },
+    {
+      "id": "REQ-3.1",
+      "user_requirement_ref": "UR-3",
+      "title": "Search and pick a location on the map",
+      "specification": "The map view offers a search field that geocodes free-text queries restricted to the selected country using the OpenStreetMap Nominatim service. Results are shown as a list of up to 10 entries with name and short address. Selecting a result centers the map on it and drops a temporary marker.",
+      "acceptance_criteria": [
+        "Searching 'Eiffel Tower' with France selected returns at least one result containing 'Eiffel Tower'.",
+        "Selecting a result centers the map on the returned coordinates (within 50 m) and shows a marker.",
+        "Results are limited to the selected country; searching a place outside the country returns no in-country results or the not-found message."
+      ]
+    },
+    {
+      "id": "REQ-3.2",
+      "user_requirement_ref": "UR-3",
+      "title": "Location search returns no result",
+      "specification": "When a location search returns zero results, the app displays the message 'This location was not found - try a different one.' below the search field and keeps the current map state unchanged.",
+      "acceptance_criteria": [
+        "Searching the string 'zzzzqqqxx' shows exactly the text 'This location was not found - try a different one.'",
+        "The map center, zoom level and existing markers are unchanged after a failed search.",
+        "The message disappears when a new search is started."
+      ]
+    },
+    {
+      "id": "REQ-3.3",
+      "user_requirement_ref": "UR-3",
+      "title": "Save a location",
+      "specification": "From a temporary marker the user can save the location with a mandatory name (default: the geocoding result name, editable), the coordinates (latitude/longitude rounded to 6 decimals), an optional category (e.g. Sight, Food, Housing, University, Other) and optional notes. Saved locations are stored in the local database and shown as persistent markers on the country map.",
+      "acceptance_criteria": [
+        "Saving a marker named 'Hostel' creates a record with the marker's coordinates and it appears as a persistent marker after reopening the map.",
+        "Saving with an empty name is rejected with an inline message and no record is created.",
+        "Coordinates are stored with 6-decimal precision (e.g. 48.858370, 2.294481).",
+        "The saved location survives an app restart."
+      ]
+    },
+    {
+      "id": "REQ-3.4",
+      "user_requirement_ref": "UR-3",
+      "title": "Manage saved locations",
+      "specification": "A saved-locations list per country allows viewing, editing (name, category, notes) and deleting locations. Deleting requires confirmation. Tapping a location in the list centers the map on its marker.",
+      "acceptance_criteria": [
+        "Editing a location's category updates the list and the marker popup.",
+        "Deleting a location removes its marker from the map and its row from the list after confirmation.",
+        "Tapping a list entry centers the map on that location's coordinates."
+      ]
+    },
+    {
+      "id": "REQ-4.1",
+      "user_requirement_ref": "UR-4",
+      "title": "Create a day trip",
+      "specification": "The user can create a day trip consisting of a mandatory name, a mandatory date, an ordered list of at least one saved location as stops, and optional notes. Stops are chosen from the saved locations of the currently selected country.",
+      "acceptance_criteria": [
+        "Creating a day trip 'City walk' with date 2025-03-15 and two saved stops stores it and shows it in the trip list.",
+        "Saving a day trip with zero stops is rejected with the message 'Add at least one stop'.",
+        "Saving a day trip without a date is rejected with an inline message.",
+        "The trip detail view lists the stops in the chosen order."
+      ]
+    },
+    {
+      "id": "REQ-4.2",
+      "user_requirement_ref": "UR-4",
+      "title": "Create a weekend trip",
+      "specification": "The user can create a weekend trip consisting of a mandatory name, a start date, an end date that is on or after the start date and at most 3 days after it, an ordered list of at least one saved location as stops, and optional notes.",
+      "acceptance_criteria": [
+        "A weekend trip from Friday 2025-04-04 to Sunday 2025-04-06 is accepted.",
+        "An end date before the start date is rejected with the message 'End date must be on or after the start date'.",
+        "An end date more than 3 days after the start date is rejected with a clear inline message.",
+        "A weekend trip with zero stops is rejected with 'Add at least one stop'."
+      ]
+    },
+    {
+      "id": "REQ-4.3",
+      "user_requirement_ref": "UR-4",
+      "title": "Edit, reorder and delete trips",
+      "specification": "Trips can be edited (name, dates, notes, stops), stops can be reordered by drag-and-drop or up/down controls, and trips can be deleted after confirmation. All changes persist immediately.",
+      "acceptance_criteria": [
+        "Moving stop 2 above stop 1 changes the stored order and the detail view reflects it after restart.",
+        "Deleting a trip removes it from the list and the database after confirmation.",
+        "Removing the last remaining stop from a trip is blocked with 'Add at least one stop'."
+      ]
+    },
+    {
+      "id": "REQ-4.4",
+      "user_requirement_ref": "UR-4",
+      "title": "Trip overview and map visualization",
+      "specification": "The trip list shows all trips sorted by start date ascending, each with name, date range, number of stops and type (day/weekend). The trip detail view shows the stops on a map connected by a polyline in stop order.",
+      "acceptance_criteria": [
+        "With trips on 2025-03-15 and 2025-02-01, the February trip is listed first.",
+        "The trip detail map shows one marker per stop and a polyline connecting them in order.",
+        "Each list row displays the correct type label 'Day trip' or 'Weekend trip'."
+      ]
+    },
+    {
+      "id": "REQ-5.1",
+      "user_requirement_ref": "UR-5",
+      "title": "Local database persistence",
+      "specification": "Todos, saved locations and trips are stored in a local SQLite database on the device. All writes are transactional so that an interrupted write leaves the previous consistent state. Data is retained across app restarts and app updates.",
+      "acceptance_criteria": [
+        "After force-closing and reopening the app, all previously created todos, locations and trips are present.",
+        "Simulating a write failure mid-transaction leaves the database readable with no partial record.",
+        "Updating the app to a new version preserves all existing data."
+      ]
+    },
+    {
+      "id": "REQ-5.2",
+      "user_requirement_ref": "UR-5",
+      "title": "Export and import all data",
+      "specification": "The app provides 'Export data', which writes all todos, locations and trips into a single versioned JSON file that the user can save or share, and 'Import data', which reads such a file and restores the records. Import asks for confirmation before replacing existing data.",
+      "acceptance_criteria": [
+        "Exporting produces a JSON file containing all todos, locations and trips with a schema version field.",
+        "Importing a previously exported file on a freshly installed app restores identical counts and field values for all three record types.",
+        "Importing an invalid or corrupted file shows an error message and leaves existing data unchanged.",
+        "Import requires explicit confirmation before overwriting existing data."
+      ]
+    },
+    {
+      "id": "REQ-6.1",
+      "user_requirement_ref": "UR-6",
+      "title": "Map service unreachable message",
+      "specification": "When map tiles or the geocoding service cannot be reached (network error, timeout after 10 seconds, or HTTP error), the app displays the message 'We are sorry, there has been a problem with the map. It's not you - please try again later.' The message is dismissible and a 'Retry' action re-attempts the request.",
+      "acceptance_criteria": [
+        "With the device in airplane mode, opening a country map shows exactly the specified map-problem message.",
+        "Tapping 'Retry' after restoring connectivity loads the map without restarting the app.",
+        "The app does not crash or show a raw technical error in this scenario."
+      ]
+    },
+    {
+      "id": "REQ-6.2",
+      "user_requirement_ref": "UR-6",
+      "title": "Consistent, non-blocking error presentation",
+      "specification": "All error messages defined in REQ-2.3, REQ-3.2 and REQ-6.1 are shown as non-blocking inline banners or snackbars in plain language, contain no stack traces or error codes, and can be dismissed by the user.",
+      "acceptance_criteria": [
+        "Each of the three specified messages is displayed verbatim, including punctuation.",
+        "No message contains technical terms such as 'HTTP', 'exception' or 'null'.",
+        "Every message can be dismissed and the app remains usable afterwards."
+      ]
+    }
+  ],
+  "non_functional_requirements": [
+    {
+      "id": "NFR-1",
+      "category": "Performance",
+      "constraint": "The country map view becomes interactive within 3 seconds on a 10 Mbit/s connection; any local UI action (add/edit/delete todo, location or trip) completes and is reflected on screen within 300 ms for datasets of up to 1,000 todos, 500 locations and 200 trips."
+    },
+    {
+      "id": "NFR-2",
+      "category": "Availability",
+      "constraint": "Todos, saved locations and trips remain fully viewable and editable without an internet connection; only map tiles and location search require connectivity, and the app must never block on network calls for longer than 10 seconds before showing the map-problem message."
+    },
+    {
+      "id": "NFR-3",
+      "category": "Security",
+      "constraint": "All user data is stored only in the on-device SQLite database with no user accounts and no server-side storage; the only outbound network requests are map tile requests to the OpenStreetMap tile server and geocoding queries to Nominatim, and no credentials or secrets are embedded in the app."
+    },
+    {
+      "id": "NFR-4",
+      "category": "Privacy/GDPR",
+      "constraint": "The app collects no analytics, telemetry or advertising identifiers; the user can delete all data at any time via a 'Delete all data' action, and the export file is written only to a user-chosen location."
+    },
+    {
+      "id": "NFR-5",
+      "category": "Usability",
+      "constraint": "Every core task (add todo, select country, save location, create trip) is reachable in at most 3 taps from the home screen, and all user-facing messages are written in plain language at a maximum B1 reading level."
+    },
+    {
+      "id": "NFR-6",
+      "category": "Availability",
+      "constraint": "The app must not lose committed data on crash or forced termination: 100% of successfully saved records must be present after restart in a 100-iteration crash-recovery test."
+    }
+  ],
+  "is_approved": true
+}

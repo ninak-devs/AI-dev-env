@@ -1,0 +1,20 @@
+flowchart TB
+    User(("User"))
+    subgraph UserMachine["<<device>>\nUser Laptop (offline)"]
+        subgraph CliRuntime["<<executionEnvironment>>\nCLI Process - Python 3 interpreter"]
+            ArtCli["<<artifact>>\ntodo-cli"]
+            ArtSqliteLib["<<artifact>>\nsqlite3 stdlib module"]
+        end
+        subgraph LocalFs["<<executionEnvironment>>\nLocal Filesystem"]
+            ArtDb[("<<artifact>>\ntodo.db")]
+            ArtEnv["<<artifact>>\nTODO_DB_PATH environment variable"]
+        end
+    end
+    NoNet["<<device>>\nNo remote node / no external service (by design)"]
+
+    User -->|"CLI args: command, title, tags, query"| ArtCli
+    ArtCli -->|"stdout/stderr: task lines or single-line error, exit code 0/2/3"| User
+    ArtCli -->|"in-process call: SQL string plus bound parameter values"| ArtSqliteLib
+    ArtSqliteLib -->|"file I/O (POSIX 0600): committed SQLite pages"| ArtDb
+    ArtEnv -->|"plain path string at startup"| ArtCli
+    ArtCli -.->|"none: zero outbound requests, no task content ever leaves the machine"| NoNet

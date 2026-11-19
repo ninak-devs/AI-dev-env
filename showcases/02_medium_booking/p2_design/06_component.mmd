@@ -1,0 +1,28 @@
+flowchart LR
+  subgraph Svc["booking-api service"]
+    Router["<<component>>\nHTTP Router (FastAPI)"]
+    Schema["<<component>>\nPydantic Schemas"]
+    BookingSvc["<<component>>\nBooking Service"]
+    ConflictGuard["<<component>>\nConflict Guard"]
+    Repo["<<component>>\nRepository Layer"]
+    Adapter["<<component>>\nSQLite Adapter"]
+    Config["<<component>>\nConfig (DATABASE_URL)"]
+    Docs["<<component>>\nOpenAPI Docs (/docs, /openapi.json)"]
+    Health["<<component>>\nHealth Check (/health)"]
+  end
+  IApi(["<<interface>>\nIBookingAPI"])
+  IStore(["<<interface>>\nIBookingStore"])
+  DbFile[("<<artifact>>\nbookings.db file")]
+  Router -.->|"<<provide>>"| IApi
+  Repo -.->|"<<provide>>"| IStore
+  Router -.->|"<<use>>"| Schema
+  Router -.->|"<<use>>"| BookingSvc
+  Router -.->|"<<use>>"| Docs
+  Router -.->|"<<use>>"| Health
+  BookingSvc -.->|"<<use>>"| ConflictGuard
+  BookingSvc -.->|"<<use>>"| Repo
+  ConflictGuard -.->|"<<use>>"| Repo
+  Repo -.->|"<<use>>"| Adapter
+  Adapter -.->|"<<use>>"| DbFile
+  BookingSvc -.->|"<<use>>"| Config
+  Adapter -.->|"<<use>>"| Config

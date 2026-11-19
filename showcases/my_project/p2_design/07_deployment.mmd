@@ -1,0 +1,23 @@
+flowchart TB
+  subgraph Phone["<<device>>\nUser Smartphone"]
+    subgraph Runtime["<<executionEnvironment>>\nApp Runtime"]
+      App["<<artifact>>\nexchange_planner.apk"]
+      DB["<<artifact>>\nplanner.db (SQLite)"]
+      Export["<<artifact>>\nexport_YYYYMMDD.json"]
+    end
+    Storage["<<executionEnvironment>>\nUser-chosen storage or share target"]
+  end
+
+  subgraph TileHost["<<device>>\nOpenStreetMap Tile Server"]
+    TileSvc["<<artifact>>\ntile.openstreetmap.org"]
+  end
+
+  subgraph GeoHost["<<device>>\nNominatim Server"]
+    GeoSvc["<<artifact>>\nnominatim.openstreetmap.org"]
+  end
+
+  App -->|"local file I/O: SQLite transactions with todos, locations and trips"| DB
+  App -->|"HTTPS: raster tile requests z/x/y, no PII"| TileSvc
+  App -->|"HTTPS: JSON geocoding query with place text and country code, no user id"| GeoSvc
+  App -->|"file write: versioned JSON export containing all user data"| Export
+  Export -->|"user-initiated share or copy: JSON file"| Storage

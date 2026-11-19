@@ -1,0 +1,57 @@
+sequenceDiagram
+  actor User
+  participant MapView
+  participant GeocodingAdapter
+  participant Nominatim as Nominatim Service
+  participant LocationRepository
+  participant Database as SQLite Database
+  participant TripPlanner
+  participant TripRepository
+
+  User->>MapView: enter search text 'Eiffel Tower'
+  MapView->>MapView: validate query is not empty
+  alt query empty
+    MapView-->>User: inline message 'Please enter a search text'
+  else query valid
+    MapView->>GeocodingAdapter: searchInCountry(query, countryIso)
+    GeocodingAdapter->>Nominatim: GET /search?q=...&countrycodes=FR over HTTPS, no user id
+    alt results returned
+      Nominatim-->>GeocodingAdapter: 200 JSON list, max 10 entries
+      GeocodingAdapter-->>MapView: List of GeocodingResult
+      MapView->>MapView: center map and drop temporary marker
+      MapView-->>User: show result list and marker
+    else zero results
+      Nominatim-->>GeocodingAdapter: 200 empty list
+      GeocodingAdapter-->>MapView: empty list
+      MapView-->>User: 'This location was not found - try a different one.'
+    else network error or timeout after 10 s
+      Nominatim-->>GeocodingAdapter: error or timeout
+      GeocodingAdapter-->>MapView: MapServiceUnavailable
+      MapView-->>User: 'We are sorry, there has been a problem with the map. It is not you - please try again later.'
+    end
+  end
+
+  User->>MapView: tap Save location and enter name 'Hostel'
+  MapView->>MapView: validate name is not empty
+  alt name empty
+    MapView-->>User: inline message 'Please enter a name'
+  else name valid
+    MapView->>LocationRepository: saveLocation(name, lat, lon, category, notes)
+    LocationRepository->>LocationRepository: round coordinates to 6 decimals
+    LocationRepository->>Database: INSERT location inside transaction
+    Database-->>LocationRepository: commit ok
+    LocationRepository-->>MapView: Location
+    MapView-->>User: persistent marker shown on country map
+  end
+
+  User->>TripPlanner: create day trip 'City walk' with 2 stops
+  TripPlanner->>TripPlanner: validate name, date and stops >= 1
+  alt validation fails
+    TripPlanner-->>User: inline message 'Add at least one stop' or date error
+  else validation ok
+    TripPlanner->>TripRepository: saveTrip(trip, orderedStops)
+    TripRepository->>Database: INSERT trip and trip_stop rows inside transaction
+    Database-->>TripRepository: commit ok
+    TripRepository-->>TripPlanner: Trip
+    TripPlanner-->>User: trip listed sorted by start date
+  end

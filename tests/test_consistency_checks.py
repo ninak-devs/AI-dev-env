@@ -1,0 +1,111 @@
+"""Tests for the deterministic design checks (no LLM required)."""
+
+from src.agents.p2_p3_design.agent import DesignAgent
+from src.core.state import ArchitecturalDecision, UMLDiagrams
+
+
+def _good_design() -> UMLDiagrams:
+    return UMLDiagrams(
+        use_case_diagram=(
+            "flowchart LR\n"
+            "  Dev([Developer])\n"
+            '  subgraph SystemBoundary["Task Tracker"]\n'
+            '    UC1(["Create Task"])\n'
+            '    UC2(["Find Task"])\n'
+            "  end\n"
+            "  Dev --> UC1\n"
+            "  Dev --> UC2\n"
+        ),
+        activity_diagram=(
+            "flowchart TD\n"
+            '  subgraph User["User"]\n'
+            "    A[Enter task] --> B{Valid?}\n"
+            "  end\n"
+            "  B -->|yes| C[Save]\n"
+            "  B -->|no| D[Show error]\n"
+        ),
+        class_diagram=(
+            "classDiagram\n"
+            "  class Task {\n"
+            "    +id String\n"
+            "    +status Status\n"
+            "  }\n"
+            "  class Status {\n"
+            "    <<enumeration>>\n"
+            "    Open\n"
+            "    Done\n"
+            "  }\n"
+            '  Task "1" --> "1" Status\n'
+        ),
+        state_machine_diagram=(
+            "stateDiagram-v2\n"
+            "  [*] --> Open\n"
+            "  Open --> Done: complete\n"
+            "  Done --> [*]\n"
+        ),
+        sequence_diagram=(
+            "sequenceDiagram\n"
+            "  Dev->>Task: create()\n"
+            "  Task-->>Dev: created\n"
+        ),
+        component_diagram=('flowchart LR\n  A["<<component>>\\nTaskService"]\n'),
+        deployment_diagram=(
+            "flowchart TB\n"
+            '  subgraph Host["<<device>> Laptop"]\n'
+            '    Art["<<artifact>>\\napp.py"]\n'
+            "  end\n"
+            '  Dev -->|"CLI: task data"| Art\n'
+        ),
+        architectural_decisions=[
+            ArchitecturalDecision(
+                id="AD-1",
+                title="Local only",
+                decision="No external services",
+                rationale="Privacy NFR forbids sending task data outbound.",
+            )
+        ],
+    )
+
+
+def test_empty_design_reports_all_missing_diagrams():
+    issues = DesignAgent.run_programmatic_consistency_checks(UMLDiagrams())
+    assert any("Use Case Diagram is missing" in issue for issue in issues)
+    assert any("No architectural decisions" in issue for issue in issues)
+
+
+def test_well_formed_design_has_no_issues():
+    issues = DesignAgent.run_programmatic_consistency_checks(_good_design())
+    assert issues == []
+
+
+def test_missing_system_boundary_is_flagged():
+    design = _good_design()
+    design.use_case_diagram = "flowchart LR\n  Dev([Developer]) --> UC1([\"Create Task\"])\n"
+    issues = DesignAgent.run_programmatic_consistency_checks(design)
+    assert any("system boundary" in issue.lower() for issue in issues)
+
+
+def test_state_not_in_class_diagram_is_flagged():
+    design = _good_design()
+    design.state_machine_diagram = (
+        "stateDiagram-v2\n  [*] --> Open\n  Open --> Archived\n  Archived --> [*]\n"
+    )
+    issues = DesignAgent.run_programmatic_consistency_checks(design)
+    assert any("Archived" in issue and "Rule 4" in issue for issue in issues)
+
+
+def test_unlabelled_activity_branches_are_flagged():
+    design = _good_design()
+    design.activity_diagram = (
+        "flowchart TD\n  subgraph User[\"User\"]\n    A --> B{ok?}\n  end\n"
+    )
+    issues = DesignAgent.run_programmatic_consistency_checks(design)
+    assert any("labelled decision branches" in issue for issue in issues)
+
+
+def test_clean_and_check_merges_llm_audit_and_marks_inconsistent():
+    design = UMLDiagrams()
+    cleaned = DesignAgent()._clean_and_check(design)
+    assert cleaned.consistency_check is not None
+    assert cleaned.consistency_check.is_consistent is False
+    assert cleaned.consistency_check.issues_found

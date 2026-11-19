@@ -1,0 +1,44 @@
+flowchart LR
+  User(["User"])
+  DB(["SQLite Database\n(local file, external system)"])
+  subgraph SystemBoundary["Local To-Do CLI"]
+    UC1(["Create Task"])
+    UC2(["List Tasks"])
+    UC3(["Edit Task"])
+    UC4(["Mark Task Complete"])
+    UC5(["Reopen Task"])
+    UC6(["Delete Task Permanently"])
+    UC7(["Search Tasks"])
+    UC8(["Validate Input"])
+    UC9(["Persist Task Data"])
+    UC10(["Confirm Deletion"])
+    UC11(["Report No Matches"])
+    UC12(["Show Help"])
+    UC13(["List Overdue Tasks"])
+  end
+  User --> UC1
+  User --> UC2
+  User --> UC3
+  User --> UC4
+  User --> UC5
+  User --> UC6
+  User --> UC7
+  User --> UC12
+  User --> UC13
+  UC1 -.->|"<<include>>"| UC8
+  UC3 -.->|"<<include>>"| UC8
+  UC4 -.->|"<<include>>"| UC8
+  UC6 -.->|"<<include>>"| UC8
+  UC13 -.->|"<<include>>"| UC8
+  UC1 -.->|"<<include>>"| UC9
+  UC3 -.->|"<<include>>"| UC9
+  UC4 -.->|"<<include>>"| UC9
+  UC5 -.->|"<<include>>"| UC9
+  UC6 -.->|"<<include>>"| UC9
+  UC7 -.->|"<<include>>"| UC9
+  UC13 -.->|"<<include>>"| UC9
+  UC6 -.->|"<<include>>"| UC10
+  UC7 -.->|"<<extend>>"| UC11
+  UC2 -.->|"<<extend>>"| UC11
+  UC13 -.->|"<<extend>>"| UC11
+  UC9 --> DB

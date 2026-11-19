@@ -1,0 +1,64 @@
+flowchart TD
+    Start([Start]) --> A1
+    subgraph LUser["User"]
+        A1["Invoke todo command with arguments"]
+        A2["Read stdout/stderr and exit code"]
+    end
+    subgraph LCli["CLI Application"]
+        A3["Parse command, options and arguments"]
+        D1{"Arguments valid?"}
+        A4["Print single-line error naming argument to stderr"]
+        D2{"Database opened and schema ready?"}
+        A5["Print single-line storage error naming DB path to stderr"]
+        A13["Print usage, options and exit codes 0/2/3"]
+        D3{"Command type?"}
+        A6["Begin single SQLite transaction"]
+        D4{"Target task exists (always true for add)?"}
+        A7["Print 'unknown task id' to stderr"]
+        A5b["Print single-line storage error naming DB path to stderr"]
+        D6{"Write error?"}
+        A8["Commit transaction"]
+        A12["Print confirmation or new task id to stdout"]
+        D5{"Any matching tasks?"}
+        A9["Print task lines ordered by created_at ascending"]
+        A10["Print 'No tasks found.' to stdout"]
+        A11["Print 'No matching tasks found.' to stdout"]
+    end
+    subgraph LDb["SQLite Storage"]
+        B1["Open DB file at TODO_DB_PATH (create + schema if absent, mode 0600)"]
+        B2["Execute parameter-bound INSERT/UPDATE/DELETE"]
+        B3["Rollback transaction"]
+        B4["Execute parameter-bound SELECT"]
+    end
+    A1 --> A3
+    A3 --> D1
+    D1 -->|no| A4
+    A4 --> E2([End: exit code 2, no DB write])
+    D1 -->|yes| D2
+    D2 -->|no| A5
+    A5 --> E3([End: exit code 3])
+    D2 -->|yes| D3
+    D3 -->|"--help"| A13
+    A13 --> E0a([End: exit code 0])
+    D3 -->|"add / update / done / reopen / delete"| A6
+    A6 --> D4
+    D4 -->|no| B3
+    B3 --> A7
+    A7 --> E2b([End: exit code 2, nothing committed])
+    D4 -->|yes| B2
+    B2 --> D6
+    D6 -->|yes| B3b["Rollback transaction"]
+    B3b --> A5b
+    A5b --> E3b([End: exit code 3])
+    D6 -->|no| A8
+    A8 --> A12
+    A12 --> A2
+    D3 -->|"list / search"| B4
+    B4 --> D5
+    D5 -->|"no (command is list)"| A10
+    D5 -->|"no (command is search)"| A11
+    D5 -->|yes| A9
+    A10 --> A2
+    A11 --> A2
+    A9 --> A2
+    A2 --> E0([End: exit code 0])

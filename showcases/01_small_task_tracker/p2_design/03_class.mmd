@@ -1,0 +1,54 @@
+classDiagram
+    class Task {
+        +int id
+        +String title
+        +TaskState state
+        +String createdAt
+        +String completedAt
+        +complete() void
+        +reopen() void
+        +rename(String title) void
+        +replaceTags(List~String~ tags) void
+        +isValidTitle(String title) boolean
+    }
+    class Tag {
+        +String name
+        +normalise(String raw) String
+        +isValid(String raw) boolean
+    }
+    class TaskTag {
+        +int taskId
+        +String tag
+        +normalise() String
+    }
+    class TaskRepository {
+        +String dbPath
+        +insert(Task task) int
+        +findById(int id) Task
+        +findAll(TaskState stateFilter) List~Task~
+        +search(SearchCriteria criteria) List~Task~
+        +delete(int id) boolean
+    }
+    class SearchCriteria {
+        +String titleSubstring
+        +List~String~ tags
+        +TaskState stateFilter
+        +matches(Task task) boolean
+    }
+    class DatabaseSchema {
+        +String dbPath
+        +ensureCreated() void
+        +applyPermissions() void
+    }
+    class TaskState {
+        <<enumeration>>
+        open
+        done
+    }
+    Task "1" --> "1" TaskState : has status
+    Task "1" --> "0..*" TaskTag : owns tag associations
+    TaskTag "0..*" --> "1" Tag : references tag
+    TaskRepository "1" --> "0..*" Task : persists
+    TaskRepository "1" --> "1" DatabaseSchema : opens
+    TaskRepository ..> "1" SearchCriteria : uses to filter
+    SearchCriteria "1" --> "0..1" TaskState : filters by

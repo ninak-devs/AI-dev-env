@@ -1,0 +1,70 @@
+flowchart TD
+  subgraph LStaff["Staff Member"]
+    S1(["Start booking"])
+    S2["Submit POST /bookings (room_id, staff_id, slot_start)"]
+    S3["Correct the request and resubmit"]
+    S4["Pick another room or another hour"]
+    S5["Receive 201 with id, slot_start and slot_end"]
+    S6(["Booking created"])
+    S7(["Start cancellation"])
+    S8["Submit DELETE /bookings/{id}"]
+    S9(["Booking cancelled"])
+    S10(["Request failed"])
+  end
+  subgraph LApi["API / Booking Service"]
+    V1["Validate JSON body with Pydantic schema"]
+    D1{"Body valid?"}
+    V2["Normalise slot_start to a UTC instant"]
+    D2{"Hour-aligned?"}
+    V3["Look up room_id and staff_id"]
+    D3{"Room and staff exist?"}
+    D6{"Database reachable?"}
+    V4["INSERT booking (UNIQUE room_id, slot_start)"]
+    D4{"UNIQUE conflict?"}
+    V5["Commit transaction and build 201 response"]
+    E422["Return 422 with JSON detail"]
+    E404["Return 404 with JSON detail"]
+    E409["Return 409 with JSON detail"]
+    E500["Rollback and return 5xx with JSON detail"]
+    C1["Delete booking row"]
+    D5{"Booking id exists?"}
+    C2["Return 204 with empty body"]
+    C3["Return 404 with JSON detail"]
+  end
+  subgraph LDb["SQLite Database"]
+    DBW[("Insert row / rollback")]
+    DBX[("Delete row")]
+  end
+  S1 --> S2
+  S2 --> V1
+  V1 --> D1
+  D1 -->|no| E422
+  D1 -->|yes| V2
+  E422 --> S3
+  S3 --> S2
+  V2 --> D2
+  D2 -->|no| E422
+  D2 -->|yes| V3
+  V3 --> D3
+  D3 -->|no| E404
+  E404 --> S3
+  D3 -->|yes| D6
+  D6 -->|no| E500
+  E500 --> S10
+  D6 -->|yes| V4
+  V4 --> DBW
+  DBW --> D4
+  D4 -->|yes| E409
+  E409 --> S4
+  S4 --> S2
+  D4 -->|no| V5
+  V5 --> S5
+  S5 --> S6
+  S7 --> S8
+  S8 --> D5
+  D5 -->|no| C3
+  C3 --> S10
+  D5 -->|yes| C1
+  C1 --> DBX
+  DBX --> C2
+  C2 --> S9

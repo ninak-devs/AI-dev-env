@@ -1,0 +1,6 @@
+stateDiagram-v2
+  [*] --> Open : createTodo() [title length 1-200]
+  Open --> Done : markDone() [todo exists]
+  Done --> Open : reopen() [todo exists]
+  Open --> [*] : delete() [user confirmed]
+  Done --> [*] : delete() [user confirmed]

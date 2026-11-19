@@ -1,0 +1,30 @@
+classDiagram
+  class Staff {
+    +int id
+    +String email
+    +create(email) Staff
+    +normaliseEmail(email) String
+  }
+  class Room {
+    +int id
+    +String name
+    +int capacity
+    +create(name, capacity) Room
+    +isValidCapacity(capacity) bool
+  }
+  class Booking {
+    +int id
+    +DateTime slotStart
+    +DateTime slotEnd
+    +reserve(room, staff, slotStart) Booking
+    +cancel() void
+    +isHourAligned(slotStart) bool
+  }
+  class BookingStatus {
+    <<enumeration>>
+    Confirmed
+    Cancelled
+  }
+  Staff "1" --> "0..*" Booking : makes
+  Room "1" --> "0..*" Booking : hosts
+  Booking "0..*" --> "1" BookingStatus : has status

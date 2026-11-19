@@ -1,0 +1,35 @@
+sequenceDiagram
+    actor User
+    participant CLI as CliCommand
+    participant Val as Validator
+    participant Repo as TaskRepository
+    participant DB as SqliteAdapter
+
+    User->>CLI: todo search buy --tag shopping
+    CLI->>Val: validate(command, options)
+    Val-->>CLI: ValidationResult
+    alt input invalid (exit code 2 path)
+        CLI-->>User: stderr single line naming offending argument
+    else input valid
+        CLI->>CLI: business rule check: title 1-200 chars, each tag <= 50 chars
+        CLI->>Repo: open(TODO_DB_PATH)
+        Repo->>DB: connect and ensureSchema()
+        alt storage unavailable (exit code 3 path)
+            DB-->>Repo: StorageError (unwritable / locked / corrupt)
+            Repo-->>CLI: StorageError
+            CLI-->>User: stderr single line naming DB path
+        else storage ready
+            loop for each --tag option
+                CLI->>CLI: normalise tag to lower case and add to SearchCriteria
+            end
+            CLI->>Repo: search(SearchCriteria)
+            Repo->>DB: SELECT ... WHERE title LIKE ? AND tag = ? (bound parameters)
+            DB-->>Repo: rows
+            Repo-->>CLI: List of Task ordered by created_at
+            alt results empty (exit code 0 path)
+                CLI-->>User: stdout: No matching tasks found.
+            else results found
+                CLI-->>User: stdout: task lines (id, state, title, tags)
+            end
+        end
+    end

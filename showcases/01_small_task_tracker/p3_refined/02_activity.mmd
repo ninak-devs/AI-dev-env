@@ -1,0 +1,35 @@
+flowchart TD
+  subgraph UserLane["User"]
+    S([Start]) --> C1["Enter subcommand and options\n(add | list | edit | done | reopen | delete | search)"]
+    C1 --> C2{"Subcommand is delete?"}
+    C2 -->|yes| C3["Confirm deletion\n(interactive y/N or --yes)"]
+    C2 -->|no| C4["Submit command"]
+    C3 --> C5{"Confirmed?"}
+    C5 -->|no| E1([End: task unchanged, exit 0])
+    C5 -->|yes| C4
+  end
+  subgraph SystemLane["CLI / System"]
+    C4 --> V1{"Input valid?\n(title non-blank, priority in {low,medium,high},\nid numeric, due date ISO-8601 or absent,\ntags well-formed)"}
+    V1 -->|no| ERR["Print single-line error to stderr\nnaming the offending value"]
+    ERR --> E2([End: exit non-zero, database unchanged])
+    V1 -->|yes| NEED{"Operation needs an existing id?\n(edit | done | reopen | delete)"}
+    NEED -->|yes| D1{"Task id exists?"}
+    D1 -->|no| ERR2["Print 'task <id> not found' to stderr"]
+    ERR2 --> E3([End: exit non-zero, database unchanged])
+    D1 -->|yes| OP{"Which operation?"}
+    NEED -->|no| OP
+    OP -->|"add / edit / done / reopen / delete"| W["Execute parameterised SQL write\n(dueDate stored as ISO-8601 date or NULL)"]
+    OP -->|"list / search"| Q["Build parameterised query\n(title/tag substring + priority/status filters, AND-combined)"]
+    OP -->|"list --overdue"| OV["Build parameterised overdue query\ndueDate IS NOT NULL AND dueDate < today\nAND status = Open"]
+  end
+  subgraph DBLane["SQLite Database"]
+    W --> DBW[("Insert / update / hard delete row")]
+    Q --> DBR[("Read matching rows")]
+    OV --> DBR
+  end
+  DBW --> OK["Print result line(s) to stdout\n(id, title, priority, tags, status, due date,\nOVERDUE marker when dueDate < today and status = Open)"]
+  DBR --> R1{"Any rows matched?"}
+  R1 -->|no| NF["Print 'No tasks found' to stdout"]
+  NF --> E4([End: exit 0])
+  R1 -->|yes| OK
+  OK --> E5([End: exit 0])
