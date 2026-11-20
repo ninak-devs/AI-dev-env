@@ -10,9 +10,9 @@
 | :--- | :--- |
 | "4 mandatory diagrams" | **7** diagrams, each a Mermaid string |
 | `use_case`, `architecture`, `items`, `is_clarified` | different field names, see section 2 |
-| "LangGraph state graph" | **does not exist**; not installed, not verified |
-| P1-P3 open | **done**: 28 tests green, showcase 1 populated |
-| Showcases 1-3 | 1 is done; **2 and 3 were empty** |
+| "LangGraph state graph" | installed and in `requirements.txt`, but **no state graph is written** yet |
+| P1-P3 open | **done**: 34 tests green, showcases 1 and 2 populated |
+| Showcases 1-3 | 1 done (P1+P2+P3); 2 done through P2; **3 still missing** |
 
 The single most important change: `src/core/state.py` was rewritten. Code that
 uses the old field names fails immediately with a `ValidationError`.
@@ -49,7 +49,7 @@ trails stay in sync.
 ### `src/core/llm.py`
 
 ```python
-LLMClient(use_cache=True, max_tokens=32000, reasoning_effort="low")
+LLMClient(use_cache=True, max_tokens=32000, reasoning_effort=None)
     .call_structured(system_prompt, user_prompt, ResponseModel,
                      use_cache=None, attempts=2) -> ResponseModel
 ```
@@ -119,33 +119,54 @@ cannot start P7 productively. Work in phases instead.
 - [ ] Save and load `ProjectState` as JSON (`exporter.save_state` already exists)
 - [ ] **Diagram side of drift detection:** parse `03_class.mmd` into classes and
   methods. This produces the comparison baseline Person 2 needs.
-- [ ] Implement review gates as a reusable function. Do **not** assume LangGraph
-  is available - it is not currently a dependency; verify before building on it.
+- [ ] Implement review gates as a reusable function.
 
 ### Phase B - once P4 runs
 
 - [ ] Code side via `ast`, compare against Phase A, set `drift_detected`
 - [ ] Offer bidirectional repair (diagram to code, or code to diagram)
 
-### Phase C - last
+### Phase C - partly done already
 
-- [ ] Streamlit two-pane UI (left: chat and gates; right: Mermaid, code, tests)
+The Streamlit app already exists at `src/ui/app.py` and covers P1-P3 end to end
+(prompt -> requirements -> approval -> design -> refinement -> export), including
+Mermaid rendering, the consistency audit, showcase loading and the cache toggle.
+Extend it rather than starting a new UI.
+
+- [x] Streamlit UI for P1-P3 (`src/ui/app.py`, run with
+  `streamlit run src/ui/app.py`)
+- [ ] P4-P6 tab (currently a placeholder) - render generated code, tests, deployment
+- [ ] P7 tab (currently a placeholder) - drift results and the maintenance log
+- [ ] Optional: two-pane layout (left: chat and gates; right: Mermaid, code, tests)
 - [ ] Secure the shell tool: workspace-only, block destructive commands
 
 ## 5. Order of work that actually unblocks people
 
 ```
 Person 2:  P4 --> P5 --> P6
-Person 3:  Phase A (parser) --> wait --> Phase B (drift) --> Phase C (UI)
-Person 1:  run showcases 2 and 3 through the P1-P3 pipeline
+Person 3:  Phase A (parser) --> wait --> Phase B (drift) --> Phase C (extend the UI)
+Person 1:  run showcase 3 through the P1-P3 pipeline; P3 refinement for showcase 2
 ```
 
 ## 6. Three things to know
 
-1. **`is_consistent: true` is not proof.** The same design scored 0 issues in P2
-   and 8 in P3 - including a sequence lifeline with no matching class and
-   delete guards that contradict each other. Do not trust the flag blindly.
+1. **`is_consistent: true` is not proof.** It is a floor, not a guarantee. The
+   deterministic checks catch structural violations, not semantic contradictions
+   between views. The committed P3 artefact for showcase 1 reports 0 issues and
+   8 *suggestions* (those are design justifications, not defects) - earlier
+   development runs did surface real contradictions, which is why the flag alone
+   should not be trusted.
 2. **`maintenance_log` and `ai_log` both exist** for backwards compatibility.
    Use `.log()` so both stay in sync.
 3. **`.llm_cache/` protects the budget.** The key covers model + prompts +
    schema, so changing a prompt costs a fresh call. Warm the cache before a demo.
+
+## 7. Before you start
+
+Read [`HANDOVER.md`](HANDOVER.md) first: cloning, setup, how to run the UI and
+CLI, and the state of each showcase. This plan assumes you have done that.
+
+One gap in the notes above, found while checking them against the code:
+
+- **There is no `load_state`.** `exporter.save_state` exists, but nothing loads
+  it back. Phase A below is still open - do not assume half of it is done.

@@ -381,9 +381,12 @@ or a hard stop behind it, and each is covered by a regression test.
 ## Known limitations
 
 - Only P1-P3 are implemented. The UI covers P1-P3; P4-P7 have placeholder tabs only.
-- `is_consistent: true` is not proof. The same design scored 0 issues in P2 and
-  8 in P3 in earlier runs - the deterministic checks catch structural problems,
-  not semantic contradictions between guards.
+- `is_consistent: true` is not proof. It is a floor, not a guarantee: the
+  deterministic checks catch structural problems, not semantic contradictions
+  between views. The committed P3 artefact for showcase 1 reports 0 issues and
+  8 *suggestions* (design justifications, not defects); earlier development runs
+  did surface real contradictions, which is why the flag alone should not be
+  trusted.
 - Diagrams are Mermaid **strings**; there is no parsed `ClassModel` yet, which is
   a prerequisite for deriving code from the design (see
   [`docs/PLAN_P2_P3.md`](docs/PLAN_P2_P3.md)).
@@ -394,6 +397,7 @@ or a hard stop behind it, and each is covered by a regression test.
 
 - [`docs/project_requirements.md`](docs/project_requirements.md) - the course brief and grading criteria C1-C7
 - [`docs/PERSON1.md`](docs/PERSON1.md) - P1-P3 scope, decisions and failure handling
+- [`docs/HANDOVER.md`](docs/HANDOVER.md) - **start here**: current state, setup from a fresh clone, how to run it, and the pitfalls
 - [`docs/PLAN_P2_P3.md`](docs/PLAN_P2_P3.md) - contracts for P4-P7 and the order of work
 - [`docs/project_plan_and_roles.md`](docs/project_plan_and_roles.md) - team split and milestones
 - [`docs/first_steps.md`](docs/first_steps.md) - historical bootstrap transcript (the source tree is authoritative where they differ)

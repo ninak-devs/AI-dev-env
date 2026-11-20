@@ -612,6 +612,11 @@ def export_left_wing_artefacts(
 
 ### Step 5: A test script to try it immediately (`test_person1.py`)
 
+> **Note:** `test_person1.py` was never committed. The script below is kept as a
+> record of the original proposal. To drive P1-P3 today, use the Streamlit app
+> (`streamlit run src/ui/app.py`) or the CLI (`python -m src.agents... --project`),
+> both described in `docs/HANDOVER.md`.
+
 So that you can test and demo your part completely independently of Person 2 and
 Person 3, create a file `test_person1.py` in the top-level folder:
 

@@ -1,4 +1,4 @@
-# Person 1 - Requirements & Architecture (P1-P3)
+1q# Person 1 - Requirements & Architecture (P1-P3)
 
 This document describes the left wing of the pipeline: turning a vague idea into
 an approved requirements document (P1) and a complete, mutually consistent UML
@@ -64,7 +64,7 @@ Nothing advances without approval (`is_approved` stays `false` until then).
 .\.venv\Scripts\python.exe -m pytest tests/ -q
 ```
 
-28 tests, none of which need an API key:
+34 tests, none of which need an API key:
 
 - `test_consistency_checks.py` - deterministic checks, including that a
   well-formed design produces *zero* false positives.
@@ -81,10 +81,10 @@ Nothing advances without approval (`is_approved` stays `false` until then).
 
 Generated from a one-sentence prompt in ~47 s:
 
-- P1: 6 user requirements, 13 system requirements, 6 NFRs, 5 clarification
+- P1: 5 user requirements, 15 system requirements, 8 NFRs, 5 clarification
   questions with answers.
 - P2: all 7 diagrams present, 5 architectural decisions, self-audit consistent
-  with 0 issues and 6 improvement suggestions.
+  with 0 issues and 5 improvement suggestions.
 
 AD-5 records explicitly that no AI service exists in this system and therefore
 no confidence guard is required - a requirement-level justification rather than
@@ -99,27 +99,31 @@ due date and make overdue tasks visible"). Two results matter:
    independent views afterwards (class, state machine, sequence, activity), and
    a sixth architectural decision was added. Propagation is real, not just a
    plausible-looking reply.
-2. **The self-audit is stricter on a second pass.** The P2 audit reported 0
-   issues. The P3 audit on the same diagrams reported 8, including a use case
-   that `<<include>>`s persistence on a read-only search path, a sequence
-   lifeline (`SQLiteDatabase`) with no matching class or component (Rule 2), and
-   delete guards that disagree between activity, sequence and state machine
-   (Rule 1). These are concrete, checkable contradictions - exactly what the
-   consistency rules are for.
+2. **The audit on the committed artefact: consistent, 0 issues, 8 suggestions,**
+   across 10 checks. The suggestions are design justifications rather than
+   defects - for example why `Overdue` is a derived condition instead of a
+   state (adding one would break Rule 4), and that `LIKE '%query%'` cannot use
+   an index but stays inside NFR-1 at 10k rows.
 
-The second finding is the honest one to report: a single self-review pass is not
-a guarantee. The deterministic checks catch structural violations; the semantic
+### What this does and does not prove
+
+The P3 artefact in `p3_refined/` is self-consistent. Earlier runs of the same
+pipeline during development did surface real contradictions - an `<<include>>`
+of persistence on a read-only search path, a sequence lifeline with no matching
+class, and delete guards that disagreed between views. None of those are present
+in the committed artefact, so do not cite them as current findings.
+
+The honest summary: a clean self-audit is evidence, not proof. Semantic
 contradictions only surfaced when the design was re-read with a specific change
-in mind. `showcases/01_small_task_tracker/p3_refined/` keeps the refined design
-so the two states can be compared.
+in mind, so treat `is_consistent: true` as a floor, not a guarantee.
 
 ## 6. Known limits
 
 - P3 propagation was verified against the real model on showcase 1, but with a
-  single change request only. Refinement on showcases 2 and 3, and chained
-  multi-step refinements, are still untested.
-- A clean self-audit is evidence, not proof. The same design scored 0 issues in
-  P2 and 8 in P3 (section 5). `is_consistent = true` is not a guarantee.
+  single change request only. Showcase 2 has P1+P2 but no P3 refinement yet;
+  showcase 3 does not exist. Chained multi-step refinements are untested.
+- A clean self-audit is evidence, not proof. `is_consistent = true` is not a
+  guarantee (section 5).
 - `reasoning_effort` defaults to `low` for demo latency. Diagram quality at
   `medium`/`high` has not been compared.
 - `src/core/state.py` was rewritten. Field names differ from the original stub
