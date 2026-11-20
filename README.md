@@ -1,4 +1,4 @@
-# AI-Assisted Software Engineering Environment
+﻿# AI-Assisted Software Engineering Environment
 
 An LLM-powered, multi-agent environment that walks a developer through the
 **whole** software engineering lifecycle - not just code generation. The
@@ -28,7 +28,7 @@ P2 (Design) and P3 (Design refinement)**, plus the shared infrastructure
 | P5 - Testing | not started (Person 2) | - |
 | P6 - Deployment | not started (Person 2) | - |
 | P7 - Maintenance / drift | not started (Person 3) | - |
-| Streamlit UI | not started (Person 3) | `src/ui/` (placeholder only) |
+| Streamlit UI | implemented (left wing) | `src/ui/app.py` |
 
 The shared state model (`src/core/state.py`) already defines the contracts for
 P4-P7 (`GeneratedCode`, `TestResult`, `DeploymentArtefacts`, `ProjectState`),
@@ -134,7 +134,7 @@ src/
   agents/
     p1_requirements/            # P1: agent.py, prompts.py
     p2_p3_design/               # P2/P3: agent.py, prompts.py, exporter.py
-  ui/                           # placeholder for the Streamlit UI (Person 3)
+  ui/                           # Streamlit wizard (left wing, runnable)
 tests/                          # 34 offline tests (no API key needed)
 scripts/
   run_showcase.py               # non-interactive run, prompt as CLI args
@@ -192,6 +192,36 @@ Check what you have left:
 
 > The key is validated lazily, at call time, so the package imports and the test
 > suite runs **without** credentials.
+
+---
+
+## How to run the UI
+
+A Streamlit wizard drives P1-P3 with the review gates intact. Start it with:
+
+```powershell
+.\.venv\Scripts\python.exe -m streamlit run src/ui/app.py
+```
+
+Then open <http://localhost:8501>. Add `--server.port 8502` to run a second
+instance.
+
+The sidebar has two controls:
+
+- **Use LLM Cache** (default ON) - reuses responses from `.llm_cache/` and costs
+  nothing. Turn it OFF for live calls during a demo.
+- **Load a showcase** - pulls an existing project from `showcases/` into the
+  session. The refined design is preferred over the initial one when both exist.
+
+Tabs follow the phases: **P1** (analyse, answer clarifications, edit and approve
+requirements), **P2** (generate the seven diagrams, rendered with Mermaid),
+**P3** (refine by feedback, run the consistency checks, export to `showcases/`).
+The last two tabs are placeholders for the right wing (P4-P6) and maintenance
+(P7).
+
+Approval is enforced: P2 refuses to generate until the requirements are
+approved, and approving with open clarification questions requires an explicit
+"accept these gaps" checkbox.
 
 ---
 
@@ -350,7 +380,7 @@ or a hard stop behind it, and each is covered by a regression test.
 
 ## Known limitations
 
-- Only P1-P3 are implemented; P4-P7 and the UI are not yet wired up.
+- Only P1-P3 are implemented. The UI covers P1-P3; P4-P7 have placeholder tabs only.
 - `is_consistent: true` is not proof. The same design scored 0 issues in P2 and
   8 in P3 in earlier runs - the deterministic checks catch structural problems,
   not semantic contradictions between guards.

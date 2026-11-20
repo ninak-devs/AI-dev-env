@@ -104,14 +104,18 @@ def render_design(design: UMLDiagrams) -> None:
 
     for field_name, label in UMLDiagrams.DIAGRAM_FIELDS.items():
         body = (getattr(design, field_name) or "").strip()
-        with st.expander(label, expanded=(field_name == "use_case_diagram")):
-            if not body:
-                st.warning("_(diagram missing)_")
-                continue
-            try:
-                st_mermaid(body, height=DIAGRAM_HEIGHT, key=f"m_{field_name}")
-            except Exception as exc:
-                st.error(f"Could not render this diagram: {exc}")
+        st.markdown(f"#### {label}")
+        if not body:
+            st.warning("_(diagram missing)_")
+            continue
+        # The chart is rendered directly, not inside an expander: the Mermaid
+        # component does not draw while its container is collapsed, which left
+        # every diagram but the use-case view showing source code only.
+        try:
+            st_mermaid(body, height=DIAGRAM_HEIGHT, key=f"m_{field_name}")
+        except Exception as exc:
+            st.error(f"Could not render this diagram: {exc}")
+        with st.expander("Show Mermaid source"):
             st.code(body, language="mermaid")
 
 
@@ -345,8 +349,19 @@ def _p3_tab() -> None:
     render_design(st.session_state.design)
 
 
+# Streamlit's status widget animates the running person (and its exercise
+# variants) in the top-right. There is no configuration option for that icon,
+# so hide the widget; the `st.spinner` calls still report progress in place.
+_HIDE_STATUS_WIDGET = """
+<style>
+    [data-testid="stStatusWidget"] {display: none;}
+</style>
+"""
+
+
 def main() -> None:
     st.set_page_config(page_title="AI SE Environment", layout="wide")
+    st.markdown(_HIDE_STATUS_WIDGET, unsafe_allow_html=True)
     _init_state()
     render_sidebar(list_showcases())
     _apply_pending_load()
