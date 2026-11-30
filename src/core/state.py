@@ -142,11 +142,77 @@ class UMLDiagrams(BaseModel):
 
 
 # ---------------------------------------------------------------------------
+# P4 - Code generation: a structured view of the class diagram
+# ---------------------------------------------------------------------------
+class UMLClassAttribute(BaseModel):
+    """A single attribute parsed from the UML class diagram."""
+
+    name: str
+    type: str = Field(default="Any", description="Python-friendly type hint")
+    visibility: str = Field(default="+", description="UML visibility marker: + - # ~")
+
+
+class UMLClassMethod(BaseModel):
+    """A single operation parsed from the UML class diagram."""
+
+    name: str
+    parameters: List[str] = Field(default_factory=list, description="Parameter names")
+    return_type: str = Field(default="None")
+    visibility: str = Field(default="+")
+
+
+class UMLClass(BaseModel):
+    """A class or enumeration derived from the Mermaid class diagram."""
+
+    name: str
+    attributes: List[UMLClassAttribute] = Field(default_factory=list)
+    methods: List[UMLClassMethod] = Field(default_factory=list)
+    is_enumeration: bool = False
+    enum_values: List[str] = Field(default_factory=list)
+
+
+class UMLRelation(BaseModel):
+    """An association / dependency between two UML classes."""
+
+    source: str
+    target: str
+    label: str = ""
+    left_multiplicity: str = ""
+    right_multiplicity: str = ""
+
+
+class ClassModel(BaseModel):
+    """Structured view of the class diagram - the contract P4 generates from.
+
+    The design phase stores diagrams as Mermaid *strings*. To derive code from
+    the model (rather than from prose) we parse the class diagram into this
+    structure first. P4-P6 are generated from a ``ClassModel`` plus the
+    requirements, never from the raw prompt.
+    """
+
+    classes: List[UMLClass] = Field(default_factory=list)
+    relations: List[UMLRelation] = Field(default_factory=list)
+
+    def class_names(self) -> List[str]:
+        return [c.name for c in self.classes]
+
+    def by_name(self, name: str) -> Optional[UMLClass]:
+        for cls in self.classes:
+            if cls.name == name:
+                return cls
+        return None
+
+
+# ---------------------------------------------------------------------------
 # P4 - P6 - Code, tests, deployment
 # ---------------------------------------------------------------------------
 class GeneratedCode(BaseModel):
     files: Dict[str, str] = Field(default_factory=dict)
     is_approved: bool = False
+    # -- P4 additions (defaults keep backwards compatibility) --------------
+    class_model: Optional[ClassModel] = None
+    validation_ok: bool = False
+    validation_issues: List[str] = Field(default_factory=list)
 
 
 class TestResult(BaseModel):
@@ -156,12 +222,26 @@ class TestResult(BaseModel):
     stdout: str = ""
     stderr: str = ""
     retry_count: int = 0
+    # -- P5 additions ------------------------------------------------------
+    failures: List[str] = Field(default_factory=list)
+    healing_log: List[str] = Field(default_factory=list)
+    execution_skipped: bool = False
+    skip_reason: str = ""
 
 
 class DeploymentArtefacts(BaseModel):
     dockerfile: Optional[str] = None
     docker_compose: Optional[str] = None
     run_script: Optional[str] = None
+    # -- P6 additions ------------------------------------------------------
+    healthcheck_script: Optional[str] = None
+    env_template: Optional[str] = None
+    validation_issues: List[str] = Field(default_factory=list)
+    validation_ok: bool = False
+    build_status: str = Field(
+        default="not_started", description="not_started|generated|built|failed|skipped"
+    )
+    build_log: str = ""
 
 
 # ---------------------------------------------------------------------------

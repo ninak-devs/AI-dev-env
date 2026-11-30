@@ -13,6 +13,11 @@ from streamlit_mermaid import st_mermaid
 from src.agents.p1_requirements.agent import RequirementsAgent
 from src.agents.p2_p3_design.agent import DesignAgent
 from src.agents.p2_p3_design.exporter import export_left_wing_artefacts
+from src.agents.p4_codegen.agent import CodeGenerationAgent
+from src.agents.p4_codegen.exporter import export_right_wing_artefacts
+from src.agents.p5_testing.agent import TestingAgent
+from src.agents.p5_testing.sandbox import SandboxRunner
+from src.agents.p6_deployment.agent import DeploymentAgent
 from src.core.llm import LLMClient, LLMError
 from src.core.state import RequirementsDocument, UMLDiagrams
 
@@ -176,6 +181,9 @@ def _init_state() -> None:
     st.session_state.setdefault("req_doc", None)
     st.session_state.setdefault("design", None)
     st.session_state.setdefault("pending_load", None)
+    st.session_state.setdefault("code", None)
+    st.session_state.setdefault("tests", None)
+    st.session_state.setdefault("deployment", None)
 
 
 def _apply_pending_load() -> None:
@@ -349,6 +357,205 @@ def _p3_tab() -> None:
     render_design(st.session_state.design)
 
 
+def _render_code(code) -> None:
+    """Show generated source files, validation state and UML class model."""
+    if code.validation_ok:
+        st.success("Validation passed: paths, syntax and UML consistency OK.")
+    else:
+        st.error(f"Validation found {len(code.validation_issues)} issue(s).")
+        for issue in code.validation_issues:
+            st.markdown(f"- :red[!] {issue}")
+
+    if code.class_model is not None:
+        with st.expander(f"ClassModel ({len(code.class_model.classes)} classes)"):
+            for uml_class in code.class_model.classes:
+                kind = "enumeration" if uml_class.is_enumeration else "class"
+                st.markdown(f"**{uml_class.name}** _({kind})_")
+                if uml_class.is_enumeration:
+                    st.caption(", ".join(uml_class.enum_values))
+                elif uml_class.attributes or uml_class.methods:
+                    for attr in uml_class.attributes:
+                        st.caption(f"  {attr.visibility} {attr.name}: {attr.type}")
+                    for method in uml_class.methods:
+                        params = ", ".join(method.parameters)
+                        st.caption(
+                            f"  {method.visibility} {method.name}({params}) -> {method.return_type}"
+                        )
+
+    st.markdown("### Generated files")
+    for path in sorted(code.files):
+        with st.expander(path):
+            st.code(code.files[path] or "", language="python" if path.endswith(".py") else "text")
+
+
+def _render_tests(tests) -> None:
+    """Show generated tests, run outcome, coverage and healing history."""
+    if tests.execution_skipped:
+        st.warning(f"Tests not executed: {tests.skip_reason}")
+    elif tests.passed:
+        st.success(f"All tests passed (coverage {tests.coverage_percent:.1f}%).")
+    else:
+        st.error(f"Tests failed after {tests.retry_count} healing attempt(s).")
+        for failure in tests.failures:
+            st.markdown(f"- :red[!] {failure}")
+
+    if tests.healing_log:
+        st.markdown("### Self-healing log")
+        for entry in tests.healing_log:
+            st.markdown(f"- {entry}")
+
+    st.markdown("### Test files")
+    for path in sorted(tests.test_files):
+        with st.expander(path):
+            st.code(tests.test_files[path] or "", language="python")
+
+    if tests.stdout or tests.stderr:
+        with st.expander("pytest output"):
+            if tests.stdout:
+                st.code(tests.stdout, language="text")
+            if tests.stderr:
+                st.code(tests.stderr, language="text")
+
+
+def _render_deployment(deployment) -> None:
+    """Show deployment artefacts and their validation state."""
+    if deployment.validation_ok:
+        st.success("Deployment artefacts validated.")
+    else:
+        st.error(f"{len(deployment.validation_issues)} deployment issue(s).")
+        for issue in deployment.validation_issues:
+            st.markdown(f"- :red[!] {issue}")
+
+    items = [
+        ("Dockerfile", deployment.dockerfile, "dockerfile"),
+        ("docker-compose.yml", deployment.docker_compose, "yaml"),
+        ("run.sh", deployment.run_script, "bash"),
+        ("healthcheck.sh", deployment.healthcheck_script, "bash"),
+        (".env.example", deployment.env_template, "text"),
+    ]
+    for label, content, lang in items:
+        if content:
+            with st.expander(label):
+                st.code(content, language=lang)
+
+
+def _p4_p6_tab() -> None:
+    st.header("P4-P6 - Code, tests, deployment")
+    doc = st.session_state.req_doc
+    design = st.session_state.design
+
+    if doc is None:
+        st.info("Complete P1 first.")
+        return
+    if not doc.is_approved:
+        st.warning("Approve the requirements in the P1 tab first.")
+        return
+    if design is None or not (design.class_diagram or "").strip():
+        st.warning("Generate a design (with a class diagram) in the P2 tab first.")
+        return
+    if not design.is_approved:
+        st.info(
+            "The design is not formally approved yet. You can still generate "
+            "code, but approving in P3 is recommended."
+        )
+
+    # ---- P4: code ------------------------------------------------------
+    st.subheader("P4 - UML-driven code generation")
+    if st.session_state.code is None:
+        st.caption(
+            "Generates Python from the parsed ClassModel, then validates paths, "
+            "syntax and UML-to-code consistency (with one automatic repair pass)."
+        )
+        if st.button("Generate code", type="primary"):
+            try:
+                with st.spinner("Generating and validating code..."):
+                    st.session_state.code = CodeGenerationAgent(get_llm()).generate_code(doc, design)
+                st.rerun()
+            except (LLMError, ValueError) as exc:
+                st.error(f"Code generation failed: {exc}")
+        return
+
+    _render_code(st.session_state.code)
+    if st.button("Regenerate code"):
+        st.session_state.code = None
+        st.session_state.tests = None
+        st.session_state.deployment = None
+        st.rerun()
+
+    st.divider()
+
+    # ---- P5: tests -----------------------------------------------------
+    st.subheader("P5 - Test generation and self-healing")
+    st.caption(
+        "Execution is disabled by default. Generated code is untrusted; running "
+        "it on the host is opt-in and even then uses a throwaway temp directory. "
+        "Use the Docker sandbox (P6) for real isolation."
+    )
+    allow_exec = st.checkbox(
+        "Allow executing generated tests on the host (sandboxed temp dir)",
+        value=False,
+        key="allow_exec",
+    )
+
+    if st.session_state.tests is None:
+        if st.button("Generate tests"):
+            try:
+                with st.spinner("Writing tests from acceptance criteria..."):
+                    agent = TestingAgent(
+                        get_llm(),
+                        sandbox=SandboxRunner(allow_execution=allow_exec),
+                    )
+                    st.session_state.tests = agent.generate_and_test(
+                        doc,
+                        st.session_state.code,
+                        allow_execution=allow_exec,
+                    )
+                st.rerun()
+            except (LLMError, ValueError) as exc:
+                st.error(f"Test generation failed: {exc}")
+    else:
+        _render_tests(st.session_state.tests)
+        if st.button("Regenerate tests"):
+            st.session_state.tests = None
+            st.rerun()
+
+    st.divider()
+
+    # ---- P6: deployment ------------------------------------------------
+    st.subheader("P6 - Deployment artefacts")
+    if st.session_state.deployment is None:
+        if st.button("Generate deployment artefacts"):
+            try:
+                with st.spinner("Generating Dockerfile, compose and scripts..."):
+                    st.session_state.deployment = DeploymentAgent(get_llm()).generate_deployment(
+                        doc, st.session_state.code
+                    )
+                st.rerun()
+            except (LLMError, ValueError) as exc:
+                st.error(f"Deployment generation failed: {exc}")
+    else:
+        _render_deployment(st.session_state.deployment)
+
+    st.divider()
+    st.subheader("Export")
+    st.caption(
+        "Writes p4_code/, p5_tests/ and p6_deployment/ into the project folder. "
+        "No container is built or run here."
+    )
+    if st.button("Export P4-P6 artefacts"):
+        name = st.session_state.get("project_name") or "ui_project"
+        try:
+            export_right_wing_artefacts(
+                SHOWCASE_DIR / name,
+                code=st.session_state.code,
+                tests=st.session_state.tests,
+                deployment=st.session_state.deployment,
+            )
+            st.success(f"Artefacts written to showcases/{name}/")
+        except OSError as exc:
+            st.error(f"Export failed: {exc}")
+
+
 # Streamlit's status widget animates the running person (and its exercise
 # variants) in the top-right. There is no configuration option for that icon,
 # so hide the widget; the `st.spinner` calls still report progress in place.
@@ -385,11 +592,7 @@ def main() -> None:
     with tabs[2]:
         _p3_tab()
     with tabs[3]:
-        st.header("P4-P6 - Code, tests, deployment")
-        st.info(
-            "Not implemented yet. Person 2 can implement this tab against "
-            "`GeneratedCode` and `TestResult` in `src/core/state.py`."
-        )
+        _p4_p6_tab()
     with tabs[4]:
         st.header("P7 - Maintenance / drift")
         st.info(
