@@ -7,6 +7,12 @@ Flow::
        -> P6_DEPLOYMENT -> review -> P6_VERIFICATION -> review
        -> P7_DRIFT -> review -> END   (or back to P5 when P7 changed the code)
 
+Maintenance cycle (lecture), started from P7 with ``maintain``::
+
+    P7_REPRODUCE -> P7_FAILING_TEST (must be red) -> P7_FIX (must be green)
+       -> P7_CLASSIFY (category + SemVer) -> P7_ALIGN (requirements, diagrams)
+       -> P6_VERIFICATION -> P7_DRIFT
+
 Every phase node ends in the same ``review`` node. It pauses the graph with
 ``interrupt()`` and resumes with a :class:`ReviewDecision`:
 
@@ -57,7 +63,8 @@ from pydantic import BaseModel
 
 import src.core.state as state_module
 import src.orchestration.nodes as nodes_module
-from src.core.state import PhaseResult, ProjectState
+from src.core.state import MaintenanceRecord, PhaseResult, ProjectState
+from src.agents.p7_maintenance.maintenance import bump_version
 from src.orchestration.nodes import (
     ARTEFACT_OF_PHASE,
     DONE,
@@ -69,6 +76,12 @@ from src.orchestration.nodes import (
     P5_RUN,
     P6,
     P6_VERIFY,
+    M1,
+    M2,
+    M3,
+    M4,
+    M5,
+    MAINTENANCE_PHASES,
     P7,
     PHASE_ORDER,
     OrchestrationState,
@@ -119,6 +132,12 @@ def _next_phase(state: OrchestrationState, allow_docker: bool) -> str:
         P5_RUN: P6,
         P6: P6_VERIFY if allow_docker else P7,
         P6_VERIFY: P7,
+        M1: M2,
+        M2: M3,
+        M3: M4,
+        M4: M5,
+        # Tests already ran green in M3; verify the container, then drift check.
+        M5: P6_VERIFY if allow_docker else P7,
     }
     return following[phase]
 
@@ -172,6 +191,11 @@ def approval_blocker(state: ProjectState) -> Optional[str]:
         return f"The container verification did not succeed ({state.deployment.build_status})."
     if phase == P7 and state.drift_detected:
         return "Drift between class diagram and code remains."
+    record = state.current_maintenance
+    if phase == M2 and record is not None and not record.red_confirmed:
+        return "The new tests do not fail against the current code: the issue is not reproduced."
+    if phase == M3 and record is not None and not record.green_confirmed:
+        return "The test suite is not confirmed green after the fix."
     return None
 
 
@@ -223,6 +247,24 @@ def _handle_decision(
             artefact = model.model_validate(decision.edited)
         except Exception as exc:  # pydantic ValidationError
             return _reject(state, f"the edited {field} is not valid: {exc}")
+        if phase in MAINTENANCE_PHASES:
+            # e.g. the developer overrides category or SemVer bump in step 4.
+            if artefact.bump and artefact.version_before:
+                artefact.version_after = bump_version(artefact.version_before, artefact.bump)
+            edited = PhaseResult(
+                phase=phase,
+                changed_artefacts=["maintenance"],
+                agent_message=f"The developer edited {artefact.id} manually.",
+                review_prompt="Approve the edited record or request changes.",
+            )
+            return Command(
+                update={
+                    "maintenance_records": [*state.maintenance_records[:-1], artefact],
+                    "pending_review": edited,
+                    "phase_results": [*state.phase_results, edited],
+                },
+                goto=REVIEW,
+            )
         if hasattr(artefact, "is_approved"):
             artefact.is_approved = False
         if phase == P7:
@@ -245,6 +287,25 @@ def _handle_decision(
                 "phase_results": [*state.phase_results, edited],
             },
             goto=REVIEW,
+        )
+
+    if decision.action == "maintain":
+        if phase != P7:
+            return _reject(state, "a change request can only be started in P7.")
+        request = decision.feedback.strip()
+        if not request:
+            return _reject(state, "describe the bug or change request in the feedback.")
+        record = MaintenanceRecord(
+            id=f"CR-{len(state.maintenance_records) + 1}",
+            request=request,
+            version_before=state.version,
+        )
+        return Command(
+            update={
+                "maintenance_records": [*state.maintenance_records, record],
+                "human_feedback": None,
+            },
+            goto=M1,
         )
 
     if decision.action in ("align_uml", "align_code"):

@@ -26,6 +26,19 @@ Grenzen und offene Punkte des eigenen Systems.
 - Für die Demo daher "Update code from diagram" verwenden. Dann bleibt der Code beim
   freigegebenen Design und die Tests bleiben grün.
 
+## Stand nach Etappe B (Wartungsablauf)
+- Grenze 1 ist im Wartungsablauf gelöst: Schritt 5 (Align Design) zieht Requirements und alle
+  sieben Diagramme über den P3-Refine von Person 1 nach und korrigiert das Klassendiagramm danach
+  deterministisch auf die Namen im Code. Die Reparatur "Update diagram from code" im reinen
+  Drift-Check bleibt bewusst auf das Klassendiagramm beschränkt.
+- Grenze 2 ist im Wartungsablauf gelöst: Eine Änderung beginnt mit neuen, roten Tests (Schritt 2).
+  Die alte Suite bleibt eingefroren. Für eine reine Umbenennung über "Update diagram from code"
+  gilt Grenze 2 weiterhin.
+- Rot und grün werden nur mit Docker belegt. Ohne Docker sperrt der Graph die Freigabe (nur mit
+  ausdrücklichem Override möglich).
+- Das System committet nie selbst. Es schreibt eine Commit-Nachricht; Design, Code und Tests
+  committet der Entwickler gemeinsam (Vorlesung: "same commit").
+
 ## Offene Punkte
 - Checkpointer: `InMemorySaver` oder `SqliteSaver` für die Demo (siehe `src/orchestration/graph.py`).
 - Synchronisierung der Pipeline-Ansicht mit den alten Tabs von Person 1 und 2 (vorerst getrennt).

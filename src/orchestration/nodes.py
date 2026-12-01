@@ -31,17 +31,30 @@ from src.agents.p4_codegen.exporter import (
     export_test_artefacts,
 )
 from src.agents.p5_testing.agent import TestingAgent
+from src.agents.p5_testing.sandbox import SandboxRunner
 from src.agents.p6_deployment.agent import DeploymentAgent
 from src.agents.p7_maintenance.agent import (
     MaintenanceAgent,
     export_maintenance_artefacts,
+    export_maintenance_change,
     recheck,
 )
 from src.agents.p7_maintenance.drift import align_uml, format_report
+from src.agents.p7_maintenance.maintenance import (
+    CATEGORIES,
+    MaintenanceWorkflow,
+    api_rule,
+    bump_version,
+    changelog_entry,
+    commit_message,
+    max_bump,
+    new_test_failures,
+)
 from src.core.llm import LLMClient
 from src.core.state import (
     DeploymentArtefacts,
     GeneratedCode,
+    MaintenanceRecord,
     PhaseResult,
     ProjectState,
     RequirementsDocument,
@@ -61,9 +74,16 @@ P5_RUN = "P5_TEST_RUN"
 P6 = "P6_DEPLOYMENT"
 P6_VERIFY = "P6_VERIFICATION"
 P7 = "P7_DRIFT"
+# Maintenance cycle (lecture): Reproduce -> Failing test -> Fix -> Classify -> Align
+M1 = "P7_REPRODUCE"
+M2 = "P7_FAILING_TEST"
+M3 = "P7_FIX"
+M4 = "P7_CLASSIFY"
+M5 = "P7_ALIGN"
+MAINTENANCE_PHASES: List[str] = [M1, M2, M3, M4, M5]
 DONE = "DONE"
 
-PHASE_ORDER: List[str] = [P1, P2, P3, P4, P5_GEN, P5_RUN, P6, P6_VERIFY, P7]
+PHASE_ORDER: List[str] = [P1, P2, P3, P4, P5_GEN, P5_RUN, P6, P6_VERIFY, P7, *MAINTENANCE_PHASES]
 
 #: Which ProjectState field holds the artefact a phase produces, and its model.
 #: Used for manual edits by the developer.
@@ -77,6 +97,7 @@ ARTEFACT_OF_PHASE: Dict[str, tuple[str, type[BaseModel]]] = {
     P6: ("deployment", DeploymentArtefacts),
     P6_VERIFY: ("deployment", DeploymentArtefacts),
     P7: ("code", GeneratedCode),
+    **{phase: ("current_maintenance", MaintenanceRecord) for phase in MAINTENANCE_PHASES},
 }
 
 
@@ -108,12 +129,16 @@ class ReviewDecision(BaseModel):
     - ``bugfix``: only after P5_TEST_RUN, send the failures back to P4.
     - ``align_uml``: only in P7, update the class diagram from the code.
     - ``align_code``: only in P7, update the code from the class diagram (LLM).
+    - ``maintain``: only in P7, start a change request (``feedback`` = the
+      bug report or change request) through the five maintenance steps.
 
     In P7, ``edit`` replaces the code (for example re-read from disk after a
     manual change in the IDE) and runs the drift check again.
     """
 
-    action: Literal["approve", "refine", "edit", "bugfix", "align_uml", "align_code"]
+    action: Literal[
+        "approve", "refine", "edit", "bugfix", "align_uml", "align_code", "maintain"
+    ]
     feedback: str = ""
     answers: Dict[str, str] = Field(default_factory=dict)
     edited: Optional[Dict[str, Any]] = None
@@ -248,6 +273,11 @@ class PhaseNodes:
             P6: self._p6,
             P6_VERIFY: self._p6_verify,
             P7: self._p7,
+            M1: self._m_reproduce,
+            M2: self._m_failing_test,
+            M3: self._m_fix,
+            M4: self._m_classify,
+            M5: self._m_align,
         }
         return {phase: self._guard(phase, body) for phase, body in bodies.items()}
 
@@ -501,6 +531,169 @@ class PhaseNodes:
         )
         return update
 
+    # -- P7 maintenance cycle ----------------------------------------------
+    def _record(self, state: OrchestrationState) -> MaintenanceRecord:
+        record = state.current_maintenance
+        if record is None:
+            raise ValueError("No change request in progress. Start one in P7.")
+        return record
+
+    def _all_tests(self, state: OrchestrationState, record: MaintenanceRecord) -> Dict[str, str]:
+        return {**state.tests.test_files, **record.new_test_files}
+
+    def _runner(self) -> Any:
+        runner = self.sandbox or SandboxRunner()
+        runner.allow_execution = True
+        return runner
+
+    def _store(self, state: OrchestrationState, record: MaintenanceRecord) -> List[MaintenanceRecord]:
+        return [*state.maintenance_records[:-1], record]
+
+    def _m_reproduce(self, state: OrchestrationState) -> Dict[str, Any]:
+        record = MaintenanceWorkflow(self._client(state)).reproduce(
+            self._record(state), state.requirements, state.design, state.code.files
+        )
+        steps = "\n".join(f"{i}. {s}" for i, s in enumerate(record.reproduction_steps, 1))
+        message = (
+            f"{record.id}: {record.summary}\n\n"
+            f"Affected: {', '.join(record.affected_requirements + record.affected_classes) or '-'}\n"
+            f"Expected: {record.expected_behaviour}\nActual: {record.actual_behaviour}\n"
+            f"Steps:\n{steps}\nPreliminary category: {record.category or '-'}"
+        )
+        result = self.report(state, M1, changed=["maintenance"], message=message,
+                             prompt="Approve the analysis to write a failing test, or correct it.")
+        return self._finish(state, result, maintenance_records=self._store(state, record))
+
+    def _m_failing_test(self, state: OrchestrationState) -> Dict[str, Any]:
+        record = self._record(state)
+        new_tests = MaintenanceWorkflow(self._client(state)).write_failing_tests(
+            record, state.code.files, state.tests.test_files
+        )
+        record = record.model_copy(update={"new_test_files": new_tests})
+        if self.allow_docker:
+            outcome = self._runner().run(state.code.files, self._all_tests(state, record))
+            own = new_test_failures(outcome.failures, new_tests, state.tests.test_files)
+            red = outcome.executed and not outcome.passed and bool(own)
+            if not outcome.executed:
+                run = f"Not executed: {outcome.skipped_reason or outcome.stderr[:300]}"
+            elif outcome.passed:
+                run = "All tests pass, including the new ones: the issue is NOT reproduced."
+            else:
+                other = [f for f in outcome.failures if f not in own]
+                run = f"RED as expected: {len(own)} new test(s) fail."
+                if other:
+                    run += f" Also failing ({len(other)}), check them: " + "; ".join(other[:3])
+                if not own:
+                    run = "Tests fail, but none of the new tests: " + "; ".join(outcome.failures[:3])
+            run_lines = "\n".join(own[:5])
+        else:
+            red, run, run_lines = False, "Skipped: Docker execution is disabled.", ""
+        record = record.model_copy(update={
+            "red_confirmed": red, "red_run": f"{run}\n{run_lines}".strip(),
+        })
+        message = f"New test module(s): {', '.join(sorted(new_tests))}\n{record.red_run}"
+        result = self.report(state, M2, changed=["maintenance", "tests"], message=message,
+                             prompt="Approve the failing test to implement the fix, or refine the test.")
+        return self._finish(state, result, maintenance_records=self._store(state, record))
+
+    def _m_fix(self, state: OrchestrationState) -> Dict[str, Any]:
+        record = self._record(state)
+        code_before = record.code_before or dict(state.code.files)
+        all_tests = self._all_tests(state, record)
+        failures = [line for line in record.red_run.splitlines()[1:] if line.strip()]
+        files, summary, _ = MaintenanceWorkflow(self._client(state)).implement_fix(
+            record, state.design, state.code.files, all_tests, failures
+        )
+        code = state.code.model_copy(deep=True, update={"files": files, "is_approved": False})
+        tests = state.tests
+        if self.allow_docker:
+            agent = TestingAgent(llm_client=self.llm, sandbox=self._runner())
+            tests = agent.generate_and_test(
+                state.requirements, code, allow_execution=True,
+                design=state.design, reviewed_tests=all_tests,
+            )
+            green = tests.passed
+            run = (f"GREEN: all {len(all_tests)} test files pass, coverage "
+                   f"{tests.coverage_percent:.0f}%, self-healing attempts {tests.retry_count}."
+                   if green else "Still failing: " + "; ".join(tests.failures[:5]))
+        else:
+            green, run = False, "Skipped: Docker execution is disabled."
+            tests = tests.model_copy(update={"test_files": all_tests})
+        changed = sorted(p for p in set(files) | set(code_before)
+                         if files.get(p) != code_before.get(p))
+        record = record.model_copy(update={
+            "code_before": code_before, "fix_summary": summary, "changed_files": changed,
+            "green_confirmed": green, "green_run": run, "status": "fixed",
+        })
+        message = f"{summary}\nChanged: {', '.join(changed) or '-'}\n{run}"
+        result = self.report(state, M3, changed=["maintenance", "code", "tests"], message=message,
+                             prompt="Review the diff. Approve to classify and version the change.")
+        return self._finish(state, result, code=code, tests=tests,
+                            maintenance_records=self._store(state, record))
+
+    def _m_classify(self, state: OrchestrationState) -> Dict[str, Any]:
+        record = self._record(state)
+        rule, api_changes = api_rule(record.code_before or state.code.files, state.code.files)
+        record = record.model_copy(update={"api_changes": api_changes})
+        proposal = MaintenanceWorkflow(self._client(state)).classify(record)
+        category = proposal.category.strip().lower()
+        if category not in CATEGORIES:
+            category = record.category or "corrective"
+        bump = max_bump(proposal.bump.strip().lower(), rule)
+        rationale = proposal.rationale.strip()
+        if bump != proposal.bump.strip().lower():
+            rationale += f" Rule: the public API diff requires at least '{rule}'."
+        record = record.model_copy(update={
+            "category": category, "bump": bump, "rationale": rationale.strip(),
+            "version_before": state.version,
+            "version_after": bump_version(state.version, bump), "status": "classified",
+        })
+        message = (
+            f"Category: {category}. SemVer: {bump} "
+            f"({record.version_before} -> {record.version_after}).\n{record.rationale}\n"
+            f"Public API changes: {', '.join(api_changes) or 'none'}"
+        )
+        result = self.report(state, M4, changed=["maintenance"], message=message,
+                             prompt="Approve the classification, or edit category/bump manually.")
+        return self._finish(state, result, maintenance_records=self._store(state, record))
+
+    def _m_align(self, state: OrchestrationState) -> Dict[str, Any]:
+        record = self._record(state)
+        req, design = MaintenanceWorkflow(self._client(state)).align(
+            record, state.requirements, state.design
+        )
+        report = recheck(design, state.code)
+        aligned = ["requirements", "all seven diagrams (P3 refine)"]
+        if report.has_drift:
+            # The class diagram must use the implemented names: apply the
+            # deterministic repair on top of the LLM refinement.
+            design = design.model_copy(update={
+                "class_diagram": align_uml(design.class_diagram or "", report, state.code.files)
+            })
+            fixed = [f"{i.class_name}.{i.member}" if i.member else i.class_name
+                     for i in report.drift_items()]
+            report = recheck(design, state.code)
+            aligned.append(f"class diagram (aligned to code: {', '.join(fixed)})")
+        aligned += ["code", "tests", "CHANGELOG.md"]
+        record = record.model_copy(update={"aligned_artefacts": aligned, "status": "closed"})
+        record = record.model_copy(update={
+            "changelog_entry": changelog_entry(record),
+            "commit_message": commit_message(record),
+        })
+        new_reqs = len(req.system_requirements) - len(state.requirements.system_requirements)
+        message = (
+            f"Requirements updated ({new_reqs:+d} system requirements), diagrams refined. "
+            f"{format_report(report).splitlines()[0]}\n"
+            f"Version after approval: {record.version_after}. "
+            "The commit message is ready in the Maintenance view."
+        )
+        result = self.report(state, M5, changed=["requirements", "design", "maintenance"],
+                             message=message,
+                             prompt="Approve to close the change request and export all artefacts.")
+        return self._finish(state, result, requirements=req, design=design,
+                            drift_report=report, drift_detected=report.has_drift,
+                            maintenance_records=self._store(state, record))
+
     # -- approval side effects ---------------------------------------------
     def approve(
         self, state: OrchestrationState, skipped_next: Optional[str] = None
@@ -523,6 +716,19 @@ class PhaseNodes:
             if state.design is not None:
                 update["design"] = state.design.model_copy(update={"is_approved": True})
             update["code"] = state.code.model_copy(update={"is_approved": True})
+        elif phase == M3:
+            update["code"] = state.code.model_copy(update={"is_approved": True})
+        elif phase == M5 and state.current_maintenance is not None:
+            record = state.current_maintenance
+            update["version"] = record.version_after or state.version
+            update["requirements"] = state.requirements.model_copy(update={"is_approved": True})
+            if state.design is not None:
+                update["design"] = state.design.model_copy(update={"is_approved": True})
+            update["code"] = state.code.model_copy(update={"is_approved": True})
+            note = (f"{record.id} closed: {record.category}, {record.bump}, "
+                    f"{record.version_before} -> {record.version_after}")
+            update["maintenance_log"] = [*state.maintenance_log, note]
+            update["ai_log"] = [*state.ai_log, note]
         elif phase == P4 or (phase == P5_RUN and "code" in _changed(state)):
             # Approving P5 also signs off code that self-healing changed.
             update["code"] = state.code.model_copy(update={"is_approved": True})
@@ -579,6 +785,8 @@ class PhaseNodes:
         elif phase == P7:
             export_maintenance_artefacts(base, state.design, state.drift_report)
             export_code_artefacts(base, state.code)
+        elif phase == M5 and state.current_maintenance is not None:
+            export_maintenance_change(base, state, state.current_maintenance)
         elif phase in (P6, P6_VERIFY):
             export_deployment_artefacts(base, state.deployment)
         save_state(base, ProjectState.model_validate(state.model_dump()).model_dump_json())

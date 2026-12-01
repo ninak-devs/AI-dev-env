@@ -139,3 +139,100 @@ __all__: List[str] = [
     "read_code_from_disk",
     "recheck",
 ]
+
+
+def export_maintenance_change(output_dir: str | Path, state: Any, record: Any) -> None:
+    """Write everything a closed change request touched, ready for ONE commit.
+
+    ``p7_maintenance/`` holds the maintained requirements and all diagrams
+    (same layout as Person 1's exporter), plus ``changes/<id>.md``, the commit
+    message and ``maintenance.json`` (version and records). ``CHANGELOG.md``
+    sits in the project root; ``p4_code/`` and ``p5_tests/`` are updated.
+    The workflow never commits: the developer reviews and commits.
+    """
+    from src.agents.p2_p3_design.exporter import export_left_wing_artefacts
+    from src.agents.p4_codegen.exporter import export_code_artefacts, export_test_artefacts
+
+    base = Path(output_dir)
+    maintenance = base / "p7_maintenance"
+    changes = maintenance / "changes"
+    changes.mkdir(parents=True, exist_ok=True)
+
+    if state.design is not None:
+        export_left_wing_artefacts(maintenance, state.requirements, state.design)
+    export_maintenance_artefacts(base, state.design, state.drift_report)
+    export_code_artefacts(base, state.code)
+    export_test_artefacts(base, state.tests)
+
+    changelog = base / "CHANGELOG.md"
+    previous = changelog.read_text(encoding="utf-8") if changelog.is_file() else ""
+    header = "# Changelog\n\n"
+    body = previous[len(header):] if previous.startswith(header) else previous
+    changelog.write_text(header + record.changelog_entry + "\n" + body, encoding="utf-8")
+
+    (changes / f"{record.id}_commit_message.txt").write_text(record.commit_message, encoding="utf-8")
+    (changes / f"{record.id}.md").write_text(_record_markdown(record), encoding="utf-8")
+    (maintenance / "maintenance.json").write_text(
+        json.dumps(
+            {
+                "version": record.version_after or state.version,
+                "records": [r.model_dump(mode="json", exclude={"code_before"})
+                            for r in state.maintenance_records],
+            },
+            indent=2,
+            ensure_ascii=False,
+        ),
+        encoding="utf-8",
+    )
+
+
+def _record_markdown(record: Any) -> str:
+    """Human readable protocol of one change request (for review and the report)."""
+    lines = [
+        f"# {record.id}: {record.summary or record.request}",
+        "",
+        f"- Category: **{record.category}**, SemVer: **{record.bump}** "
+        f"({record.version_before} -> {record.version_after})",
+        f"- Status: {record.status}",
+        "",
+        "## Request",
+        "",
+        record.request.strip(),
+        "",
+        "## 1. Reproduce",
+        "",
+        f"- Affected: {', '.join(record.affected_requirements + record.affected_classes) or '-'}",
+        f"- Expected: {record.expected_behaviour}",
+        f"- Actual: {record.actual_behaviour}",
+        *[f"{i}. {step}" for i, step in enumerate(record.reproduction_steps, 1)],
+        "",
+        "## 2. Failing test",
+        "",
+        f"- Files: {', '.join(sorted(record.new_test_files)) or '-'}",
+        f"- Red confirmed: {record.red_confirmed}",
+        f"- Run: {record.red_run}",
+        "",
+        "## 3. Fix",
+        "",
+        f"- {record.fix_summary}",
+        f"- Changed files: {', '.join(record.changed_files) or '-'}",
+        f"- Green confirmed: {record.green_confirmed}",
+        f"- Run: {record.green_run}",
+        "",
+        "## 4. Classify & version",
+        "",
+        f"- {record.rationale}",
+        f"- Public API changes: {', '.join(record.api_changes) or 'none'}",
+        "",
+        "## 5. Align design",
+        "",
+        f"- Aligned: {', '.join(record.aligned_artefacts)}",
+        "",
+        "## Commit message",
+        "",
+        "```",
+        record.commit_message.rstrip(),
+        "```",
+        "",
+    ]
+    return "\n".join(lines)

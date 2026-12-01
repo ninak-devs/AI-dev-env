@@ -281,6 +281,56 @@ class DriftReport(BaseModel):
         return bool(self.drift_items())
 
 
+class MaintenanceRecord(BaseModel):
+    """One change request through the lecture's maintenance cycle.
+
+    Reproduce -> Failing test -> Fix -> Classify & version -> Align design.
+    """
+
+    id: str = Field(description="e.g. CR-1")
+    request: str = Field(description="Bug report or change request as written by the developer")
+    status: str = Field(
+        default="open",
+        description="open, reproduced, fixed, classified or closed",
+    )
+
+    # 1. Reproduce
+    summary: str = ""
+    affected_requirements: List[str] = Field(default_factory=list)
+    affected_classes: List[str] = Field(default_factory=list)
+    reproduction_steps: List[str] = Field(default_factory=list)
+    expected_behaviour: str = ""
+    actual_behaviour: str = ""
+
+    # 2. Failing test
+    new_test_files: Dict[str, str] = Field(default_factory=dict)
+    red_confirmed: bool = False
+    red_run: str = ""
+
+    # 3. Fix
+    code_before: Dict[str, str] = Field(default_factory=dict)
+    fix_summary: str = ""
+    changed_files: List[str] = Field(default_factory=list)
+    green_confirmed: bool = False
+    green_run: str = ""
+
+    # 4. Classify & version
+    category: str = Field(
+        default="",
+        description="corrective, preventive, adaptive, additive, perfective or emergency",
+    )
+    bump: str = Field(default="", description="patch, minor or major")
+    rationale: str = ""
+    api_changes: List[str] = Field(default_factory=list)
+    version_before: str = ""
+    version_after: str = ""
+
+    # 5. Align design
+    aligned_artefacts: List[str] = Field(default_factory=list)
+    changelog_entry: str = ""
+    commit_message: str = ""
+
+
 # ---------------------------------------------------------------------------
 # Orchestration - what a phase reports to the developer (Person 3)
 # ---------------------------------------------------------------------------
@@ -317,6 +367,15 @@ class ProjectState(BaseModel):
 
     drift_detected: bool = False
     drift_report: Optional[DriftReport] = None
+
+    #: Semantic version of the generated project (starts at the first verified deployment).
+    version: str = "1.0.0"
+    maintenance_records: List[MaintenanceRecord] = Field(default_factory=list)
+
+    @property
+    def current_maintenance(self) -> Optional[MaintenanceRecord]:
+        """The change request currently in the maintenance cycle, if any."""
+        return self.maintenance_records[-1] if self.maintenance_records else None
 
     # -- orchestration additions (defaults keep backwards compatibility) ----
     #: The report currently waiting for the developer's decision.

@@ -123,3 +123,44 @@ Die Erkennung selbst bleibt bewusst deterministisch (`ast`), damit sie prüfbar 
 Grenze: "Diagramm an Code" passt nur das Klassendiagramm an, die anderen sechs Diagramme nicht.
 Die bekannten Grenzen von P7 (nur Klassendiagramm, Tests werden nicht nachgezogen) stehen in
 [report_notes.md](report_notes.md), weil sie Designentscheidungen und keine KI-Fehler sind.
+
+### 2026-12-01 | P7 Wartung (Failing Test) | Entwicklung | Claude Code
+Situation: Claude Code hat den Wartungsablauf (Etappe B) gebaut. Schritt 2 muss belegen, dass die
+**neuen** Tests gegen den alten Code rot sind.
+Beobachtung: Claude Code hat angenommen, dass pytest Fehlschläge mit Dateipfad meldet
+(`FAILED tests/test_cr1_x.py::test_a`), und nur danach gesucht. Die Unit-Tests mit Stub-Sandbox
+waren grün, weil der Stub genau dieses angenommene Format geliefert hat. Im ersten echten
+Probelauf meldete pytest in der Docker-Sandbox aber `FAILED ../dev::test_list_warns_about_overdue_tasks`.
+Die neuen Tests waren also rot, das System meldete trotzdem "nicht reproduziert" und hielt an.
+Beleg: Probelauf von Demo-Fall b (Kopie im Scratchpad), `new_test_failures` in
+`src/agents/p7_maintenance/maintenance.py`
+Reaktion: Neue Tests werden zusätzlich über ihre Funktionsnamen erkannt (per `ast`, Namen aus der
+alten Suite ausgenommen). Ein Test mit genau dem Live-Format wurde ergänzt.
+Lehre: Tests mit Stubs prüfen nur die eigenen Annahmen. Erst der echte Lauf in Docker zeigt das
+tatsächliche Format. Das gilt für KI-generierten Code genauso wie für eigenen. Die Sperre
+("nicht reproduziert" blockiert die Freigabe) hat dabei richtig reagiert: lieber anhalten als
+falsch weitermachen.
+
+### 2026-12-01 | P7 Wartung (Demo-Fall b, additive) | System | DeepSeek V4.1 Flash
+Situation: Probelauf des Wartungsablaufs auf einer Kopie von Showcase 1 (nicht im Repo). Change
+Request: automatische Warnung auf stderr bei `list` und `search`, wenn offene Aufgaben überfällig
+sind (ohne `--overdue`).
+Beobachtung, Schritt für Schritt:
+- Reproduce (18 s): Treffende Analyse, erkennt dass `--overdue` existiert, die automatische Warnung
+  aber fehlt. 8 konkrete Reproduktionsschritte, vorläufig "additive".
+- Failing Test (62 s): 8 neue Tests in `tests/test_cr1_overdue_warning.py`, alle rot gegen den alten
+  Code (Docker). Abgedeckt: erledigte Aufgaben und Aufgaben ohne Fälligkeit warnen nicht.
+- Fix (24 s): Minimal, nur `app/cli.py` (+10 Zeilen): `_warn_overdue()` nutzt das vorhandene
+  `TaskService.listOverdue()`. Alle 14 Testdateien grün, 90 % Coverage, kein Self-Healing nötig.
+- Classify (1 s): additive, minor, 1.0.0 -> 1.1.0. Die feste API-Regel stimmt zu (keine
+  öffentliche API entfernt; `_warn_overdue` ist privat).
+- Align (125 s): neues `REQ-6.1` mit drei messbaren Akzeptanzkriterien. Sechs von sieben
+  Diagrammen erwähnen die Warnung, das Audit ist konsistent. Das Klassendiagramm musste nach
+  dem Refine deterministisch nachkorrigiert werden (welche Abweichung, wird ab jetzt im
+  Protokoll festgehalten).
+- Container-Verifikation mit der strengen P6-Fassung: bestanden. Danach kein Drift.
+Schwäche: Der erste Commit-Titel wurde aus der Problembeschreibung gebildet ("the CLI does not
+automatically warn ..."). Das war ein Fehler im eigenen Code (Claude Code), nicht von DeepSeek.
+Behoben: Der Titel nimmt jetzt die Zusammenfassung des Fixes.
+Lehre: Mit einer klaren Kette aus Analyse, rotem Test und eingefrorener Suite liefert DeepSeek
+kleine, saubere Änderungen. Der Align-Schritt ist der teuerste (zwei grosse Aufrufe).

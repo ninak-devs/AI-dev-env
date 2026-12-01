@@ -33,7 +33,9 @@ from src.core.state import (
     DeploymentArtefacts,
     GeneratedCode,
     PhaseResult,
+    MaintenanceRecord,
     ProjectState,
+    RequirementsDocument,
     TestResult,
     UMLDiagrams,
 )
@@ -49,6 +51,12 @@ from src.orchestration.nodes import (
     P5_RUN,
     P6,
     P6_VERIFY,
+    M1,
+    M2,
+    M3,
+    M4,
+    M5,
+    MAINTENANCE_PHASES,
     P7,
     PHASE_ORDER,
 )
@@ -65,6 +73,11 @@ PHASE_LABELS = {
     P6: "P6 Deployment artefacts",
     P6_VERIFY: "P6 Verification (Docker)",
     P7: "P7 Drift check",
+    M1: "P7.1 Reproduce",
+    M2: "P7.2 Failing test (red)",
+    M3: "P7.3 Fix (green)",
+    M4: "P7.4 Classify & version",
+    M5: "P7.5 Align design",
 }
 
 _STATUS_BADGE = {
@@ -82,6 +95,7 @@ _VIEWS = {
     "Tests": "tests",
     "Deployment": "deployment",
     "Drift": "drift_report",
+    "Maintenance": "maintenance_records",
 }
 
 
@@ -201,9 +215,19 @@ def _project_dir(orch: Orchestrator, project: str | None) -> Path | None:
 
 def _maintenance_state(project, req, design, project_dir: Path) -> ProjectState:
     """State for a P7 start: approved design, code from disk, last tests and deployment."""
-    aligned = project_dir / "p7_maintenance" / "design.json"
+    maintained = project_dir / "p7_maintenance"
+    aligned = maintained / "design.json"
     if aligned.is_file():  # an earlier P7 run aligned the diagram
         design = UMLDiagrams.model_validate_json(aligned.read_text(encoding="utf-8"))
+    maintained_req = maintained / "p1_requirements" / "requirements.json"
+    if maintained_req.is_file():  # requirements updated by a closed change request
+        req = RequirementsDocument.model_validate_json(maintained_req.read_text(encoding="utf-8"))
+    version, records = "1.0.0", []
+    history = maintained / "maintenance.json"
+    if history.is_file():
+        data = json.loads(history.read_text(encoding="utf-8"))
+        version = data.get("version", version)
+        records = [MaintenanceRecord.model_validate(r) for r in data.get("records", [])]
     tests_json = project_dir / "p5_tests" / "tests.json"
     deployment_json = project_dir / "p6_deployment" / "deployment.json"
     return ProjectState(
@@ -217,6 +241,8 @@ def _maintenance_state(project, req, design, project_dir: Path) -> ProjectState:
         deployment=(DeploymentArtefacts.model_validate_json(
             deployment_json.read_text(encoding="utf-8"))
             if deployment_json.is_file() else DeploymentArtefacts()),
+        version=version,
+        maintenance_records=records,
     )
 
 
@@ -242,6 +268,8 @@ def _render_progress(state: ProjectState, finished: bool) -> None:
 
     lines: List[str] = []
     for phase in PHASE_ORDER:
+        if phase in MAINTENANCE_PHASES and not state.maintenance_records:
+            continue  # the maintenance steps only appear once a change request exists
         result = latest.get(phase)
         if phase == state.current_phase and not finished:
             status = result.status if result else "AWAITING_REVIEW"
@@ -251,7 +279,7 @@ def _render_progress(state: ProjectState, finished: bool) -> None:
             lines.append(f"{PHASE_LABELS[phase]} {_STATUS_BADGE.get(result.status, result.status)}")
         else:
             lines.append(f":gray[{PHASE_LABELS[phase]}]")
-    st.markdown(f"**Project:** `{state.project_name}`")
+    st.markdown(f"**Project:** `{state.project_name}` · version `{state.version}`")
     st.markdown("  \n".join(lines))
     docker = "allowed" if st.session_state.get("pl_docker_allowed", True) else "disabled"
     st.caption(f"Docker execution: {docker}")
@@ -351,7 +379,27 @@ def _render_controls(orch: Orchestrator, thread: str, state: ProjectState) -> No
 
     if phase == P7:
         _reload_from_disk_button(orch, thread, state)
+        _change_request_form(orch, thread)
     _reset_button()
+
+
+def _change_request_form(orch: Orchestrator, thread: str) -> None:
+    """Start the maintenance cycle: Reproduce -> Failing test -> Fix -> Classify -> Align."""
+    st.divider()
+    st.markdown("**Maintenance: bug report or change request**")
+    with st.form("pl_change_request", clear_on_submit=True):
+        request = st.text_area(
+            "Change request", key="pl_change_request_text", height=110,
+            placeholder="e.g. Show an automatic warning for open tasks whose due date has passed.",
+            label_visibility="collapsed",
+        )
+        start = st.form_submit_button("Start maintenance")
+    if start:
+        if not request.strip():
+            st.warning("Describe the bug or the change first.")
+        else:
+            _decide(orch, thread, {"action": "maintain", "feedback": request.strip()},
+                    f"Change request: {request.strip()}")
 
 
 def _reload_from_disk_button(orch: Orchestrator, thread: str, state: ProjectState) -> None:
@@ -448,6 +496,8 @@ def _chat(role: str, content: str) -> None:
 # Right column
 # ---------------------------------------------------------------------------
 def _default_view(phase: str) -> str:
+    if phase in MAINTENANCE_PHASES:
+        return "Maintenance"
     if phase == P7:
         return "Drift"
     if phase == DONE:
@@ -490,6 +540,8 @@ def _render_viewer(state: ProjectState, renderers: Dict[str, Callable[..., None]
             st.info("No tests yet.")
     elif view == "Drift":
         _render_drift(state)
+    elif view == "Maintenance":
+        _render_maintenance(state)
     elif view == "Deployment":
         _render_container_status(state)
         if state.deployment.dockerfile:
@@ -546,3 +598,53 @@ def _render_drift(state: ProjectState) -> None:
             st.error(f"Could not render the class diagram: {exc}")
         with st.expander("Show Mermaid source"):
             st.code(state.design.class_diagram, language="mermaid")
+
+
+def _render_maintenance(state: ProjectState) -> None:
+    record = state.current_maintenance
+    if record is None:
+        st.info("No change request yet. Start one in P7 (Maintenance).")
+        return
+    st.markdown(f"### {record.id}: {record.summary or record.request}")
+    st.caption(f"Status: {record.status} · version {state.version}")
+    steps = [
+        ("1. Reproduce", bool(record.summary)),
+        ("2. Failing test (red)", record.red_confirmed),
+        ("3. Fix (green)", record.green_confirmed),
+        ("4. Classify & version", bool(record.bump)),
+        ("5. Align design", record.status == "closed"),
+    ]
+    st.markdown("  \n".join(f"{':green[done]' if ok else ':gray[open]'} {label}" for label, ok in steps))
+
+    with st.expander("Request and analysis", expanded=record.status == "reproduced"):
+        st.markdown(f"**Request:** {record.request}")
+        st.markdown(f"**Expected:** {record.expected_behaviour or '-'}")
+        st.markdown(f"**Actual:** {record.actual_behaviour or '-'}")
+        for i, step in enumerate(record.reproduction_steps, 1):
+            st.markdown(f"{i}. {step}")
+    if record.new_test_files:
+        with st.expander("New failing test(s)"):
+            st.markdown(record.red_run)
+            for path, content in sorted(record.new_test_files.items()):
+                st.markdown(f"`{path}`")
+                st.code(content, language="python")
+    if record.fix_summary:
+        with st.expander("Fix"):
+            st.markdown(f"{record.fix_summary}  \nChanged: {', '.join(record.changed_files) or '-'}")
+            st.markdown(record.green_run)
+            for path in record.changed_files:
+                st.markdown(f"`{path}`")
+                st.code(state.code.files.get(path, "(deleted)"), language="python")
+    if record.bump:
+        st.markdown(
+            f"**{record.category}** · **{record.bump}** · "
+            f"`{record.version_before}` → `{record.version_after}`"
+        )
+        st.caption(record.rationale)
+        if record.api_changes:
+            st.caption("Public API: " + ", ".join(record.api_changes))
+    if record.commit_message:
+        st.markdown("**Commit message** (you commit design, code and tests together)")
+        st.code(record.commit_message, language="text")
+        st.markdown("**Changelog entry**")
+        st.code(record.changelog_entry, language="markdown")
