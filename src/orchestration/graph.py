@@ -1,0 +1,269 @@
+"""LangGraph state machine for the whole pipeline (Person 3, criterion C4).
+
+Flow::
+
+    P1 -> review -> P2 -> review -> P3 -> review -> P4 -> review
+       -> P5_TEST_GENERATION -> review -> P5_TEST_RUN -> review
+       -> P6_DEPLOYMENT -> review -> P6_VERIFICATION -> review -> END
+
+Every phase node ends in the same ``review`` node. It pauses the graph with
+``interrupt()`` and resumes with a :class:`ReviewDecision`:
+
+- ``approve``  -> next phase (artefact marked approved and exported)
+- ``refine``   -> same phase again with feedback (refinement cycle)
+- ``edit``     -> artefact replaced by the developer, then reviewed again
+- ``bugfix``   -> after P5_TEST_RUN only: failures go back to P4 (bugfix cycle)
+
+Without Docker permission (``allow_docker=False``) the execution steps
+P5_TEST_RUN and P6_VERIFICATION are skipped. Each skip is recorded as a
+``PhaseResult`` with status ``SKIPPED`` and in the artefact itself
+(``tests.execution_skipped``, ``deployment.build_status == "skipped"``).
+The demo runs with ``allow_docker=True``.
+
+Usage in Streamlit (later)::
+
+    @st.cache_resource            # one graph + checkpointer per server process
+    def get_orchestrator() -> Orchestrator:
+        return Orchestrator(LLMClient(), export_dir="showcases")
+
+    orch = get_orchestrator()
+    st.session_state.setdefault("thread_id", str(uuid.uuid4()))  # one run per browser session
+    orch.llm.use_cache = st.session_state.use_cache                # do NOT key the cache on this
+
+``st.cache_resource`` keeps the compiled graph and the ``InMemorySaver`` alive
+across reruns, and the ``thread_id`` in ``st.session_state`` selects the run.
+Creating a new Orchestrator (for example by passing ``use_cache`` as a cached
+argument) would start with an empty checkpointer and lose the run.
+
+OPEN POINT: ``InMemorySaver`` is lost when the Streamlit server restarts. For the
+demo, decide whether to switch to ``SqliteSaver`` (package
+``langgraph-checkpoint-sqlite``, pass it as ``checkpointer``).
+"""
+
+from __future__ import annotations
+
+from pathlib import Path
+from typing import Any, Dict, Optional
+
+from langgraph.checkpoint.memory import InMemorySaver
+from langgraph.graph import END, START, StateGraph
+from langgraph.types import Command, interrupt
+
+from src.core.state import PhaseResult, ProjectState
+from src.orchestration.nodes import (
+    ARTEFACT_OF_PHASE,
+    DONE,
+    P1,
+    P2,
+    P3,
+    P4,
+    P5_GEN,
+    P5_RUN,
+    P6,
+    P6_VERIFY,
+    PHASE_ORDER,
+    OrchestrationState,
+    PhaseNodes,
+    ReviewDecision,
+)
+
+REVIEW = "review"
+
+
+# ---------------------------------------------------------------------------
+# Routing
+# ---------------------------------------------------------------------------
+def _next_phase(phase: str, allow_docker: bool) -> str:
+    """Phase after an approval. Execution steps need Docker permission."""
+    following = {
+        P1: P2,
+        P2: P3,
+        P3: P4,
+        P4: P5_GEN,
+        P5_GEN: P5_RUN if allow_docker else P6,
+        P5_RUN: P6,
+        P6: P6_VERIFY if allow_docker else END,
+        P6_VERIFY: END,
+    }
+    return following[phase]
+
+
+#: Execution step jumped over after approving this phase when Docker is off.
+_SKIPPED_WITHOUT_DOCKER = {P5_GEN: P5_RUN, P6: P6_VERIFY}
+
+#: Where 'refine' goes. Execution steps re-generate their inputs.
+_REFINE_TARGET = {P5_RUN: P5_GEN, P6_VERIFY: P6}
+
+
+def _entry(state: OrchestrationState) -> str:
+    """Start at the phase stored in the state (P1 for a new project).
+
+    This lets a loaded showcase with approved P1 to P3 start directly at P4.
+    """
+    return state.current_phase if state.current_phase in PHASE_ORDER else P1
+
+
+def build_graph(nodes: PhaseNodes) -> StateGraph:
+    """Assemble the (uncompiled) graph."""
+    graph = StateGraph(OrchestrationState)
+
+    for name, node in nodes.as_dict().items():
+        graph.add_node(name, node)
+        graph.add_edge(name, REVIEW)
+
+    def review(state: OrchestrationState) -> Command:
+        # Everything before interrupt() runs again on resume, so keep it pure.
+        raw = interrupt(state.pending_review.model_dump() if state.pending_review else {})
+        decision = ReviewDecision.model_validate(raw)
+        return _handle_decision(state, decision, nodes)
+
+    graph.add_node(REVIEW, review, destinations=(*PHASE_ORDER, REVIEW, END))
+    graph.add_conditional_edges(START, _entry, PHASE_ORDER)
+    return graph
+
+
+def _reject(state: OrchestrationState, reason: str) -> Command:
+    """Stay at the review gate and tell the developer why."""
+    pending = state.pending_review or PhaseResult(phase=state.current_phase)
+    note = pending.model_copy(
+        update={"agent_message": f"Not possible: {reason}\n\n{pending.agent_message}"}
+    )
+    return Command(update={"pending_review": note}, goto=REVIEW)
+
+
+def _handle_decision(
+    state: OrchestrationState, decision: ReviewDecision, nodes: PhaseNodes
+) -> Command:
+    phase = state.current_phase
+    failed = state.pending_review is not None and state.pending_review.status == "FAILED"
+
+    if decision.action == "approve":
+        if failed:
+            return _reject(state, "a failed phase cannot be approved. Use 'refine' to retry.")
+        if phase == P1 and state.requirements.unanswered_questions() and not decision.force:
+            return _reject(
+                state,
+                "clarifying questions are still open. Answer them or approve with force=True.",
+            )
+        target = _next_phase(phase, nodes.allow_docker)
+        skipped = None if nodes.allow_docker else _SKIPPED_WITHOUT_DOCKER.get(phase)
+        update = nodes.approve(state, skipped_next=skipped)
+        if target == END:
+            update["current_phase"] = DONE
+        return Command(update=update, goto=target)
+
+    if decision.action == "refine":
+        feedback = decision.feedback.strip()
+        if not (feedback or decision.answers or failed):
+            return _reject(state, "'refine' needs feedback or answers.")
+        update: Dict[str, Any] = {
+            "human_feedback": feedback or state.human_feedback,
+            "review_answers": dict(decision.answers),
+        }
+        return Command(update=update, goto=_REFINE_TARGET.get(phase, phase))
+
+    if decision.action == "edit":
+        if decision.edited is None:
+            return _reject(state, "'edit' needs the edited artefact.")
+        field, model = ARTEFACT_OF_PHASE[phase]
+        try:
+            artefact = model.model_validate(decision.edited)
+        except Exception as exc:  # pydantic ValidationError
+            return _reject(state, f"the edited {field} is not valid: {exc}")
+        if hasattr(artefact, "is_approved"):
+            artefact.is_approved = False
+        edited = PhaseResult(
+            phase=phase,
+            changed_artefacts=[field],
+            agent_message=f"The developer edited the {field} manually.",
+            review_prompt="Approve the edited version or request changes.",
+        )
+        return Command(
+            update={
+                field: artefact,
+                "pending_review": edited,
+                "phase_results": [*state.phase_results, edited],
+            },
+            goto=REVIEW,
+        )
+
+    # bugfix
+    if phase != P5_RUN:
+        return _reject(state, "'bugfix' is only available after a test run.")
+    failures = "\n".join(f"- {line}" for line in state.tests.failures) or "(none reported)"
+    feedback = (
+        "The reviewed test suite fails. Fix the implementation, keep the class "
+        f"diagram names.\nFailing tests:\n{failures}"
+    )
+    if decision.feedback.strip():
+        feedback += f"\nDeveloper note: {decision.feedback.strip()}"
+    return Command(update={"human_feedback": feedback}, goto=P4)
+
+
+# ---------------------------------------------------------------------------
+# Public API for the UI and the CLI
+# ---------------------------------------------------------------------------
+class Orchestrator:
+    """Compiled graph plus checkpointer. One instance serves many runs (threads)."""
+
+    def __init__(
+        self,
+        llm_client: Any | None = None,
+        *,
+        allow_docker: bool = False,
+        export_dir: str | Path | None = None,
+        checkpointer: Any | None = None,
+        sandbox: Any | None = None,
+    ) -> None:
+        self.nodes = PhaseNodes(
+            llm_client, allow_docker=allow_docker, export_dir=export_dir, sandbox=sandbox
+        )
+        self.checkpointer = checkpointer or InMemorySaver()
+        self.graph = build_graph(self.nodes).compile(checkpointer=self.checkpointer)
+
+    @property
+    def llm(self) -> Any:
+        return self.nodes.llm
+
+    @staticmethod
+    def _config(thread_id: str) -> Dict[str, Any]:
+        return {"configurable": {"thread_id": thread_id}}
+
+    # -- running -----------------------------------------------------------
+    def new_project(self, thread_id: str, project_name: str, raw_prompt: str) -> ProjectState:
+        """Start a fresh run at P1 from a one-line description."""
+        state = ProjectState(project_name=project_name, current_phase=P1)
+        state.requirements.raw_prompt = raw_prompt
+        return self.start(thread_id, state)
+
+    def start(self, thread_id: str, state: ProjectState) -> ProjectState:
+        """Start a run from any state. ``state.current_phase`` picks the entry node."""
+        initial = OrchestrationState.model_validate(state.model_dump())
+        self.graph.invoke(initial, self._config(thread_id))
+        return self.get_state(thread_id)
+
+    def resume(self, thread_id: str, decision: ReviewDecision | Dict[str, Any]) -> ProjectState:
+        """Continue a paused run with the developer's decision."""
+        if isinstance(decision, dict):
+            decision = ReviewDecision.model_validate(decision)
+        self.graph.invoke(Command(resume=decision.model_dump()), self._config(thread_id))
+        return self.get_state(thread_id)
+
+    # -- inspection --------------------------------------------------------
+    def get_state(self, thread_id: str) -> ProjectState:
+        snapshot = self.graph.get_state(self._config(thread_id))
+        return ProjectState.model_validate(dict(snapshot.values))
+
+    def pending_review(self, thread_id: str) -> Optional[PhaseResult]:
+        """The report the developer has to decide on, or None."""
+        if not self.is_waiting(thread_id):
+            return None
+        return self.get_state(thread_id).pending_review
+
+    def is_waiting(self, thread_id: str) -> bool:
+        snapshot = self.graph.get_state(self._config(thread_id))
+        return bool(snapshot.interrupts)
+
+    def is_finished(self, thread_id: str) -> bool:
+        snapshot = self.graph.get_state(self._config(thread_id))
+        return not snapshot.next and snapshot.values.get("current_phase") == DONE

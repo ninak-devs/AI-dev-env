@@ -247,6 +247,26 @@ class DeploymentArtefacts(BaseModel):
 
 
 # ---------------------------------------------------------------------------
+# Orchestration - what a phase reports to the developer (Person 3)
+# ---------------------------------------------------------------------------
+class PhaseResult(BaseModel):
+    """Uniform report of one phase run, shown at the human review gate.
+
+    The agents keep returning their own artefact models. The orchestration
+    layer wraps each run in a PhaseResult so the UI can treat all phases alike.
+    """
+
+    phase: str = Field(description="e.g. P2_DESIGN")
+    status: str = Field(
+        default="AWAITING_REVIEW",
+        description="AWAITING_REVIEW, IN_PROGRESS, FAILED, APPROVED or SKIPPED",
+    )
+    changed_artefacts: List[str] = Field(default_factory=list)
+    agent_message: str = ""
+    review_prompt: str = ""
+
+
+# ---------------------------------------------------------------------------
 # Root state
 # ---------------------------------------------------------------------------
 class ProjectState(BaseModel):
@@ -261,6 +281,12 @@ class ProjectState(BaseModel):
     deployment: DeploymentArtefacts = Field(default_factory=DeploymentArtefacts)
 
     drift_detected: bool = False
+
+    # -- orchestration additions (defaults keep backwards compatibility) ----
+    #: The report currently waiting for the developer's decision.
+    pending_review: Optional[PhaseResult] = None
+    #: History of every phase run, including refinements and approvals.
+    phase_results: List[PhaseResult] = Field(default_factory=list)
 
     #: Audit trail. maintenance_log is kept for backwards compatibility.
     maintenance_log: List[str] = Field(default_factory=list)

@@ -1,0 +1,528 @@
+"""Phase adapters for the LangGraph orchestration (Person 3).
+
+Each node wraps one of the existing agents without changing it:
+
+1. read the inputs from the graph state,
+2. call the agent (generate, or refine when the developer gave feedback),
+3. write the artefact back and attach a uniform :class:`PhaseResult`.
+
+The graph itself (review gate, routing, cycles) lives in ``graph.py``.
+
+Phase ids double as node names. P5 and P6 are split into a generation step
+and an execution step, because running tests and building containers need a
+separate approval (Docker execution) after the developer has reviewed the
+generated files. This mirrors the approval gates Person 2 built in the UI.
+"""
+
+from __future__ import annotations
+
+from pathlib import Path
+from typing import Any, Callable, Dict, List, Literal, Optional
+
+from pydantic import BaseModel, Field
+
+from src.agents.p1_requirements.agent import RequirementsAgent
+from src.agents.p2_p3_design.agent import DesignAgent
+from src.agents.p2_p3_design.exporter import export_left_wing_artefacts, save_state
+from src.agents.p4_codegen.agent import CodeGenerationAgent
+from src.agents.p4_codegen.exporter import (
+    export_code_artefacts,
+    export_deployment_artefacts,
+    export_test_artefacts,
+)
+from src.agents.p5_testing.agent import TestingAgent
+from src.agents.p6_deployment.agent import DeploymentAgent
+from src.core.llm import LLMClient
+from src.core.state import (
+    DeploymentArtefacts,
+    GeneratedCode,
+    PhaseResult,
+    ProjectState,
+    RequirementsDocument,
+    TestResult,
+    UMLDiagrams,
+)
+
+# ---------------------------------------------------------------------------
+# Phase ids (also the node names in the graph)
+# ---------------------------------------------------------------------------
+P1 = "P1_REQUIREMENTS"
+P2 = "P2_DESIGN"
+P3 = "P3_REFINEMENT"
+P4 = "P4_CODE"
+P5_GEN = "P5_TEST_GENERATION"
+P5_RUN = "P5_TEST_RUN"
+P6 = "P6_DEPLOYMENT"
+P6_VERIFY = "P6_VERIFICATION"
+DONE = "DONE"
+
+PHASE_ORDER: List[str] = [P1, P2, P3, P4, P5_GEN, P5_RUN, P6, P6_VERIFY]
+
+#: Which ProjectState field holds the artefact a phase produces, and its model.
+#: Used for manual edits by the developer.
+ARTEFACT_OF_PHASE: Dict[str, tuple[str, type[BaseModel]]] = {
+    P1: ("requirements", RequirementsDocument),
+    P2: ("design", UMLDiagrams),
+    P3: ("design", UMLDiagrams),
+    P4: ("code", GeneratedCode),
+    P5_GEN: ("tests", TestResult),
+    P5_RUN: ("tests", TestResult),
+    P6: ("deployment", DeploymentArtefacts),
+    P6_VERIFY: ("deployment", DeploymentArtefacts),
+}
+
+
+# ---------------------------------------------------------------------------
+# Graph state and review input
+# ---------------------------------------------------------------------------
+class OrchestrationState(ProjectState):
+    """ProjectState plus transient input from the last review decision.
+
+    Kept out of ``src/core/state.py`` because it only matters while the graph
+    runs. ``ProjectState.model_validate`` ignores the extra field.
+    """
+
+    review_answers: Dict[str, str] = Field(default_factory=dict)
+
+
+class ReviewDecision(BaseModel):
+    """What the developer sends back at a review gate.
+
+    - ``approve``: accept the artefact and continue with the next phase.
+    - ``refine``: run the same phase again with ``feedback`` (and, in P1,
+      ``answers`` to the clarifying questions).
+    - ``edit``: replace the artefact with ``edited`` (a JSON dict of the
+      artefact model) and review it again.
+    - ``bugfix``: only after P5_TEST_RUN, send the failures back to P4.
+    """
+
+    action: Literal["approve", "refine", "edit", "bugfix"]
+    feedback: str = ""
+    answers: Dict[str, str] = Field(default_factory=dict)
+    edited: Optional[Dict[str, Any]] = None
+    #: Approve P1 even though clarifying questions are still open.
+    force: bool = False
+
+
+# ---------------------------------------------------------------------------
+# Feedback for agents that have no refine method (P4 to P6)
+# ---------------------------------------------------------------------------
+class _FeedbackClient:
+    """LLM proxy that appends developer feedback to every user prompt.
+
+    P4, P5 and P6 only offer ``generate`` methods. Instead of changing them,
+    the adapter hands them this proxy, so the regeneration sees the feedback.
+    The cache key includes the prompt, so feedback never hits a stale entry.
+    """
+
+    def __init__(self, inner: Any, feedback: str) -> None:
+        self.inner = inner
+        self.feedback = feedback.strip()
+
+    def call_structured(self, system_prompt, user_prompt, response_model, **kwargs):
+        user_prompt = (
+            f"{user_prompt}\n\n"
+            "Developer feedback on the previous version. Apply it:\n"
+            f'"""\n{self.feedback}\n"""'
+        )
+        return self.inner.call_structured(
+            system_prompt, user_prompt, response_model, **kwargs
+        )
+
+
+# ---------------------------------------------------------------------------
+# Nodes
+# ---------------------------------------------------------------------------
+class PhaseNodes:
+    """Holds the shared dependencies and exposes one callable per phase."""
+
+    def __init__(
+        self,
+        llm_client: Any | None = None,
+        *,
+        allow_docker: bool = False,
+        export_dir: str | Path | None = None,
+        sandbox: Any | None = None,
+    ) -> None:
+        self.llm = llm_client or LLMClient()
+        self.allow_docker = allow_docker
+        self.export_dir = Path(export_dir) if export_dir else None
+        self.sandbox = sandbox
+
+    # -- helpers -----------------------------------------------------------
+    def _client(self, state: OrchestrationState) -> Any:
+        if state.human_feedback and state.human_feedback.strip():
+            return _FeedbackClient(self.llm, state.human_feedback)
+        return self.llm
+
+    def _testing_agent(self, client: Any) -> TestingAgent:
+        if self.sandbox is not None:
+            return TestingAgent(llm_client=client, sandbox=self.sandbox)
+        return TestingAgent(llm_client=client)
+
+    @staticmethod
+    def report(
+        state: ProjectState,
+        phase: str,
+        *,
+        changed: List[str],
+        message: str,
+        prompt: str,
+        status: str = "AWAITING_REVIEW",
+    ) -> PhaseResult:
+        return PhaseResult(
+            phase=phase,
+            status=status,
+            changed_artefacts=changed,
+            agent_message=message,
+            review_prompt=prompt,
+        )
+
+    @staticmethod
+    def _finish(state: OrchestrationState, result: PhaseResult, **artefacts) -> Dict[str, Any]:
+        """State update shared by all nodes: artefacts, report, cleared input."""
+        return {
+            **artefacts,
+            "current_phase": result.phase,
+            "pending_review": result,
+            "phase_results": [*state.phase_results, result],
+            "human_feedback": None,
+            "review_answers": {},
+        }
+
+    def _guard(
+        self, phase: str, body: Callable[[OrchestrationState], Dict[str, Any]]
+    ) -> Callable[[OrchestrationState], Dict[str, Any]]:
+        """Turn an agent error into a FAILED report instead of crashing the graph.
+
+        The developer can then retry with ``refine`` (optionally with feedback).
+        """
+
+        def node(state: OrchestrationState) -> Dict[str, Any]:
+            try:
+                return body(state)
+            except Exception as exc:  # LLMError, ValueError, Docker errors ...
+                result = self.report(
+                    state,
+                    phase,
+                    changed=[],
+                    message=f"{phase} failed: {type(exc).__name__}: {exc}",
+                    prompt="Retry with 'refine' (optionally with feedback).",
+                    status="FAILED",
+                )
+                update = self._finish(state, result)
+                # Keep the feedback so a plain retry uses it again.
+                update["human_feedback"] = state.human_feedback
+                return update
+
+        node.__name__ = phase
+        return node
+
+    def as_dict(self) -> Dict[str, Callable[[OrchestrationState], Dict[str, Any]]]:
+        """Node name -> guarded callable, in pipeline order."""
+        bodies = {
+            P1: self._p1,
+            P2: self._p2,
+            P3: self._p3,
+            P4: self._p4,
+            P5_GEN: self._p5_generate,
+            P5_RUN: self._p5_run,
+            P6: self._p6,
+            P6_VERIFY: self._p6_verify,
+        }
+        return {phase: self._guard(phase, body) for phase, body in bodies.items()}
+
+    # -- P1 ----------------------------------------------------------------
+    def _p1(self, state: OrchestrationState) -> Dict[str, Any]:
+        agent = RequirementsAgent(self.llm)
+        current = state.requirements
+        is_fresh = not (current.system_requirements or current.clarification_questions)
+
+        if is_fresh:
+            doc = agent.analyze_initial_prompt(current.raw_prompt)
+        else:
+            doc = current.model_copy(deep=True)
+            if state.review_answers:
+                doc = agent.incorporate_answers(doc, state.review_answers)
+            if state.human_feedback:
+                doc = agent.refine_requirements(doc, state.human_feedback)
+        doc.is_approved = False
+
+        open_questions = doc.unanswered_questions()
+        message = (
+            f"{len(doc.user_requirements)} user requirements, "
+            f"{len(doc.system_requirements)} system requirements, "
+            f"{len(doc.non_functional_requirements)} NFRs. "
+            f"Open clarifying questions: {len(open_questions)}."
+        )
+        prompt = (
+            "Answer the open questions ('refine' with answers) or approve anyway."
+            if open_questions
+            else "Approve the requirements or request changes."
+        )
+        result = self.report(state, P1, changed=["requirements"], message=message, prompt=prompt)
+        return self._finish(state, result, requirements=doc)
+
+    # -- P2 ----------------------------------------------------------------
+    def _p2(self, state: OrchestrationState) -> Dict[str, Any]:
+        agent = DesignAgent(self.llm)
+        if state.design is not None and state.human_feedback:
+            design = agent.refine_design(state.design, state.requirements, state.human_feedback)
+        else:
+            design = agent.generate_initial_design(state.requirements)
+
+        result = self.report(
+            state,
+            P2,
+            changed=["design"],
+            message=_design_summary(design),
+            prompt="Review the seven diagrams. Approve to run the P3 audit, or request changes.",
+        )
+        return self._finish(state, result, design=design)
+
+    # -- P3 ----------------------------------------------------------------
+    def _p3(self, state: OrchestrationState) -> Dict[str, Any]:
+        if state.design is None:
+            raise ValueError("P3 needs a design from P2.")
+        agent = DesignAgent(self.llm)
+        design = state.design.model_copy(deep=True)
+        if state.human_feedback:
+            design = agent.refine_design(design, state.requirements, state.human_feedback)
+        design.consistency_check = agent.self_review_design(design, state.requirements)
+        design.is_approved = False
+
+        result = self.report(
+            state,
+            P3,
+            changed=["design"],
+            message=_design_summary(design),
+            prompt="Approve the design for code generation, or request a refinement.",
+        )
+        return self._finish(state, result, design=design)
+
+    # -- P4 ----------------------------------------------------------------
+    def _p4(self, state: OrchestrationState) -> Dict[str, Any]:
+        code = CodeGenerationAgent(self._client(state)).generate_code(
+            state.requirements, state.design
+        )
+        issues = code.validation_issues
+        message = f"{len(code.files)} files generated. " + (
+            "Structural validation passed."
+            if code.validation_ok
+            else f"Validation issues ({len(issues)}): " + "; ".join(issues[:5])
+        )
+        result = self.report(
+            state,
+            P4,
+            changed=["code"],
+            message=message,
+            prompt="Review the code. Approve to generate tests, or request changes.",
+        )
+        return self._finish(state, result, code=code)
+
+    # -- P5 ----------------------------------------------------------------
+    def _p5_generate(self, state: OrchestrationState) -> Dict[str, Any]:
+        existing = state.tests.test_files
+        if existing and not state.human_feedback:
+            # Bugfix cycle: keep the reviewed suite, the fix must satisfy it.
+            tests = TestResult(test_files=dict(existing))
+            message = f"Reusing the reviewed test suite ({len(existing)} files)."
+        else:
+            tests = self._testing_agent(self._client(state)).generate_and_test(
+                state.requirements,
+                state.code,
+                allow_execution=False,
+                run_tests=False,
+                design=state.design,
+            )
+            message = f"{len(tests.test_files)} test files generated."
+
+        run_hint = (
+            "Approve to run them in the Docker sandbox."
+            if self.allow_docker
+            else "Approve to continue to deployment (Docker execution is disabled, "
+            "the tests are not run)."
+        )
+        result = self.report(
+            state,
+            P5_GEN,
+            changed=["tests"],
+            message=message,
+            prompt=f"Review the tests. {run_hint}",
+        )
+        return self._finish(state, result, tests=tests)
+
+    def _p5_run(self, state: OrchestrationState) -> Dict[str, Any]:
+        # Self-healing may rewrite the code in place, so work on a copy.
+        code = state.code.model_copy(deep=True)
+        tests = self._testing_agent(self.llm).generate_and_test(
+            state.requirements,
+            code,
+            allow_execution=self.allow_docker,
+            design=state.design,
+            reviewed_tests=state.tests.test_files,
+        )
+        changed = ["tests"]
+        if code.files != state.code.files:
+            changed.append("code")
+
+        if tests.execution_skipped:
+            message = f"Test run skipped: {tests.skip_reason}"
+        else:
+            verdict = "passed" if tests.passed else "FAILED"
+            message = (
+                f"Tests {verdict}. Coverage {tests.coverage_percent:.0f}%. "
+                f"Self-healing attempts: {tests.retry_count}."
+            )
+            if tests.failures:
+                message += " Failures: " + "; ".join(tests.failures[:5])
+        if "code" in changed:
+            message += " Self-healing changed the source code, review it before approving."
+
+        result = self.report(
+            state,
+            P5_RUN,
+            changed=changed,
+            message=message,
+            prompt=(
+                "Approve to continue to deployment, 'bugfix' to send the failures "
+                "back to P4, or 'refine' to regenerate the tests."
+            ),
+        )
+        return self._finish(state, result, tests=tests, code=code)
+
+    # -- P6 ----------------------------------------------------------------
+    def _p6(self, state: OrchestrationState) -> Dict[str, Any]:
+        deployment = DeploymentAgent(self._client(state)).generate_deployment(
+            state.requirements, state.code, design=state.design
+        )
+        message = f"Deployment artefacts: {deployment.build_status}." + (
+            ""
+            if deployment.validation_ok
+            else " Issues: " + "; ".join(deployment.validation_issues[:5])
+        )
+        run_hint = (
+            "Approve to build and health-check the container."
+            if self.allow_docker
+            else "Approve to finish (Docker execution is disabled, verification is skipped)."
+        )
+        result = self.report(
+            state,
+            P6,
+            changed=["deployment"],
+            message=message,
+            prompt=f"Review Dockerfile, compose file and scripts. {run_hint}",
+        )
+        return self._finish(state, result, deployment=deployment)
+
+    def _p6_verify(self, state: OrchestrationState) -> Dict[str, Any]:
+        agent = DeploymentAgent(self.llm, allow_execution=self.allow_docker)
+        deployment = agent.build_and_verify(state.code, state.deployment.model_copy(deep=True))
+        log_tail = "\n".join(deployment.build_log.strip().splitlines()[-5:])
+        result = self.report(
+            state,
+            P6_VERIFY,
+            changed=["deployment"],
+            message=f"Verification: {deployment.build_status}.\n{log_tail}".strip(),
+            prompt="Approve to finish the pipeline, or 'refine' to regenerate the artefacts.",
+        )
+        return self._finish(state, result, deployment=deployment)
+
+    # -- approval side effects ---------------------------------------------
+    def approve(
+        self, state: OrchestrationState, skipped_next: Optional[str] = None
+    ) -> Dict[str, Any]:
+        """Mark the current artefact approved and export it. Returns a state update.
+
+        ``skipped_next`` names an execution step the graph jumps over because
+        Docker is not allowed. It is recorded so the UI can show it.
+        """
+        phase = state.current_phase
+        update: Dict[str, Any] = {}
+
+        if phase == P1:
+            update["requirements"] = state.requirements.model_copy(
+                update={"is_approved": True}
+            )
+        elif phase == P3 and state.design is not None:
+            update["design"] = state.design.model_copy(update={"is_approved": True})
+        elif phase == P4 or (phase == P5_RUN and "code" in _changed(state)):
+            # Approving P5 also signs off code that self-healing changed.
+            update["code"] = state.code.model_copy(update={"is_approved": True})
+
+        approved = state.pending_review.model_copy(update={"status": "APPROVED"})
+        update["pending_review"] = None
+        update["phase_results"] = [*state.phase_results, approved]
+
+        if skipped_next is not None:
+            update.update(self._skip(state, skipped_next, update["phase_results"]))
+
+        self._export(state.model_copy(update=update), phase)
+        return update
+
+    @staticmethod
+    def _skip(
+        state: OrchestrationState, phase: str, history: List[PhaseResult]
+    ) -> Dict[str, Any]:
+        """Record an execution step that did not run (Docker not allowed)."""
+        reason = "Skipped: Docker execution is disabled (allow_docker=False)."
+        update: Dict[str, Any] = {
+            "phase_results": [
+                *history,
+                PhaseResult(
+                    phase=phase,
+                    status="SKIPPED",
+                    agent_message=reason,
+                    review_prompt="",
+                ),
+            ]
+        }
+        if phase == P5_RUN:
+            update["tests"] = state.tests.model_copy(
+                update={"execution_skipped": True, "skip_reason": reason}
+            )
+        elif phase == P6_VERIFY:
+            update["deployment"] = state.deployment.model_copy(
+                update={"build_status": "skipped", "build_log": reason}
+            )
+        return update
+
+    def _export(self, state: ProjectState, phase: str) -> None:
+        """Write the approved artefacts to ``<export_dir>/<project_name>/``."""
+        if self.export_dir is None:
+            return
+        base = self.export_dir / state.project_name
+        if phase == P3 and state.design is not None:
+            export_left_wing_artefacts(base, state.requirements, state.design)
+        elif phase == P4:
+            export_code_artefacts(base, state.code)
+        elif phase == P5_RUN:
+            export_test_artefacts(base, state.tests)
+            export_code_artefacts(base, state.code)
+        elif phase in (P6, P6_VERIFY):
+            export_deployment_artefacts(base, state.deployment)
+        save_state(base, ProjectState.model_validate(state.model_dump()).model_dump_json())
+
+
+# ---------------------------------------------------------------------------
+# Small formatting helpers
+# ---------------------------------------------------------------------------
+def _changed(state: ProjectState) -> List[str]:
+    return state.pending_review.changed_artefacts if state.pending_review else []
+
+
+def _design_summary(design: UMLDiagrams) -> str:
+    present = 7 - len(design.missing_diagrams())
+    check = design.consistency_check
+    if check is None:
+        audit = "no audit yet"
+    elif check.is_consistent:
+        audit = "consistent"
+    else:
+        audit = f"{len(check.issues_found)} consistency issues: " + "; ".join(
+            check.issues_found[:3]
+        )
+    return (
+        f"{present}/7 diagrams, {len(design.architectural_decisions)} architectural "
+        f"decisions, audit: {audit}."
+    )
