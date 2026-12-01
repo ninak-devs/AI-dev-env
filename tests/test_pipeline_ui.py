@@ -123,7 +123,7 @@ def test_pipeline_view_runs_p1_to_end_without_docker(monkeypatch):
     assert len(stub.calls) == calls
     assert any("Describe the change" in w.value for w in page.warning)
 
-    for _ in range(6):  # P1, P2, P3, P4, P5 generation, P6
+    for _ in range(7):  # P1, P2, P3, P4, P5 generation, P6, P7
         _button(page, "Approve & continue").click().run()
         assert not page.exception
 

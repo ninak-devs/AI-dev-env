@@ -106,3 +106,20 @@ Option `--strict-p6-review`.
 Lehre: Mit präzisem Feedback liefert DeepSeek eine gute Prüfung. Ohne menschliches Review wäre
 aber die abgeschwächte Fassung als "grün" durchgegangen. Erst der Mutationstest zeigt den
 Unterschied, das Ergebnis "built" allein sagt nichts über die Stärke der Prüfung.
+
+### 2026-12-01 | P7 Drift (Code an Diagramm) | System | DeepSeek V4.1 Flash
+Situation: Probelauf des Demo-Szenarios auf einer Kopie von Showcase 1 (nicht im Repo).
+Von Hand wurde `Task.markDone()` in `app/models.py` zu `complete()` umbenannt, die Aufrufer
+blieben unverändert. P7 erkennt drei Abweichungen: `Task.complete` nur im Code,
+`Task.markDone` nur im Diagramm, `TaskService` nur im Code (schon vorher vorhanden).
+Beobachtung: "Code an Diagramm" mit DeepSeek (1 Aufruf, 11 s): Die Methode wurde korrekt
+zurück zu `markDone` umbenannt. `TaskService` wurde, wie im Prompt verlangt, **nicht** gelöscht.
+Das Modell hat das in seiner Notiz auch so begründet. Kein Halluzinieren, keine weiteren Änderungen.
+Danach blieb nur `TaskService` als Drift. Diesen hat "Diagramm an Code" (deterministisch, ohne LLM)
+ins Klassendiagramm übernommen. Die freigegebenen 13 Testdateien liefen danach in Docker grün (87 %).
+Beleg: Probelauf-Skript im Scratchpad, Ausgabe in dieser Sitzung. Tests: `tests/test_p7_drift.py`.
+Lehre: Für eine eng umrissene Reparatur mit klarer Liste der Abweichungen ist DeepSeek zuverlässig.
+Die Erkennung selbst bleibt bewusst deterministisch (`ast`), damit sie prüfbar und kostenlos ist.
+Grenze: "Diagramm an Code" passt nur das Klassendiagramm an, die anderen sechs Diagramme nicht.
+Die bekannten Grenzen von P7 (nur Klassendiagramm, Tests werden nicht nachgezogen) stehen in
+[report_notes.md](report_notes.md), weil sie Designentscheidungen und keine KI-Fehler sind.

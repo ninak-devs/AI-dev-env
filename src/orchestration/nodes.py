@@ -32,6 +32,12 @@ from src.agents.p4_codegen.exporter import (
 )
 from src.agents.p5_testing.agent import TestingAgent
 from src.agents.p6_deployment.agent import DeploymentAgent
+from src.agents.p7_maintenance.agent import (
+    MaintenanceAgent,
+    export_maintenance_artefacts,
+    recheck,
+)
+from src.agents.p7_maintenance.drift import align_uml, format_report
 from src.core.llm import LLMClient
 from src.core.state import (
     DeploymentArtefacts,
@@ -54,9 +60,10 @@ P5_GEN = "P5_TEST_GENERATION"
 P5_RUN = "P5_TEST_RUN"
 P6 = "P6_DEPLOYMENT"
 P6_VERIFY = "P6_VERIFICATION"
+P7 = "P7_DRIFT"
 DONE = "DONE"
 
-PHASE_ORDER: List[str] = [P1, P2, P3, P4, P5_GEN, P5_RUN, P6, P6_VERIFY]
+PHASE_ORDER: List[str] = [P1, P2, P3, P4, P5_GEN, P5_RUN, P6, P6_VERIFY, P7]
 
 #: Which ProjectState field holds the artefact a phase produces, and its model.
 #: Used for manual edits by the developer.
@@ -69,6 +76,7 @@ ARTEFACT_OF_PHASE: Dict[str, tuple[str, type[BaseModel]]] = {
     P5_RUN: ("tests", TestResult),
     P6: ("deployment", DeploymentArtefacts),
     P6_VERIFY: ("deployment", DeploymentArtefacts),
+    P7: ("code", GeneratedCode),
 }
 
 
@@ -83,6 +91,10 @@ class OrchestrationState(ProjectState):
     """
 
     review_answers: Dict[str, str] = Field(default_factory=dict)
+    #: P7 repair requested at the last review: "", "align_uml" or "align_code".
+    p7_action: str = ""
+    #: True once P7 changed the code; approving P7 then re-runs tests and deployment.
+    p7_code_changed: bool = False
 
 
 class ReviewDecision(BaseModel):
@@ -94,9 +106,14 @@ class ReviewDecision(BaseModel):
     - ``edit``: replace the artefact with ``edited`` (a JSON dict of the
       artefact model) and review it again.
     - ``bugfix``: only after P5_TEST_RUN, send the failures back to P4.
+    - ``align_uml``: only in P7, update the class diagram from the code.
+    - ``align_code``: only in P7, update the code from the class diagram (LLM).
+
+    In P7, ``edit`` replaces the code (for example re-read from disk after a
+    manual change in the IDE) and runs the drift check again.
     """
 
-    action: Literal["approve", "refine", "edit", "bugfix"]
+    action: Literal["approve", "refine", "edit", "bugfix", "align_uml", "align_code"]
     feedback: str = ""
     answers: Dict[str, str] = Field(default_factory=dict)
     edited: Optional[Dict[str, Any]] = None
@@ -230,6 +247,7 @@ class PhaseNodes:
             P5_RUN: self._p5_run,
             P6: self._p6,
             P6_VERIFY: self._p6_verify,
+            P7: self._p7,
         }
         return {phase: self._guard(phase, body) for phase, body in bodies.items()}
 
@@ -429,6 +447,60 @@ class PhaseNodes:
         )
         return self._finish(state, result, deployment=deployment)
 
+    # -- P7 ----------------------------------------------------------------
+    def _p7(self, state: OrchestrationState) -> Dict[str, Any]:
+        """Drift check, optionally after a repair in one of the two directions."""
+        if state.design is None:
+            raise ValueError("P7 needs a design with a class diagram.")
+        design = state.design
+        code = state.code
+        changed: List[str] = ["drift_report"]
+        notes = ""
+
+        if state.p7_action == "align_uml":
+            before = recheck(design, code)
+            design = design.model_copy(
+                deep=True,
+                update={
+                    "class_diagram": align_uml(design.class_diagram or "", before, code.files),
+                    "is_approved": False,
+                },
+            )
+            changed.append("design")
+            notes = (
+                f"Class diagram updated from the code ({len(before.drift_items())} change(s)). "
+                "Other diagrams are not updated automatically."
+            )
+        elif state.p7_action == "align_code":
+            before = recheck(design, code)
+            code, model_note = MaintenanceAgent(self._client(state)).repair_code(
+                design, code, before
+            )
+            changed.append("code")
+            notes = f"Code updated from the class diagram. {model_note}".strip()
+
+        report = recheck(design, code)
+        message = format_report(report)
+        if notes:
+            message = f"{notes}\n\n{message}"
+        prompt = (
+            "Update the diagram from the code, update the code from the diagram, "
+            "or approve despite the drift."
+            if report.has_drift
+            else "Approve to finish"
+            + (" (the changed code is tested and deployed again)." if (
+                state.p7_code_changed or "code" in changed) else ".")
+        )
+        result = self.report(state, P7, changed=changed, message=message, prompt=prompt)
+        update = self._finish(state, result, design=design, code=code)
+        update.update(
+            drift_report=report,
+            drift_detected=report.has_drift,
+            p7_action="",
+            p7_code_changed=state.p7_code_changed or "code" in changed,
+        )
+        return update
+
     # -- approval side effects ---------------------------------------------
     def approve(
         self, state: OrchestrationState, skipped_next: Optional[str] = None
@@ -447,6 +519,10 @@ class PhaseNodes:
             )
         elif phase == P3 and state.design is not None:
             update["design"] = state.design.model_copy(update={"is_approved": True})
+        elif phase == P7:
+            if state.design is not None:
+                update["design"] = state.design.model_copy(update={"is_approved": True})
+            update["code"] = state.code.model_copy(update={"is_approved": True})
         elif phase == P4 or (phase == P5_RUN and "code" in _changed(state)):
             # Approving P5 also signs off code that self-healing changed.
             update["code"] = state.code.model_copy(update={"is_approved": True})
@@ -499,6 +575,9 @@ class PhaseNodes:
             export_code_artefacts(base, state.code)
         elif phase == P5_RUN:
             export_test_artefacts(base, state.tests)
+            export_code_artefacts(base, state.code)
+        elif phase == P7:
+            export_maintenance_artefacts(base, state.design, state.drift_report)
             export_code_artefacts(base, state.code)
         elif phase in (P6, P6_VERIFY):
             export_deployment_artefacts(base, state.deployment)

@@ -21,12 +21,22 @@ from __future__ import annotations
 
 import json
 import uuid
+from pathlib import Path
 from typing import Any, Callable, Dict, List
 
 import streamlit as st
+from streamlit_mermaid import st_mermaid
 
+from src.agents.p7_maintenance.agent import read_code_from_disk
 from src.core.llm import LLMClient
-from src.core.state import PhaseResult, ProjectState
+from src.core.state import (
+    DeploymentArtefacts,
+    GeneratedCode,
+    PhaseResult,
+    ProjectState,
+    TestResult,
+    UMLDiagrams,
+)
 from src.orchestration.graph import Orchestrator, approval_blocker
 from src.orchestration.nodes import (
     ARTEFACT_OF_PHASE,
@@ -39,6 +49,7 @@ from src.orchestration.nodes import (
     P5_RUN,
     P6,
     P6_VERIFY,
+    P7,
     PHASE_ORDER,
 )
 
@@ -53,6 +64,7 @@ PHASE_LABELS = {
     P5_RUN: "P5 Test run (Docker)",
     P6: "P6 Deployment artefacts",
     P6_VERIFY: "P6 Verification (Docker)",
+    P7: "P7 Drift check",
 }
 
 _STATUS_BADGE = {
@@ -69,6 +81,7 @@ _VIEWS = {
     "Code": "code",
     "Tests": "tests",
     "Deployment": "deployment",
+    "Drift": "drift_report",
 }
 
 
@@ -164,6 +177,47 @@ def _render_start(orch: Orchestrator) -> None:
             _chat("user", f"Start from showcase `{state.project_name}` at P4.")
             _run(lambda: orch.start(thread, state), orch, thread, before=0)
             st.rerun()
+
+        project_dir = _project_dir(orch, project)
+        has_code = ready and project_dir is not None and (project_dir / "p4_code").is_dir()
+        st.caption(
+            "Drift check: compares the class diagram with the exported code in "
+            "`p4_code/` (edit it in your IDE first for the demo)."
+        )
+        if st.button("Start drift check (P7)", disabled=not has_code, key="pl_start_p7"):
+            state = _maintenance_state(project, req, design, project_dir)
+            thread = _new_thread()
+            _chat("user", f"Start the drift check for `{project}` (P7).")
+            _run(lambda: orch.start(thread, state), orch, thread, before=0)
+            st.rerun()
+
+
+def _project_dir(orch: Orchestrator, project: str | None) -> Path | None:
+    export_dir = orch.nodes.export_dir
+    if export_dir is None or not project:
+        return None
+    return Path(export_dir) / project
+
+
+def _maintenance_state(project, req, design, project_dir: Path) -> ProjectState:
+    """State for a P7 start: approved design, code from disk, last tests and deployment."""
+    aligned = project_dir / "p7_maintenance" / "design.json"
+    if aligned.is_file():  # an earlier P7 run aligned the diagram
+        design = UMLDiagrams.model_validate_json(aligned.read_text(encoding="utf-8"))
+    tests_json = project_dir / "p5_tests" / "tests.json"
+    deployment_json = project_dir / "p6_deployment" / "deployment.json"
+    return ProjectState(
+        project_name=project,
+        current_phase=P7,
+        requirements=req.model_copy(deep=True, update={"is_approved": True}),
+        design=design.model_copy(deep=True, update={"is_approved": True}),
+        code=GeneratedCode(files=read_code_from_disk(project_dir), is_approved=True),
+        tests=(TestResult.model_validate_json(tests_json.read_text(encoding="utf-8"))
+               if tests_json.is_file() else TestResult()),
+        deployment=(DeploymentArtefacts.model_validate_json(
+            deployment_json.read_text(encoding="utf-8"))
+            if deployment_json.is_file() else DeploymentArtefacts()),
+    )
 
 
 def _new_thread() -> str:
@@ -261,18 +315,24 @@ def _render_controls(orch: Orchestrator, thread: str, state: ProjectState) -> No
         )
         c1, c2, c3 = st.columns(3)
         approve = c1.form_submit_button("Approve & continue", type="primary", disabled=failed)
-        change = c2.form_submit_button("Retry" if failed else "Request change")
+        change_label = "Retry" if failed else ("Check drift again" if phase == P7 else "Request change")
+        change = c2.form_submit_button(change_label)
         edit = c3.form_submit_button("Edit manually", disabled=failed)
         bugfix = (
             st.form_submit_button("Send failures to P4 (bugfix)")
             if phase == P5_RUN else False
         )
+        align_uml = align_code = False
+        if phase == P7 and state.drift_detected:
+            d1, d2 = st.columns(2)
+            align_uml = d1.form_submit_button("Update diagram from code")
+            align_code = d2.form_submit_button("Update code from diagram")
 
     if approve:
         _decide(orch, thread, {"action": "approve", "force": bool(force)},
                 f"Approve {PHASE_LABELS.get(phase, phase)}.")
     elif change:
-        if not feedback.strip() and not failed:
+        if not feedback.strip() and not failed and phase != P7:
             st.warning("Describe the change in the feedback field first.")
         else:
             _decide(orch, thread, {"action": "refine", "feedback": feedback},
@@ -283,8 +343,32 @@ def _render_controls(orch: Orchestrator, thread: str, state: ProjectState) -> No
     elif bugfix:
         _decide(orch, thread, {"action": "bugfix", "feedback": feedback},
                 "Send the failing tests back to P4." + (f" {feedback.strip()}" if feedback.strip() else ""))
+    elif align_uml:
+        _decide(orch, thread, {"action": "align_uml"}, "Update the class diagram from the code.")
+    elif align_code:
+        _decide(orch, thread, {"action": "align_code", "feedback": feedback},
+                "Update the code from the class diagram.")
 
+    if phase == P7:
+        _reload_from_disk_button(orch, thread, state)
     _reset_button()
+
+
+def _reload_from_disk_button(orch: Orchestrator, thread: str, state: ProjectState) -> None:
+    """Demo: the developer edits p4_code/ in the IDE, then P7 re-reads it."""
+    project_dir = _project_dir(orch, state.project_name)
+    if project_dir is None or not (project_dir / "p4_code").is_dir():
+        return
+    st.caption(f"Edited the code in `{project_dir / 'p4_code'}`? Re-read it and check again.")
+    if st.button("Reload code from disk", key="pl_reload_code"):
+        try:
+            files = read_code_from_disk(project_dir)
+        except OSError as exc:
+            st.error(f"Could not read the code: {exc}")
+            return
+        edited = state.code.model_copy(update={"files": files}).model_dump(mode="json")
+        _decide(orch, thread, {"action": "edit", "edited": edited},
+                f"Reload the code from `{project_dir / 'p4_code'}`.")
 
 
 def _render_editor(orch: Orchestrator, thread: str, state: ProjectState) -> None:
@@ -364,6 +448,8 @@ def _chat(role: str, content: str) -> None:
 # Right column
 # ---------------------------------------------------------------------------
 def _default_view(phase: str) -> str:
+    if phase == P7:
+        return "Drift"
     if phase == DONE:
         return "Deployment"
     field = ARTEFACT_OF_PHASE.get(phase, ("requirements", None))[0]
@@ -402,6 +488,8 @@ def _render_viewer(state: ProjectState, renderers: Dict[str, Callable[..., None]
             renderers["tests"](state.tests)
         else:
             st.info("No tests yet.")
+    elif view == "Drift":
+        _render_drift(state)
     elif view == "Deployment":
         _render_container_status(state)
         if state.deployment.dockerfile:
@@ -421,3 +509,40 @@ def _render_container_status(state: ProjectState) -> None:
         "skipped": ":gray[skipped (Docker disabled)]",
     }.get(status, status)
     st.markdown(f"**Container status:** {text}")
+
+
+def _render_drift(state: ProjectState) -> None:
+    report = state.drift_report
+    if report is None:
+        st.info("No drift check yet. It runs in P7.")
+        return
+    drift, info = report.drift_items(), report.info_items()
+    if drift:
+        st.error(f"Drift detected: {len(drift)} difference(s) between class diagram and code.")
+    else:
+        st.success("No drift: the class diagram and the code match.")
+    rows = [
+        {
+            "severity": item.severity,
+            "element": item.kind,
+            "where": "code only" if item.direction == "missing_in_uml" else "diagram only",
+            "name": f"{item.class_name}.{item.member}" if item.member else item.class_name,
+            "location": item.location,
+            "detail": item.detail,
+        }
+        for item in report.items
+    ]
+    if rows:
+        st.dataframe(rows, hide_index=True, use_container_width=True)
+    st.caption(
+        f"{len(report.checked_classes)} classes checked. Info items (exceptions, internal "
+        f"attributes: {len(info)}) are implementation details and do not count as drift."
+    )
+    if state.design is not None and state.design.class_diagram:
+        st.markdown("#### Class diagram")
+        try:
+            st_mermaid(state.design.class_diagram, height="420px", key="pl_drift_class")
+        except Exception as exc:
+            st.error(f"Could not render the class diagram: {exc}")
+        with st.expander("Show Mermaid source"):
+            st.code(state.design.class_diagram, language="mermaid")

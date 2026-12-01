@@ -4,7 +4,8 @@ Flow::
 
     P1 -> review -> P2 -> review -> P3 -> review -> P4 -> review
        -> P5_TEST_GENERATION -> review -> P5_TEST_RUN -> review
-       -> P6_DEPLOYMENT -> review -> P6_VERIFICATION -> review -> END
+       -> P6_DEPLOYMENT -> review -> P6_VERIFICATION -> review
+       -> P7_DRIFT -> review -> END   (or back to P5 when P7 changed the code)
 
 Every phase node ends in the same ``review`` node. It pauses the graph with
 ``interrupt()`` and resumes with a :class:`ReviewDecision`:
@@ -13,6 +14,9 @@ Every phase node ends in the same ``review`` node. It pauses the graph with
 - ``refine``   -> same phase again with feedback (refinement cycle)
 - ``edit``     -> artefact replaced by the developer, then reviewed again
 - ``bugfix``   -> after P5_TEST_RUN only: failures go back to P4 (bugfix cycle)
+- ``align_uml`` / ``align_code`` -> P7 only: repair the drift in one direction,
+  then check again. Approving P7 after a code change re-runs tests and
+  deployment (maintenance cycle).
 
 Without Docker permission (``allow_docker=False``) the execution steps
 P5_TEST_RUN and P6_VERIFICATION are skipped. Each skip is recorded as a
@@ -65,6 +69,7 @@ from src.orchestration.nodes import (
     P5_RUN,
     P6,
     P6_VERIFY,
+    P7,
     PHASE_ORDER,
     OrchestrationState,
     PhaseNodes,
@@ -99,8 +104,12 @@ def make_serializer() -> JsonPlusSerializer:
 # ---------------------------------------------------------------------------
 # Routing
 # ---------------------------------------------------------------------------
-def _next_phase(phase: str, allow_docker: bool) -> str:
+def _next_phase(state: OrchestrationState, allow_docker: bool) -> str:
     """Phase after an approval. Execution steps need Docker permission."""
+    phase = state.current_phase
+    if phase == P7:
+        # Code changed during maintenance: test and deploy it again.
+        return P5_GEN if state.p7_code_changed else END
     following = {
         P1: P2,
         P2: P3,
@@ -108,8 +117,8 @@ def _next_phase(phase: str, allow_docker: bool) -> str:
         P4: P5_GEN,
         P5_GEN: P5_RUN if allow_docker else P6,
         P5_RUN: P6,
-        P6: P6_VERIFY if allow_docker else END,
-        P6_VERIFY: END,
+        P6: P6_VERIFY if allow_docker else P7,
+        P6_VERIFY: P7,
     }
     return following[phase]
 
@@ -161,6 +170,8 @@ def approval_blocker(state: ProjectState) -> Optional[str]:
         return "The test run did not pass."
     if phase == P6_VERIFY and state.deployment.build_status != "built":
         return f"The container verification did not succeed ({state.deployment.build_status})."
+    if phase == P7 and state.drift_detected:
+        return "Drift between class diagram and code remains."
     return None
 
 
@@ -185,16 +196,18 @@ def _handle_decision(
         blocker = approval_blocker(state)
         if blocker and not decision.force:
             return _reject(state, f"{blocker} Fix it or approve with force=True.")
-        target = _next_phase(phase, nodes.allow_docker)
+        target = _next_phase(state, nodes.allow_docker)
         skipped = None if nodes.allow_docker else _SKIPPED_WITHOUT_DOCKER.get(phase)
         update = nodes.approve(state, skipped_next=skipped)
+        if phase == P7:
+            update["p7_code_changed"] = False
         if target == END:
             update["current_phase"] = DONE
         return Command(update=update, goto=target)
 
     if decision.action == "refine":
         feedback = decision.feedback.strip()
-        if not (feedback or decision.answers or failed):
+        if not (feedback or decision.answers or failed or phase == P7):
             return _reject(state, "'refine' needs feedback or answers.")
         update: Dict[str, Any] = {
             "human_feedback": feedback or state.human_feedback,
@@ -212,6 +225,13 @@ def _handle_decision(
             return _reject(state, f"the edited {field} is not valid: {exc}")
         if hasattr(artefact, "is_approved"):
             artefact.is_approved = False
+        if phase == P7:
+            # New code (e.g. re-read from disk after a manual change): check
+            # the drift again right away; the code must be re-tested later.
+            return Command(
+                update={field: artefact, "p7_code_changed": True, "p7_action": ""},
+                goto=P7,
+            )
         edited = PhaseResult(
             phase=phase,
             changed_artefacts=[field],
@@ -225,6 +245,16 @@ def _handle_decision(
                 "phase_results": [*state.phase_results, edited],
             },
             goto=REVIEW,
+        )
+
+    if decision.action in ("align_uml", "align_code"):
+        if phase != P7:
+            return _reject(state, f"'{decision.action}' is only available in P7.")
+        if not state.drift_detected:
+            return _reject(state, "there is no drift to repair.")
+        return Command(
+            update={"p7_action": decision.action, "human_feedback": decision.feedback.strip() or None},
+            goto=P7,
         )
 
     # bugfix

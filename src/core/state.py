@@ -247,6 +247,41 @@ class DeploymentArtefacts(BaseModel):
 
 
 # ---------------------------------------------------------------------------
+# P7 - Drift between the class diagram and the code (Person 3)
+# ---------------------------------------------------------------------------
+class DriftItem(BaseModel):
+    """One difference between the UML class diagram and the code."""
+
+    kind: str = Field(description="class, method, attribute or enum_value")
+    direction: str = Field(description="missing_in_code or missing_in_uml")
+    class_name: str
+    member: str = ""
+    severity: str = Field(
+        default="drift",
+        description="drift (counts as drift) or info (implementation detail)",
+    )
+    location: str = Field(default="", description="e.g. app/service.py:12 or class diagram")
+    detail: str = ""
+
+
+class DriftReport(BaseModel):
+    """Result of comparing the class diagram with the code via ``ast``."""
+
+    items: List[DriftItem] = Field(default_factory=list)
+    checked_classes: List[str] = Field(default_factory=list)
+
+    def drift_items(self) -> List[DriftItem]:
+        return [item for item in self.items if item.severity == "drift"]
+
+    def info_items(self) -> List[DriftItem]:
+        return [item for item in self.items if item.severity == "info"]
+
+    @property
+    def has_drift(self) -> bool:
+        return bool(self.drift_items())
+
+
+# ---------------------------------------------------------------------------
 # Orchestration - what a phase reports to the developer (Person 3)
 # ---------------------------------------------------------------------------
 class PhaseResult(BaseModel):
@@ -281,6 +316,7 @@ class ProjectState(BaseModel):
     deployment: DeploymentArtefacts = Field(default_factory=DeploymentArtefacts)
 
     drift_detected: bool = False
+    drift_report: Optional[DriftReport] = None
 
     # -- orchestration additions (defaults keep backwards compatibility) ----
     #: The report currently waiting for the developer's decision.

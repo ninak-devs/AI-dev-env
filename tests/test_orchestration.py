@@ -31,6 +31,7 @@ from src.orchestration.nodes import (
     P5_RUN,
     P6,
     P6_VERIFY,
+    P7,
 )
 
 
@@ -198,7 +199,7 @@ def test_full_pipeline_without_docker(tmp_path: Path):
     assert state.current_phase == P1
     assert state.requirements.unanswered_questions() == []
 
-    expected = [P2, P3, P4, P5_GEN, P6, DONE]  # no Docker: run steps are skipped
+    expected = [P2, P3, P4, P5_GEN, P6, P7, DONE]  # no Docker: run steps are skipped
     for phase in expected:
         state = orch.resume("t1", APPROVE)
         assert state.current_phase == phase
@@ -212,7 +213,8 @@ def test_full_pipeline_without_docker(tmp_path: Path):
     assert stub.remaining() == {}
 
     approved = [r.phase for r in state.phase_results if r.status == "APPROVED"]
-    assert approved == [P1, P2, P3, P4, P5_GEN, P6]
+    assert approved == [P1, P2, P3, P4, P5_GEN, P6, P7]
+    assert state.drift_detected is False
 
     # Skipped execution steps are recorded for the UI.
     skipped = [r.phase for r in state.phase_results if r.status == "SKIPPED"]
@@ -226,6 +228,7 @@ def test_full_pipeline_without_docker(tmp_path: Path):
     assert (project / "p2_design" / "03_class.mmd").exists()
     assert (project / "p4_code" / "app" / "models.py").exists()
     assert (project / "p6_deployment").is_dir()
+    assert (project / "p7_maintenance" / "drift_report.json").exists()
     saved = json.loads((project / "project_state.json").read_text(encoding="utf-8"))
     assert "review_answers" not in saved
 
@@ -377,6 +380,8 @@ def test_failed_test_run_and_failed_verification_need_force(monkeypatch):
     assert "container verification did not succeed" in state.pending_review.agent_message
     assert not orch.is_finished("t9")
     state = orch.resume("t9", {"action": "approve", "force": True})
+    assert state.current_phase == P7
+    orch.resume("t9", APPROVE)
     assert orch.is_finished("t9")
 
 
