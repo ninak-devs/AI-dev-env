@@ -336,6 +336,50 @@ def test_bugfix_cycle_sends_failures_back_to_p4_and_keeps_tests():
     assert not [r for r in state.phase_results if r.status == "SKIPPED"]
 
 
+def test_failed_test_run_and_failed_verification_need_force(monkeypatch):
+    from src.agents.p6_deployment.agent import DeploymentAgent
+
+    def fake_verify(self, code, artefacts):
+        artefacts.build_status = "failed"
+        artefacts.build_log = "Container stopped or reported an unhealthy state."
+        return artefacts
+
+    monkeypatch.setattr(DeploymentAgent, "build_and_verify", fake_verify)
+    failing = RunOutcome(executed=True, passed=False, returncode=1, failures=["test_done"])
+    stub = StubClient(
+        {
+            _GeneratedCodePayload: [{"files": dict(CODE_FILES)}],
+            _TestPayload: [{"test_files": dict(TEST_FILES)}],
+            _HealingPayload: [{"files": {}}],
+            _DeploymentPayload: [dict(DEPLOYMENT)],
+        }
+    )
+    orch = Orchestrator(stub, allow_docker=True, sandbox=FakeSandbox([failing]))
+    orch.start("t9", _approved_state(P4))
+    orch.resume("t9", APPROVE)
+    state = orch.resume("t9", APPROVE)
+    assert state.current_phase == P5_RUN
+
+    # Red tests: a plain approval is refused, an explicit override passes.
+    state = orch.resume("t9", APPROVE)
+    assert state.current_phase == P5_RUN
+    assert "The test run did not pass" in state.pending_review.agent_message
+    state = orch.resume("t9", {"action": "approve", "force": True})
+    assert state.current_phase == P6
+
+    state = orch.resume("t9", APPROVE)
+    assert state.current_phase == P6_VERIFY
+    assert state.deployment.build_status == "failed"
+
+    # Failed verification: same rule.
+    state = orch.resume("t9", APPROVE)
+    assert state.current_phase == P6_VERIFY
+    assert "container verification did not succeed" in state.pending_review.agent_message
+    assert not orch.is_finished("t9")
+    state = orch.resume("t9", {"action": "approve", "force": True})
+    assert orch.is_finished("t9")
+
+
 def test_bugfix_only_after_test_run():
     stub = StubClient({_GeneratedCodePayload: [{"files": dict(CODE_FILES)}]})
     orch = Orchestrator(stub)

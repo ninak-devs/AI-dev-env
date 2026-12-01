@@ -148,6 +148,22 @@ def build_graph(nodes: PhaseNodes) -> StateGraph:
     return graph
 
 
+def approval_blocker(state: ProjectState) -> Optional[str]:
+    """Why approving the current phase needs an explicit override, if at all.
+
+    A failed check must not pass silently: open clarifying questions, red
+    tests and a failed container verification all need ``force=True``.
+    """
+    phase = state.current_phase
+    if phase == P1 and state.requirements.unanswered_questions():
+        return "Clarifying questions are still open."
+    if phase == P5_RUN and not state.tests.passed:
+        return "The test run did not pass."
+    if phase == P6_VERIFY and state.deployment.build_status != "built":
+        return f"The container verification did not succeed ({state.deployment.build_status})."
+    return None
+
+
 def _reject(state: OrchestrationState, reason: str) -> Command:
     """Stay at the review gate and tell the developer why."""
     pending = state.pending_review or PhaseResult(phase=state.current_phase)
@@ -166,11 +182,9 @@ def _handle_decision(
     if decision.action == "approve":
         if failed:
             return _reject(state, "a failed phase cannot be approved. Use 'refine' to retry.")
-        if phase == P1 and state.requirements.unanswered_questions() and not decision.force:
-            return _reject(
-                state,
-                "clarifying questions are still open. Answer them or approve with force=True.",
-            )
+        blocker = approval_blocker(state)
+        if blocker and not decision.force:
+            return _reject(state, f"{blocker} Fix it or approve with force=True.")
         target = _next_phase(phase, nodes.allow_docker)
         skipped = None if nodes.allow_docker else _SKIPPED_WITHOUT_DOCKER.get(phase)
         update = nodes.approve(state, skipped_next=skipped)

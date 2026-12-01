@@ -27,7 +27,7 @@ import streamlit as st
 
 from src.core.llm import LLMClient
 from src.core.state import PhaseResult, ProjectState
-from src.orchestration.graph import Orchestrator
+from src.orchestration.graph import Orchestrator, approval_blocker
 from src.orchestration.nodes import (
     ARTEFACT_OF_PHASE,
     DONE,
@@ -249,9 +249,15 @@ def _render_controls(orch: Orchestrator, thread: str, state: ProjectState) -> No
     failed = pending is not None and pending.status == "FAILED"
     with st.form("pl_review", clear_on_submit=True):
         feedback = st.text_area("Feedback / change request", key="pl_feedback", height=90)
+        blocker = approval_blocker(state)
+        if blocker:
+            st.warning(blocker)
         force = (
-            st.checkbox("Approve with open questions", key="pl_force")
-            if open_questions else False
+            st.checkbox(
+                "Approve with open questions" if open_questions else "Approve despite failure",
+                key="pl_force",
+            )
+            if blocker else False
         )
         c1, c2, c3 = st.columns(3)
         approve = c1.form_submit_button("Approve & continue", type="primary", disabled=failed)

@@ -12,3 +12,5 @@ workspace/
 *.log
 presentation_coding*.pptx
 CLAUDE.md
+# Raw LLM payloads dumped by LLMClient on invalid JSON (may contain prompts)
+debug/

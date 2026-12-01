@@ -100,7 +100,8 @@ class ReviewDecision(BaseModel):
     feedback: str = ""
     answers: Dict[str, str] = Field(default_factory=dict)
     edited: Optional[Dict[str, Any]] = None
-    #: Approve P1 even though clarifying questions are still open.
+    #: Approve despite a blocker: open P1 questions, red tests or a failed
+    #: container verification (see ``graph.approval_blocker``).
     force: bool = False
 
 

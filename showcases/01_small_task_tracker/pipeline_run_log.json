@@ -1,0 +1,68 @@
+{
+  "showcase": "01_small_task_tracker",
+  "finished": true,
+  "run_at": "2026-12-01T19:51:19",
+  "tests_passed": true,
+  "coverage_percent": 87.0,
+  "healing_log": [],
+  "build_status": "built",
+  "skipped_phases": [],
+  "steps": [
+    {
+      "decision": "start",
+      "seconds": 0.0,
+      "phase": "P4_CODE",
+      "status": "AWAITING_REVIEW",
+      "message": "6 files generated. Structural validation passed."
+    },
+    {
+      "decision": "approve",
+      "seconds": 0.0,
+      "phase": "P5_TEST_GENERATION",
+      "status": "AWAITING_REVIEW",
+      "message": "13 test files generated."
+    },
+    {
+      "decision": "approve",
+      "seconds": 1.2,
+      "phase": "P5_TEST_RUN",
+      "status": "AWAITING_REVIEW",
+      "message": "Tests passed. Coverage 87%. Self-healing attempts: 0."
+    },
+    {
+      "decision": "approve",
+      "seconds": 0.0,
+      "phase": "P6_DEPLOYMENT",
+      "status": "AWAITING_REVIEW",
+      "message": "Deployment artefacts: generated."
+    },
+    {
+      "decision": "approve",
+      "seconds": 3.1,
+      "phase": "P6_VERIFICATION",
+      "status": "AWAITING_REVIEW",
+      "message": "Verification: failed.\nImage built.\nContainer started.\nContainer stopped or reported an unhealthy state.\nTemporary Docker resources removed."
+    },
+    {
+      "decision": "refine",
+      "seconds": 27.7,
+      "phase": "P6_DEPLOYMENT",
+      "status": "AWAITING_REVIEW",
+      "message": "Deployment artefacts: generated."
+    },
+    {
+      "decision": "approve",
+      "seconds": 3.6,
+      "phase": "P6_VERIFICATION",
+      "status": "AWAITING_REVIEW",
+      "message": "Verification: built.\nImage built.\nContainer started.\nContainer passed its health probe.\nTemporary Docker resources removed."
+    },
+    {
+      "decision": "approve",
+      "seconds": 0.0,
+      "phase": "DONE",
+      "status": "-",
+      "message": ""
+    }
+  ]
+}

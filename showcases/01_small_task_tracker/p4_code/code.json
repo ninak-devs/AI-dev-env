@@ -1,0 +1,290 @@
+{
+  "files": {
+    "app/__init__.py": "\"\"\"Offline single-user to-do list application.\"\"\"\n",
+    "app/models.py": "\"\"\"Domain model for the offline to-do list application.\"\"\"\n\nfrom __future__ import annotations\n\nfrom dataclasses import dataclass, field\nfrom datetime import date, datetime, timezone\nfrom enum import Enum\nfrom typing import Iterable, Optional\n\nMAX_TITLE_LENGTH = 200\nMAX_TAG_LENGTH = 50\n\n\nclass Priority(Enum):\n    low = \"low\"\n    medium = \"medium\"\n    high = \"high\"\n\n    @classmethod\n    def parse(cls, value: object) -> \"Priority\":\n        if isinstance(value, cls):\n            return value\n        if value is None:\n            return cls.medium\n        try:\n            return cls(str(value).strip().lower())\n        except ValueError as exc:\n            raise ValueError(\n                f\"invalid priority {value!r}: expected one of low, medium, high\"\n            ) from exc\n\n\nclass TaskStatus(Enum):\n    Open = \"open\"\n    Completed = \"done\"\n\n    @classmethod\n    def parse(cls, value: object) -> \"TaskStatus\":\n        if isinstance(value, cls):\n            return value\n        if value is None:\n            return cls.Open\n        text = str(value).strip().lower()\n        for member in cls:\n            if member.value == text or member.name.lower() == text:\n                return member\n        raise ValueError(f\"invalid status {value!r}: expected open or done\")\n\n\n@dataclass\nclass Tag:\n    name: str\n\n    def __post_init__(self) -> None:\n        self.name = self.normalise()\n\n    def normalise(self) -> str:\n        if not isinstance(self.name, str):\n            raise ValueError(\"tag name must be a string\")\n        normalised = self.name.strip().lower()\n        if not normalised:\n            raise ValueError(\"tag name must not be empty\")\n        if len(normalised) > MAX_TAG_LENGTH:\n            raise ValueError(\n                f\"tag must be at most {MAX_TAG_LENGTH} characters (got {len(normalised)})\"\n            )\n        return normalised\n\n\ndef normalise_tags(tags: Optional[Iterable[object]]) -> list[Tag]:\n    \"\"\"Normalise a comma-separated string or iterable into unique Tag objects.\"\"\"\n    if tags is None:\n        return []\n    if isinstance(tags, str):\n        raw: list[object] = tags.split(\",\")\n    else:\n        raw = list(tags)\n    seen: set[str] = set()\n    result: list[Tag] = []\n    for item in raw:\n        if isinstance(item, Tag):\n            tag = item\n        else:\n            text = str(item).strip()\n            if not text:\n                continue\n            tag = Tag(text)\n        if tag.name in seen:\n            continue\n        seen.add(tag.name)\n        result.append(tag)\n    return result\n\n\n@dataclass\nclass Task:\n    id: Optional[int] = None\n    title: str = \"\"\n    priority: Priority = Priority.medium\n    status: TaskStatus = TaskStatus.Open\n    dueDate: Optional[datetime] = None\n    createdAt: datetime = field(default_factory=lambda: datetime.now(timezone.utc))\n    tags: list[Tag] = field(default_factory=list)\n    completedAt: Optional[datetime] = None\n\n    @classmethod\n    def create(\n        cls,\n        title: str,\n        priority: Priority = Priority.medium,\n        tags: Optional[Iterable[object]] = None,\n        dueDate: Optional[datetime] = None,\n    ) -> \"Task\":\n        return cls(\n            id=None,\n            title=title,\n            priority=priority if isinstance(priority, Priority) else Priority.parse(priority),\n            status=TaskStatus.Open,\n            dueDate=dueDate,\n            createdAt=datetime.now(timezone.utc),\n            tags=normalise_tags(tags),\n            completedAt=None,\n        )\n\n    def edit(\n        self,\n        title: Optional[str] = None,\n        priority: Optional[Priority] = None,\n        tags: Optional[Iterable[object]] = None,\n        dueDate: Optional[datetime] = None,\n    ) -> None:\n        if title is not None:\n            self.title = title\n        if priority is not None:\n            self.priority = priority if isinstance(priority, Priority) else Priority.parse(priority)\n        if tags is not None:\n            self.tags = normalise_tags(tags)\n        if dueDate is not None:\n            self.dueDate = dueDate\n\n    def markDone(self) -> None:\n        self.status = TaskStatus.Completed\n        self.completedAt = datetime.now(timezone.utc)\n\n    def reopen(self) -> None:\n        self.status = TaskStatus.Open\n        self.completedAt = None\n\n    def delete(self) -> None:\n        self.id = None\n        self.tags = []\n\n    def isOverdue(self, today: date | datetime) -> bool:\n        if self.dueDate is None or self.status != TaskStatus.Open:\n            return False\n        due = self.dueDate.date() if isinstance(self.dueDate, datetime) else self.dueDate\n        reference = today.date() if isinstance(today, datetime) else today\n        return due < reference\n\n\n@dataclass\nclass SearchCriteria:\n    query: Optional[str] = None\n    priority: Optional[Priority] = None\n    status: Optional[TaskStatus] = None\n    overdueOnly: bool = False\n    tags: list[str] = field(default_factory=list)\n\n    def matches(self, task: Task) -> bool:\n        if self.query:\n            if self.query.strip().lower() not in task.title.lower():\n                return False\n        if self.priority is not None and task.priority != self.priority:\n            return False\n        if self.status is not None and task.status != self.status:\n            return False\n        if self.overdueOnly and not task.isOverdue(date.today()):\n            return False\n        if self.tags:\n            task_tags = {tag.name for tag in task.tags}\n            for tag in self.tags:\n                if str(tag).strip().lower() not in task_tags:\n                    return False\n        return True\n",
+    "app/repository.py": "\"\"\"SQLite persistence layer for the to-do list application.\"\"\"\n\nfrom __future__ import annotations\n\nimport os\nimport sqlite3\nfrom contextlib import contextmanager\nfrom datetime import date, datetime\nfrom typing import Iterator, Optional\n\nfrom .models import Priority, SearchCriteria, Tag, Task, TaskStatus\n\nSCHEMA = \"\"\"\nCREATE TABLE IF NOT EXISTS tasks (\n    id INTEGER PRIMARY KEY AUTOINCREMENT,\n    title TEXT NOT NULL,\n    state TEXT NOT NULL CHECK (state IN ('open', 'done')),\n    priority TEXT NOT NULL CHECK (priority IN ('low', 'medium', 'high')),\n    created_at TEXT NOT NULL,\n    completed_at TEXT NULL,\n    due_date TEXT NULL\n);\n\nCREATE TABLE IF NOT EXISTS tags (\n    task_id INTEGER NOT NULL REFERENCES tasks(id) ON DELETE CASCADE,\n    tag TEXT NOT NULL,\n    PRIMARY KEY (task_id, tag)\n);\n\nCREATE INDEX IF NOT EXISTS idx_tasks_title ON tasks (title);\nCREATE INDEX IF NOT EXISTS idx_tags_tag ON tags (tag);\n\"\"\"\n\n\nclass StorageError(Exception):\n    \"\"\"Raised when the SQLite storage layer cannot be used.\"\"\"\n\n\nclass TaskRepository:\n    def __init__(self, db_path: Optional[str] = None) -> None:\n        self.db_path = db_path or os.environ.get(\"TODO_DB_PATH\", \"./todo.db\")\n        self._ensure_schema()\n\n    @contextmanager\n    def _connection(self) -> Iterator[sqlite3.Connection]:\n        conn = self._connect()\n        try:\n            yield conn\n            conn.commit()\n        except Exception:\n            conn.rollback()\n            raise\n        finally:\n            conn.close()\n\n    def _connect(self) -> sqlite3.Connection:\n        try:\n            conn = sqlite3.connect(self.db_path, timeout=5.0)\n            conn.execute(\"PRAGMA foreign_keys = ON\")\n            return conn\n        except sqlite3.Error as exc:\n            raise StorageError(f\"cannot open database {self.db_path}: {exc}\") from exc\n\n    def _ensure_schema(self) -> None:\n        existed = os.path.exists(self.db_path)\n        try:\n            conn = self._connect()\n            try:\n                conn.executescript(SCHEMA)\n                conn.commit()\n            finally:\n                conn.close()\n        except StorageError:\n            raise\n        except sqlite3.Error as exc:\n            raise StorageError(\n                f\"cannot initialise database {self.db_path}: {exc}\"\n            ) from exc\n        if not existed:\n            try:\n                os.chmod(self.db_path, 0o600)\n            except OSError:\n                pass\n\n    def _row_to_task(self, conn: sqlite3.Connection, row: tuple) -> Task:\n        task_id, title, state, priority, created_at, completed_at, due_date = row\n        tag_rows = conn.execute(\n            \"SELECT tag FROM tags WHERE task_id = ? ORDER BY tag\", (task_id,)\n        ).fetchall()\n        return Task(\n            id=task_id,\n            title=title,\n            priority=Priority.parse(priority),\n            status=TaskStatus.parse(state),\n            dueDate=datetime.fromisoformat(due_date) if due_date else None,\n            createdAt=datetime.fromisoformat(created_at),\n            tags=[Tag(tag_row[0]) for tag_row in tag_rows],\n            completedAt=datetime.fromisoformat(completed_at) if completed_at else None,\n        )\n\n    def insert(self, task: Task) -> int:\n        try:\n            with self._connection() as conn:\n                cursor = conn.execute(\n                    \"INSERT INTO tasks (title, state, priority, created_at, completed_at, due_date) \"\n                    \"VALUES (?, ?, ?, ?, ?, ?)\",\n                    (\n                        task.title,\n                        task.status.value,\n                        task.priority.value,\n                        task.createdAt.isoformat(),\n                        task.completedAt.isoformat() if task.completedAt else None,\n                        task.dueDate.isoformat() if task.dueDate else None,\n                    ),\n                )\n                task_id = int(cursor.lastrowid)\n                for tag in task.tags:\n                    conn.execute(\n                        \"INSERT OR IGNORE INTO tags (task_id, tag) VALUES (?, ?)\",\n                        (task_id, tag.name),\n                    )\n        except sqlite3.Error as exc:\n            raise StorageError(\n                f\"database write failed at {self.db_path}: {exc}\"\n            ) from exc\n        task.id = task_id\n        return task_id\n\n    def update(self, task: Task) -> None:\n        if task.id is None:\n            raise StorageError(\"cannot update a task without an id\")\n        try:\n            with self._connection() as conn:\n                cursor = conn.execute(\n                    \"UPDATE tasks SET title = ?, state = ?, priority = ?, \"\n                    \"completed_at = ?, due_date = ? WHERE id = ?\",\n                    (\n                        task.title,\n                        task.status.value,\n                        task.priority.value,\n                        task.completedAt.isoformat() if task.completedAt else None,\n                        task.dueDate.isoformat() if task.dueDate else None,\n                        task.id,\n                    ),\n                )\n                if cursor.rowcount == 0:\n                    raise StorageError(f\"task {task.id} not found in {self.db_path}\")\n                conn.execute(\"DELETE FROM tags WHERE task_id = ?\", (task.id,))\n                for tag in task.tags:\n                    conn.execute(\n                        \"INSERT OR IGNORE INTO tags (task_id, tag) VALUES (?, ?)\",\n                        (task.id, tag.name),\n                    )\n        except sqlite3.Error as exc:\n            raise StorageError(\n                f\"database write failed at {self.db_path}: {exc}\"\n            ) from exc\n\n    def deleteById(self, task_id: int) -> None:\n        try:\n            with self._connection() as conn:\n                cursor = conn.execute(\"DELETE FROM tasks WHERE id = ?\", (task_id,))\n                if cursor.rowcount == 0:\n                    raise StorageError(f\"task {task_id} not found in {self.db_path}\")\n        except sqlite3.Error as exc:\n            raise StorageError(\n                f\"database write failed at {self.db_path}: {exc}\"\n            ) from exc\n\n    def findById(self, task_id: int) -> Optional[Task]:\n        try:\n            with self._connection() as conn:\n                row = conn.execute(\n                    \"SELECT id, title, state, priority, created_at, completed_at, due_date \"\n                    \"FROM tasks WHERE id = ?\",\n                    (task_id,),\n                ).fetchone()\n                if row is None:\n                    return None\n                return self._row_to_task(conn, row)\n        except sqlite3.Error as exc:\n            raise StorageError(\n                f\"database read failed at {self.db_path}: {exc}\"\n            ) from exc\n\n    def findAll(self, criteria: Optional[SearchCriteria] = None) -> list[Task]:\n        return self.search(criteria or SearchCriteria())\n\n    def search(self, criteria: SearchCriteria) -> list[Task]:\n        clauses: list[str] = []\n        params: list[object] = []\n        if criteria.query:\n            clauses.append(\"LOWER(t.title) LIKE ?\")\n            params.append(f\"%{criteria.query.strip().lower()}%\")\n        if criteria.priority is not None:\n            clauses.append(\"t.priority = ?\")\n            params.append(criteria.priority.value)\n        if criteria.status is not None:\n            clauses.append(\"t.state = ?\")\n            params.append(criteria.status.value)\n        if criteria.overdueOnly:\n            clauses.append(\n                \"t.due_date IS NOT NULL AND t.state = 'open' AND t.due_date < ?\"\n            )\n            params.append(date.today().isoformat())\n        for tag in criteria.tags:\n            clauses.append(\n                \"EXISTS (SELECT 1 FROM tags x WHERE x.task_id = t.id AND x.tag = ?)\"\n            )\n            params.append(str(tag).strip().lower())\n        sql = (\n            \"SELECT t.id, t.title, t.state, t.priority, t.created_at, \"\n            \"t.completed_at, t.due_date FROM tasks t\"\n        )\n        if clauses:\n            sql += \" WHERE \" + \" AND \".join(clauses)\n        sql += \" ORDER BY t.created_at ASC, t.id ASC\"\n        try:\n            with self._connection() as conn:\n                rows = conn.execute(sql, params).fetchall()\n                return [self._row_to_task(conn, row) for row in rows]\n        except sqlite3.Error as exc:\n            raise StorageError(\n                f\"database read failed at {self.db_path}: {exc}\"\n            ) from exc\n\n    def findOverdue(self, today: date | datetime) -> list[Task]:\n        reference = today.date() if isinstance(today, datetime) else today\n        try:\n            with self._connection() as conn:\n                rows = conn.execute(\n                    \"SELECT id, title, state, priority, created_at, completed_at, due_date \"\n                    \"FROM tasks WHERE due_date IS NOT NULL AND state = 'open' \"\n                    \"AND due_date < ? ORDER BY created_at ASC, id ASC\",\n                    (reference.isoformat(),),\n                ).fetchall()\n                return [self._row_to_task(conn, row) for row in rows]\n        except sqlite3.Error as exc:\n            raise StorageError(\n                f\"database read failed at {self.db_path}: {exc}\"\n            ) from exc\n",
+    "app/service.py": "\"\"\"Business logic and input validation for the to-do list application.\"\"\"\n\nfrom __future__ import annotations\n\nfrom datetime import date, datetime\nfrom typing import Iterable, Optional\n\nfrom .models import (\n    MAX_TAG_LENGTH,\n    MAX_TITLE_LENGTH,\n    Priority,\n    SearchCriteria,\n    Tag,\n    Task,\n    TaskStatus,\n    normalise_tags,\n)\nfrom .repository import TaskRepository\n\n\nclass ValidationError(Exception):\n    \"\"\"Raised when user-supplied input fails validation.\"\"\"\n\n\nclass NotFoundError(Exception):\n    \"\"\"Raised when a requested task does not exist.\"\"\"\n\n\ndef validate_title(title: object) -> str:\n    if not isinstance(title, str):\n        raise ValidationError(\"title must be a string\")\n    cleaned = title.strip()\n    if not cleaned:\n        raise ValidationError(\"title must not be empty\")\n    if len(cleaned) > MAX_TITLE_LENGTH:\n        raise ValidationError(\n            f\"title must be at most {MAX_TITLE_LENGTH} characters (got {len(cleaned)})\"\n        )\n    return cleaned\n\n\ndef validate_tags(tags: Optional[Iterable[object]]) -> list[Tag]:\n    try:\n        return normalise_tags(tags)\n    except ValueError as exc:\n        raise ValidationError(f\"tag invalid: {exc}\") from exc\n\n\ndef parse_due_date(value: object) -> Optional[datetime]:\n    if value is None or value == \"\":\n        return None\n    if isinstance(value, datetime):\n        return value\n    if isinstance(value, date):\n        return datetime(value.year, value.month, value.day)\n    try:\n        return datetime.fromisoformat(str(value))\n    except ValueError as exc:\n        raise ValidationError(\n            f\"due date {value!r} is not a valid ISO-8601 date\"\n        ) from exc\n\n\ndef parse_priority(value: object) -> Priority:\n    try:\n        return Priority.parse(value)\n    except ValueError as exc:\n        raise ValidationError(str(exc)) from exc\n\n\ndef parse_status(value: object) -> Optional[TaskStatus]:\n    if value is None:\n        return None\n    try:\n        return TaskStatus.parse(value)\n    except ValueError as exc:\n        raise ValidationError(str(exc)) from exc\n\n\nclass TaskService:\n    def __init__(self, repository: TaskRepository) -> None:\n        self.repository = repository\n\n    def createTask(\n        self,\n        title: object,\n        priority: object = Priority.medium,\n        tags: Optional[Iterable[object]] = None,\n        dueDate: object = None,\n    ) -> Task:\n        task = Task.create(\n            validate_title(title),\n            parse_priority(priority),\n            validate_tags(tags),\n            parse_due_date(dueDate),\n        )\n        self.repository.insert(task)\n        return task\n\n    def updateTask(\n        self,\n        task_id: int,\n        title: object = None,\n        priority: object = None,\n        tags: Optional[Iterable[object]] = None,\n        dueDate: object = None,\n    ) -> Task:\n        task = self.getTask(task_id)\n        task.edit(\n            validate_title(title) if title is not None else None,\n            parse_priority(priority) if priority is not None else None,\n            validate_tags(tags) if tags is not None else None,\n            parse_due_date(dueDate) if dueDate is not None else None,\n        )\n        self.repository.update(task)\n        return task\n\n    def markDone(self, task_id: int) -> Task:\n        task = self.getTask(task_id)\n        task.markDone()\n        self.repository.update(task)\n        return task\n\n    def reopen(self, task_id: int) -> Task:\n        task = self.getTask(task_id)\n        task.reopen()\n        self.repository.update(task)\n        return task\n\n    def deleteTask(self, task_id: int) -> None:\n        self.getTask(task_id)\n        self.repository.deleteById(task_id)\n\n    def getTask(self, task_id: object) -> Task:\n        if not isinstance(task_id, int) or isinstance(task_id, bool):\n            raise ValidationError(f\"id must be an integer (got {task_id!r})\")\n        task = self.repository.findById(task_id)\n        if task is None:\n            raise NotFoundError(f\"task {task_id} not found\")\n        return task\n\n    def listTasks(self, criteria: Optional[SearchCriteria] = None) -> list[Task]:\n        return self.repository.findAll(criteria)\n\n    def search(self, criteria: SearchCriteria) -> list[Task]:\n        return self.repository.search(criteria)\n\n    def listOverdue(self, today: Optional[date | datetime] = None) -> list[Task]:\n        return self.repository.findOverdue(today or date.today())\n",
+    "app/cli.py": "\"\"\"Command-line interface for the offline to-do list application.\"\"\"\n\nfrom __future__ import annotations\n\nimport argparse\nimport sys\n\nfrom .models import Priority, SearchCriteria, TaskStatus\nfrom .repository import StorageError, TaskRepository\nfrom .service import NotFoundError, TaskService, ValidationError\n\nEXIT_OK = 0\nEXIT_USAGE = 2\nEXIT_STORAGE = 3\n\n\ndef build_parser() -> argparse.ArgumentParser:\n    parser = argparse.ArgumentParser(\n        prog=\"todo\",\n        description=\"Offline single-user to-do list backed by SQLite.\",\n        epilog=(\n            \"Exit codes: 0 success, 2 invalid input or unknown task, \"\n            \"3 storage failure.\"\n        ),\n    )\n    sub = parser.add_subparsers(dest=\"command\", required=True)\n\n    p_add = sub.add_parser(\"add\", help=\"Create a task\")\n    p_add.add_argument(\"--title\", required=True, help=\"Task title (1-200 characters)\")\n    p_add.add_argument(\"--tags\", default=None, help=\"Comma-separated tags\")\n    p_add.add_argument(\n        \"--priority\", default=\"medium\", choices=[p.value for p in Priority]\n    )\n    p_add.add_argument(\"--due\", default=None, help=\"ISO-8601 due date\")\n\n    p_list = sub.add_parser(\"list\", help=\"List tasks\")\n    group = p_list.add_mutually_exclusive_group()\n    group.add_argument(\"--all\", action=\"store_true\", help=\"Show all tasks (default)\")\n    group.add_argument(\"--open\", dest=\"state\", action=\"store_const\", const=\"open\")\n    group.add_argument(\"--done\", dest=\"state\", action=\"store_const\", const=\"done\")\n    p_list.add_argument(\"--overdue\", action=\"store_true\")\n\n    p_update = sub.add_parser(\"update\", help=\"Update a task\")\n    p_update.add_argument(\"id\", type=int)\n    p_update.add_argument(\"--title\", default=None)\n    p_update.add_argument(\"--tags\", default=None)\n    p_update.add_argument(\n        \"--priority\", default=None, choices=[p.value for p in Priority]\n    )\n    p_update.add_argument(\"--due\", default=None)\n\n    p_done = sub.add_parser(\"done\", help=\"Mark a task as done\")\n    p_done.add_argument(\"id\", type=int)\n\n    p_reopen = sub.add_parser(\"reopen\", help=\"Reopen a completed task\")\n    p_reopen.add_argument(\"id\", type=int)\n\n    p_delete = sub.add_parser(\"delete\", help=\"Delete a task permanently\")\n    p_delete.add_argument(\"id\", type=int)\n\n    p_search = sub.add_parser(\"search\", help=\"Search tasks by title and/or tags\")\n    p_search.add_argument(\n        \"query\", nargs=\"?\", default=None, help=\"Case-insensitive title substring\"\n    )\n    p_search.add_argument(\n        \"--tag\",\n        dest=\"tags\",\n        action=\"append\",\n        default=[],\n        help=\"Tag filter (repeatable, AND semantics)\",\n    )\n    p_search.add_argument(\"--state\", choices=[\"open\", \"done\"], default=None)\n    p_search.add_argument(\n        \"--priority\", choices=[p.value for p in Priority], default=None\n    )\n    p_search.add_argument(\"--overdue\", action=\"store_true\")\n\n    return parser\n\n\ndef _print_tasks(tasks, empty_message: str) -> None:\n    if not tasks:\n        print(empty_message)\n        return\n    for task in tasks:\n        tags = \",\".join(tag.name for tag in task.tags) if task.tags else \"-\"\n        print(f\"{task.id}\\t{task.status.value}\\t{task.title}\\t[{tags}]\")\n\n\ndef dispatch(args: argparse.Namespace, service: TaskService) -> int:\n    if args.command == \"add\":\n        task = service.createTask(\n            args.title, priority=args.priority, tags=args.tags, dueDate=args.due\n        )\n        print(task.id)\n        return EXIT_OK\n\n    if args.command == \"list\":\n        criteria = SearchCriteria()\n        state = getattr(args, \"state\", None)\n        if state == \"open\":\n            criteria.status = TaskStatus.Open\n        elif state == \"done\":\n            criteria.status = TaskStatus.Completed\n        if args.overdue:\n            criteria.overdueOnly = True\n        _print_tasks(service.listTasks(criteria), \"No tasks found.\")\n        return EXIT_OK\n\n    if args.command == \"update\":\n        task = service.updateTask(\n            args.id,\n            title=args.title,\n            priority=args.priority,\n            tags=args.tags,\n            dueDate=args.due,\n        )\n        print(task.id)\n        return EXIT_OK\n\n    if args.command == \"done\":\n        task = service.markDone(args.id)\n        print(task.id)\n        return EXIT_OK\n\n    if args.command == \"reopen\":\n        task = service.reopen(args.id)\n        print(task.id)\n        return EXIT_OK\n\n    if args.command == \"delete\":\n        service.deleteTask(args.id)\n        print(f\"deleted {args.id}\")\n        return EXIT_OK\n\n    if args.command == \"search\":\n        criteria = SearchCriteria(\n            query=args.query,\n            priority=Priority(args.priority) if args.priority else None,\n            status=TaskStatus.parse(args.state) if args.state else None,\n            overdueOnly=args.overdue,\n            tags=list(args.tags),\n        )\n        _print_tasks(service.search(criteria), \"No matching tasks found.\")\n        return EXIT_OK\n\n    raise ValidationError(f\"unknown command {args.command!r}\")\n\n\ndef main(argv=None) -> int:\n    parser = build_parser()\n    args = parser.parse_args(argv)\n    try:\n        repository = TaskRepository()\n        service = TaskService(repository)\n        return dispatch(args, service)\n    except ValidationError as exc:\n        print(f\"error: {exc}\", file=sys.stderr)\n        return EXIT_USAGE\n    except NotFoundError as exc:\n        print(f\"error: {exc}\", file=sys.stderr)\n        return EXIT_USAGE\n    except StorageError as exc:\n        print(f\"error: {exc}\", file=sys.stderr)\n        return EXIT_STORAGE\n\n\nif __name__ == \"__main__\":\n    sys.exit(main())\n",
+    "requirements.txt": ""
+  },
+  "is_approved": true,
+  "class_model": {
+    "classes": [
+      {
+        "name": "Task",
+        "attributes": [
+          {
+            "name": "id",
+            "type": "int",
+            "visibility": "+"
+          },
+          {
+            "name": "title",
+            "type": "str",
+            "visibility": "+"
+          },
+          {
+            "name": "priority",
+            "type": "Priority",
+            "visibility": "+"
+          },
+          {
+            "name": "status",
+            "type": "TaskStatus",
+            "visibility": "+"
+          },
+          {
+            "name": "dueDate",
+            "type": "datetime",
+            "visibility": "+"
+          },
+          {
+            "name": "createdAt",
+            "type": "datetime",
+            "visibility": "+"
+          }
+        ],
+        "methods": [
+          {
+            "name": "create",
+            "parameters": [
+              "title",
+              "priority",
+              "tags",
+              "dueDate"
+            ],
+            "return_type": "Task",
+            "visibility": "+"
+          },
+          {
+            "name": "edit",
+            "parameters": [
+              "title",
+              "priority",
+              "tags",
+              "dueDate"
+            ],
+            "return_type": "None",
+            "visibility": "+"
+          },
+          {
+            "name": "markDone",
+            "parameters": [],
+            "return_type": "None",
+            "visibility": "+"
+          },
+          {
+            "name": "reopen",
+            "parameters": [],
+            "return_type": "None",
+            "visibility": "+"
+          },
+          {
+            "name": "delete",
+            "parameters": [],
+            "return_type": "None",
+            "visibility": "+"
+          },
+          {
+            "name": "isOverdue",
+            "parameters": [
+              "today"
+            ],
+            "return_type": "bool",
+            "visibility": "+"
+          }
+        ],
+        "is_enumeration": false,
+        "enum_values": []
+      },
+      {
+        "name": "Tag",
+        "attributes": [
+          {
+            "name": "name",
+            "type": "str",
+            "visibility": "+"
+          }
+        ],
+        "methods": [
+          {
+            "name": "normalise",
+            "parameters": [],
+            "return_type": "str",
+            "visibility": "+"
+          }
+        ],
+        "is_enumeration": false,
+        "enum_values": []
+      },
+      {
+        "name": "Priority",
+        "attributes": [],
+        "methods": [],
+        "is_enumeration": true,
+        "enum_values": [
+          "low",
+          "medium",
+          "high"
+        ]
+      },
+      {
+        "name": "TaskStatus",
+        "attributes": [],
+        "methods": [],
+        "is_enumeration": true,
+        "enum_values": [
+          "Open",
+          "Completed"
+        ]
+      },
+      {
+        "name": "SearchCriteria",
+        "attributes": [
+          {
+            "name": "query",
+            "type": "str",
+            "visibility": "+"
+          },
+          {
+            "name": "priority",
+            "type": "Priority",
+            "visibility": "+"
+          },
+          {
+            "name": "status",
+            "type": "TaskStatus",
+            "visibility": "+"
+          },
+          {
+            "name": "overdueOnly",
+            "type": "bool",
+            "visibility": "+"
+          }
+        ],
+        "methods": [
+          {
+            "name": "matches",
+            "parameters": [
+              "Task"
+            ],
+            "return_type": "bool",
+            "visibility": "+"
+          }
+        ],
+        "is_enumeration": false,
+        "enum_values": []
+      },
+      {
+        "name": "TaskRepository",
+        "attributes": [],
+        "methods": [
+          {
+            "name": "insert",
+            "parameters": [
+              "Task"
+            ],
+            "return_type": "int",
+            "visibility": "+"
+          },
+          {
+            "name": "update",
+            "parameters": [
+              "Task"
+            ],
+            "return_type": "None",
+            "visibility": "+"
+          },
+          {
+            "name": "deleteById",
+            "parameters": [
+              "int"
+            ],
+            "return_type": "None",
+            "visibility": "+"
+          },
+          {
+            "name": "findById",
+            "parameters": [
+              "int"
+            ],
+            "return_type": "Task",
+            "visibility": "+"
+          },
+          {
+            "name": "findAll",
+            "parameters": [
+              "SearchCriteria"
+            ],
+            "return_type": "list[Task]",
+            "visibility": "+"
+          },
+          {
+            "name": "search",
+            "parameters": [
+              "SearchCriteria"
+            ],
+            "return_type": "list[Task]",
+            "visibility": "+"
+          },
+          {
+            "name": "findOverdue",
+            "parameters": [
+              "date"
+            ],
+            "return_type": "list[Task]",
+            "visibility": "+"
+          }
+        ],
+        "is_enumeration": false,
+        "enum_values": []
+      }
+    ],
+    "relations": [
+      {
+        "source": "Task",
+        "target": "Tag",
+        "label": "labelled with",
+        "left_multiplicity": "1",
+        "right_multiplicity": "0..*"
+      },
+      {
+        "source": "Task",
+        "target": "Priority",
+        "label": "classified by",
+        "left_multiplicity": "0..*",
+        "right_multiplicity": "1"
+      },
+      {
+        "source": "Task",
+        "target": "TaskStatus",
+        "label": "has status",
+        "left_multiplicity": "0..*",
+        "right_multiplicity": "1"
+      },
+      {
+        "source": "TaskRepository",
+        "target": "Task",
+        "label": "persists",
+        "left_multiplicity": "1",
+        "right_multiplicity": "0..*"
+      },
+      {
+        "source": "SearchCriteria",
+        "target": "Task",
+        "label": "filters",
+        "left_multiplicity": "1",
+        "right_multiplicity": "0..*"
+      },
+      {
+        "source": "Task",
+        "target": "SearchCriteria",
+        "label": "matched by",
+        "left_multiplicity": "",
+        "right_multiplicity": ""
+      }
+    ]
+  },
+  "validation_ok": true,
+  "validation_issues": []
+}
