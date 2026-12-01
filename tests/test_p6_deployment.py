@@ -8,8 +8,14 @@ control flow plus its deterministic ``validate`` checks.
 
 from __future__ import annotations
 
+import shutil
+import subprocess
+import tempfile
+from pathlib import Path
+
 import pytest
 
+from src.agents.p6_deployment import runtime
 from src.agents.p6_deployment.agent import (
     DeploymentAgent,
     _DeploymentPayload,
@@ -252,3 +258,108 @@ def test_validate_is_deterministic_and_does_not_touch_the_llm():
     assert agent.validate(artefacts) == []
     assert agent.validate(artefacts) == []  # no hidden state
     assert stub.calls == []
+
+
+def _verification_inputs():
+    return GeneratedCode(files={"app.py": "print('example')\n"}), DeploymentArtefacts(
+        **_good_payload()
+    )
+
+
+def test_unapproved_build_does_not_even_look_up_docker(monkeypatch):
+    def unexpected(*args, **kwargs):
+        pytest.fail("Unapproved deployment touched Docker or the filesystem.")
+
+    monkeypatch.setattr(shutil, "which", unexpected)
+    monkeypatch.setattr(tempfile, "mkdtemp", unexpected)
+    code, artefacts = _verification_inputs()
+    result = DeploymentAgent(StubClient([])).build_and_verify(code, artefacts)
+    assert result.build_status == "skipped"
+
+
+@pytest.mark.parametrize("path", [
+    "../escape.py", "app/a.py:stream", "app/CON.txt", "app/.git/config",
+    ".env", "Dockerfile.dockerignore", "APP.PY",
+])
+def test_invalid_context_never_calls_docker(path, monkeypatch):
+    monkeypatch.setattr(shutil, "which", lambda name: "docker")
+
+    def unexpected(*args, **kwargs):
+        pytest.fail("An unsafe context reached Docker.")
+
+    monkeypatch.setattr(subprocess, "run", unexpected)
+    code, artefacts = _verification_inputs()
+    code.files[path] = "ignored"
+    assert DeploymentAgent(StubClient([]), allow_execution=True).build_and_verify(
+        code, artefacts
+    ).build_status == "failed"
+
+
+@pytest.mark.parametrize(("failure", "reason", "commands"), [
+    ("build", "Image build timed out", ["build", "image"]),
+    ("run", "Container startup timed out", ["build", "run", "rm", "image"]),
+    ("inspect", "reported an unhealthy state", ["build", "run", "inspect", "rm", "image"]),
+    ("rm", "Container removal failed", ["build", "run", "inspect", "rm", "image"]),
+    (None, "passed its health probe", ["build", "run", "inspect", "rm", "image"]),
+])
+def test_docker_lifecycle_and_cleanup(failure, reason, commands, monkeypatch, tmp_path):
+    monkeypatch.setattr(shutil, "which", lambda name: "docker")
+    monkeypatch.setattr(tempfile, "tempdir", str(tmp_path))
+    monkeypatch.setenv("FICTITIOUS_PROVIDER_TOKEN", "fixture-only")
+    calls = []
+
+    def fake_run(args, **kwargs):
+        assert "OPENROUTER_API_KEY" not in kwargs["env"]
+        assert "FICTITIOUS_PROVIDER_TOKEN" not in kwargs["env"]
+        calls.append(args)
+        command = args[1]
+        if command == "build":
+            context = Path(args[-1])
+            assert (context / "Dockerfile").read_text() == runtime.VERIFICATION_DOCKERFILE
+            assert not (context / "docker-compose.yml").exists()
+        if command == "run":
+            for flag in ("--read-only", "--cap-drop", "--security-opt", "--memory",
+                         "--pids-limit", "--tmpfs", "--user"):
+                assert flag in args
+            assert args[args.index("--network") + 1] == "none"
+            assert "--publish" not in args
+        if command == failure and command in {"build", "run"}:
+            raise subprocess.TimeoutExpired(args, kwargs["timeout"])
+        if command == "rm" and command == failure:
+            return subprocess.CompletedProcess(args, 1, "", "untrusted diagnostics")
+        state = "running unhealthy" if failure == "inspect" else "running healthy"
+        return subprocess.CompletedProcess(args, 0, state, "")
+
+    monkeypatch.setattr(subprocess, "run", fake_run)
+    code, artefacts = _verification_inputs()
+    agent = DeploymentAgent(StubClient([]), allow_execution=True)
+    result = agent.build_and_verify(code, artefacts)
+    assert result.build_status == ("built" if failure is None else "failed")
+    assert reason in result.build_log
+    assert "untrusted diagnostics" not in result.build_log
+    assert [command[1] for command in calls] == commands
+    assert calls[-1][-1] == calls[0][calls[0].index("--tag") + 1]
+    if "rm" in commands:
+        assert calls[-2][-1] == calls[1][calls[1].index("--name") + 1]
+    assert not list(tmp_path.iterdir())
+    if failure is None:
+        code.files["app.py"] = "raise SystemExit(1)"
+        with pytest.raises(ValueError, match="changed after verification"):
+            agent.verification_bundle(code, artefacts)
+
+
+def test_health_deadline_cleans_up_after_starting_status(monkeypatch, tmp_path):
+    times = iter([0, 0, 0.5, 1])
+    monkeypatch.setattr(runtime.time, "monotonic", lambda: next(times))
+    monkeypatch.setattr(runtime.time, "sleep", lambda duration: None)
+    stages = []
+
+    def fake_docker(executable, stage, args, timeout):
+        stages.append(stage)
+        return "running starting"
+
+    monkeypatch.setattr(runtime, "_docker", fake_docker)
+    ok, log = runtime.verify("docker", tmp_path, 5, 1)
+    assert not ok
+    assert "health verification timed out" in log
+    assert stages[-2:] == ["Container removal", "Image removal"]

@@ -36,6 +36,8 @@ import uuid
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Dict, List, Optional
+from src.agents.p4_codegen.paths import safe_relative_path
+from src.tools.docker_environment import disable_container_proxies, docker_cli_environment
 
 
 #: Locally built, reproducible P5 sandbox image (see docker/sandbox/Dockerfile).
@@ -131,6 +133,16 @@ class SandboxRunner:
                 ),
             )
 
+        test_modules = [
+            path for path in test_files
+            if path.endswith(".py") and (
+                path.replace("\\", "/").rsplit("/", 1)[-1].startswith("test_")
+                or path.endswith("_test.py")
+            )
+        ]
+        if not test_modules:
+            return RunOutcome(skipped_reason="No pytest modules were available for execution.")
+
         # Docker is mandatory. Refuse clearly instead of falling back to the
         # host, which would execute untrusted generated code unisolated.
         if shutil.which("docker") is None:
@@ -151,20 +163,32 @@ class SandboxRunner:
         # by name; otherwise a survivor would be untraceable and keep running.
         container_name = f"p5-sandbox-{uuid.uuid4().hex}"
         try:
-            self._materialise(workdir, code_files)
-            self._materialise(workdir, test_files)
+            try:
+                paths = [safe_relative_path(path).casefold() for path in (*code_files, *test_files)]
+                if len(paths) != len(set(paths)):
+                    raise ValueError("Overlapping source or test paths.")
+                self._materialise(workdir, code_files)
+                self._materialise(workdir, test_files)
+            except (ValueError, OSError):
+                return RunOutcome(
+                    skipped_reason="Could not stage generated files safely.",
+                    failures=["Invalid or conflicting sandbox file paths."],
+                )
 
             args = self._build_docker_command(
                 workdir,
                 with_coverage=with_coverage,
                 container_name=container_name,
             )
+            # Select only reviewed test modules.
+            args += ["--", *(f"./{safe_relative_path(path)}" for path in test_modules)]
             try:
                 proc = subprocess.run(
                     args,
                     capture_output=True,
                     text=True,
                     timeout=self.timeout,
+                    env=docker_cli_environment(),
                 )
             except subprocess.TimeoutExpired:
                 # Killing the docker CLI does not stop the container. Force-remove
@@ -215,11 +239,8 @@ class SandboxRunner:
     @staticmethod
     def _materialise(base: Path, files: Dict[str, str]) -> None:
         for rel_path, content in (files or {}).items():
-            target = base / rel_path.replace("\\", "/")
-            try:
-                target.resolve().relative_to(base.resolve())
-            except ValueError:
-                continue
+            target = base / safe_relative_path(rel_path)
+            target.resolve().relative_to(base.resolve())
             target.parent.mkdir(parents=True, exist_ok=True)
             target.write_text(content or "", encoding="utf-8")
 
@@ -244,6 +265,7 @@ class SandboxRunner:
                 capture_output=True,
                 text=True,
                 timeout=timeout,
+                env=docker_cli_environment(),
             )
         except subprocess.TimeoutExpired:
             return (
@@ -335,6 +357,7 @@ class SandboxRunner:
         # Read-only bind mount of the throwaway workspace (only generated files).
         command += ["-v", f"{host_path}:/workspace:ro"]
 
+        command += disable_container_proxies()
         # Never pull: only the locally built, pinned image may be used.
         command += ["--pull", "never"]
 
@@ -342,9 +365,10 @@ class SandboxRunner:
 
         # Explicit pytest invocation; disable the cache plugin because the
         # workspace is read-only and caching would attempt a write.
-        command += ["python", "-m", "pytest", "-q", "--no-header", "-p", "no:cacheprovider"]
+        command += ["python", "-m", "pytest", "-q", "--no-header", "-c", "/dev/null",
+                    "-p", "no:cacheprovider"]
         if with_coverage:
-            command += ["--cov=.", "--cov-report=term"]
+            command += ["--cov=.", "--cov-branch", "--cov-report=term", "--cov-config=/dev/null"]
 
         return command
 

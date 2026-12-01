@@ -1,33 +1,23 @@
-"""Phase P6 - deployment artefact generation and validation.
-
-The agent generates a Dockerfile, docker-compose file, entrypoint, healthcheck
-and an environment template, then validates them deterministically before a
-developer can approve:
-
-* base image is a pinned slim Python 3.12 image,
-* a non-root user is created and used,
-* no secrets / keys are baked into any artefact,
-* a HEALTHCHECK or healthcheck script is present,
-* compose file exists and does not enable privileged mode.
-
-Actually building or running the container is left to the operator; the agent
-only produces and checks the files (execution requires explicit approval in
-the UI/CLI).
-"""
+"""Generate deployment artefacts and verify applications after approval."""
 
 from __future__ import annotations
 
 import re
 import shutil
 import tempfile
+from hashlib import sha256
+from io import BytesIO
 from pathlib import Path
 from typing import Dict, List, Set
+from zipfile import ZIP_DEFLATED, ZipFile
 
 from pydantic import BaseModel
 
+from src.agents.p4_codegen.paths import safe_relative_path
+from src.agents.p6_deployment.runtime import VERIFICATION_DOCKERFILE, verify
 from src.agents.p6_deployment.prompts import P6_DEPLOYMENT_SYSTEM_PROMPT
 from src.core.llm import LLMClient
-from src.core.state import DeploymentArtefacts, GeneratedCode, RequirementsDocument
+from src.core.state import DeploymentArtefacts, GeneratedCode, RequirementsDocument, UMLDiagrams
 
 _SECRET_PATTERNS = [
     re.compile(r"sk-[A-Za-z0-9]{16,}"),
@@ -39,8 +29,6 @@ _SECRET_PATTERNS = [
 # ---------------------------------------------------------------------------
 # Build context safety rules (used by DeploymentAgent._write_context)
 # ---------------------------------------------------------------------------
-_WINDOWS_DRIVE = re.compile(r"^[A-Za-z]:")
-
 _MAX_CONTEXT_FILES = 256
 _MAX_CONTEXT_FILE_BYTES = 2 * 1024 * 1024
 _MAX_CONTEXT_TOTAL_BYTES = 32 * 1024 * 1024
@@ -48,6 +36,7 @@ _MAX_CONTEXT_TOTAL_BYTES = 32 * 1024 * 1024
 #: Files the agent writes itself; generated sources must never shadow them.
 _RESERVED_CONTEXT_NAMES = {
     "dockerfile",
+    "dockerfile.dockerignore",
     "docker-compose.yml",
     "docker-compose.yaml",
     "compose.yml",
@@ -77,30 +66,14 @@ _SECRET_FILE_PREFIXES = (".env.", "id_rsa", "id_dsa", "id_ecdsa", "id_ed25519")
 _SECRET_FILE_SUFFIXES = (".pem", ".key", ".p12", ".pfx", ".keystore", ".jks", ".ppk")
 
 
-def _safe_context_path(name: str) -> str:
-    """Normalise ``name`` to a relative POSIX path, or raise ``ValueError``.
-
-    Rejects absolute paths, Windows drive/UNC paths, home-relative paths,
-    path traversal, NUL bytes and repository metadata. The result is always a
-    plain relative path that stays inside the temporary context directory.
-    """
-    if not isinstance(name, str) or not name.strip():
-        raise ValueError("empty file name")
-    candidate = name.strip()
-    if "\x00" in candidate:
-        raise ValueError("file name contains a NUL byte")
-    if candidate.startswith(("/", "\\", "~")):
-        raise ValueError("absolute or home-relative path")
-    if _WINDOWS_DRIVE.match(candidate) or candidate.startswith("\\\\"):
-        raise ValueError("Windows drive or UNC path")
-    if Path(candidate).is_absolute() or Path(candidate).drive:
-        raise ValueError("absolute path")
-    parts = re.split(r"[\\/]+", candidate)
-    if any(part in ("", ".", "..") for part in parts):
-        raise ValueError("path traversal or empty path segment")
-    if any(part.lower() == ".git" for part in parts):
-        raise ValueError("refusing to copy repository metadata")
-    return "/".join(parts)
+def _context_digest(context: Path) -> str:
+    digest = sha256()
+    for path in sorted(context.rglob("*")):
+        if path.is_file():
+            digest.update(path.relative_to(context).as_posix().encode("utf-8"))
+            digest.update(b"\0")
+            digest.update(sha256(path.read_bytes()).digest())
+    return digest.hexdigest()
 
 
 def _is_secret_filename(rel_path: str) -> bool:
@@ -124,14 +97,7 @@ class _DeploymentPayload(BaseModel):
 
 
 class DeploymentAgent:
-    """Generates and validates container deployment artefacts.
-
-    Generation is always available. Actually building and starting the
-    container is gated behind ``allow_execution``: unlike P4/P5 it defaults to
-    ``False`` so that merely constructing an agent never touches Docker. The
-    ``build_timeout`` and ``health_timeout`` bounds are stored now so the
-    execution path can enforce them without changing this signature later.
-    """
+    """Generate reviewable artefacts and verify a restricted Docker runtime."""
 
     def __init__(
         self,
@@ -149,25 +115,11 @@ class DeploymentAgent:
     def _write_context(
         self, code: GeneratedCode, artefacts: DeploymentArtefacts
     ) -> Path:
-        """Materialise generated files plus the Dockerfile into a temp context.
-
-        Only in-memory artefacts are written: the repository is never copied
-        and no host environment variable or API key is read, forwarded or
-        baked in. Generated scripts and compose files are written as data and
-        never executed. Unsafe names (absolute, Windows drive, traversal,
-        reserved deployment files, secret files) and secret-looking content
-        are rejected before anything is written.
-
-        Returns the temporary directory, which the caller owns and must
-        delete (``shutil.rmtree``) once the build finished or was abandoned.
-        """
-        if code is None or not code.files:
+        """Stage generated sources and runtime scripts with a fixed Dockerfile."""
+        if not code or not code.files:
             raise ValueError("Cannot prepare a build context: no generated code.")
-        dockerfile = (getattr(artefacts, "dockerfile", None) or "").strip()
-        if not dockerfile:
-            raise ValueError(
-                "Cannot prepare a build context: the Dockerfile is empty."
-            )
+        if not artefacts.run_script or not artefacts.healthcheck_script:
+            raise ValueError("Docker verification needs both run.sh and healthcheck.sh.")
 
         problems: List[str] = []
         planned: Dict[str, str] = {}
@@ -176,7 +128,7 @@ class DeploymentAgent:
 
         for name in sorted(code.files):
             try:
-                rel = _safe_context_path(name)
+                rel = safe_relative_path(name)
             except ValueError as exc:
                 problems.append(f"{name!r}: {exc}")
                 continue
@@ -188,7 +140,7 @@ class DeploymentAgent:
                     f"{rel!r}: collides with a generated deployment file"
                 )
                 continue
-            if rel in seen:
+            if rel.casefold() in seen:
                 problems.append(f"{rel!r}: duplicate path")
                 continue
 
@@ -211,8 +163,22 @@ class DeploymentAgent:
                 problems.append(f"{rel!r}: possible baked-in secret")
                 continue
 
-            seen.add(rel)
+            seen.add(rel.casefold())
             planned[rel] = content
+
+        for path, script in (("run.sh", artefacts.run_script),
+                             ("healthcheck.sh", artefacts.healthcheck_script)):
+            if len(script.encode("utf-8")) > _MAX_CONTEXT_FILE_BYTES:
+                problems.append(f"{path} exceeds the per-file size limit")
+            planned[path] = script.replace("\r\n", "\n").replace("\r", "\n")
+
+        requirements = next(
+            (content for path, content in planned.items()
+             if path.casefold() == "requirements.txt"), ""
+        )
+        if any(line.strip() and not line.lstrip().startswith("#")
+               for line in requirements.splitlines()):
+            problems.append("Docker verification does not install third-party requirements")
 
         if problems:
             raise ValueError(
@@ -231,17 +197,8 @@ class DeploymentAgent:
                 target.parent.mkdir(parents=True, exist_ok=True)
                 target.write_text(content, encoding="utf-8", newline="\n")
 
-            # The generated Dockerfile is always authoritative.
             (root / "Dockerfile").write_text(
-                dockerfile + "\n", encoding="utf-8", newline="\n"
-            )
-            (root / ".dockerignore").write_text(
-                "\n".join(
-                    [".env*", ".git", "**/*.pem", "**/*.key", "**/secrets*"]
-                )
-                + "\n",
-                encoding="utf-8",
-                newline="\n",
+                VERIFICATION_DOCKERFILE, encoding="utf-8", newline="\n"
             )
         except Exception:
             # Never leak a half-written context directory.
@@ -250,9 +207,27 @@ class DeploymentAgent:
 
         return context_dir
 
+    def verification_bundle(self, code: GeneratedCode, artefacts: DeploymentArtefacts) -> bytes:
+        """Package the same context that the approved Docker check used."""
+        if artefacts.build_status != "built" or self.validate(artefacts):
+            raise ValueError("Verify the current deployment before downloading its bundle.")
+        context = self._write_context(code, artefacts)
+        try:
+            if _context_digest(context) != artefacts.verification_digest:
+                raise ValueError("The build context changed after verification.")
+            buffer = BytesIO()
+            with ZipFile(buffer, "w", compression=ZIP_DEFLATED) as archive:
+                for path in sorted(context.rglob("*")):
+                    if path.is_file():
+                        archive.write(path, path.relative_to(context).as_posix())
+            return buffer.getvalue()
+        finally:
+            shutil.rmtree(context)
+
     # -- public entry point ------------------------------------------------
     def generate_deployment(
-        self, req_doc: RequirementsDocument, code: GeneratedCode
+        self, req_doc: RequirementsDocument, code: GeneratedCode, *,
+        design: UMLDiagrams | None = None,
     ) -> DeploymentArtefacts:
         """Generate deployment artefacts and validate them deterministically."""
         if code is None or not code.files:
@@ -263,6 +238,8 @@ class DeploymentAgent:
         user_msg = (
             "Non-functional requirements:\n"
             f"{req_doc.model_dump_json(indent=2)}\n\n"
+            "Deployment diagram:\n"
+            f"{(design.deployment_diagram or '') if design else ''}\n\n"
             f"Source files:\n{source_overview}\n\n"
             f"requirements.txt contents:\n{requirements_txt}\n\n"
             "Generate the deployment artefacts now."
@@ -290,25 +267,8 @@ class DeploymentAgent:
     def build_and_verify(
         self, code: GeneratedCode, artefacts: DeploymentArtefacts
     ) -> DeploymentArtefacts:
-        """Gate and prepare a real Docker build/verify of the artefacts.
-
-        This is the first step of actual deployment. It performs every check
-        that does not require Docker and records the outcome in
-        ``build_status``/``build_log``. The build and run commands themselves
-        are deliberately NOT issued yet.
-
-        Outcomes, in order:
-
-        * ``skipped`` - execution was not approved (``allow_execution=False``);
-          nothing is validated or executed,
-        * ``failed`` - the code or the artefacts are missing/invalid,
-        * ``failed`` - the ``docker`` CLI is unavailable (never a host fallback),
-        * ``generated`` - all pre-flight checks passed; ready to build.
-
-        The passed-in ``DeploymentArtefacts`` is mutated and returned so the
-        caller keeps a single object in ``ProjectState``.
-        """
-        # 1. Opt-in gate. Must come first: an unapproved agent touches nothing.
+        """Verify a disposable container after an explicit opt-in."""
+        artefacts.verification_digest = ""
         if not self.allow_execution:
             artefacts.build_status = "skipped"
             artefacts.build_log = (
@@ -340,7 +300,8 @@ class DeploymentAgent:
 
         # 4. Docker is mandatory. Refuse clearly instead of falling back to the
         # host, mirroring the P5 sandbox contract.
-        if shutil.which("docker") is None:
+        executable = shutil.which("docker")
+        if executable is None:
             artefacts.build_status = "failed"
             artefacts.build_log = (
                 "Cannot build: Docker is unavailable - the 'docker' CLI was "
@@ -348,16 +309,31 @@ class DeploymentAgent:
             )
             return artefacts
 
-        # 5. Pre-flight passed. Subsequent steps (docker build / compose up /
-        # health verification) are not implemented yet; the status records that
-        # the artefacts are ready to build rather than that they were built.
-        artefacts.build_status = "generated"
-        artefacts.build_log = (
-            "Pre-flight checks passed (artefacts valid, Docker available). "
-            "Build and health verification not yet implemented "
-            f"(build_timeout={self.build_timeout}s, "
-            f"health_timeout={self.health_timeout}s)."
-        )
+        artefacts.build_status = "failed"
+        try:
+            context_dir = self._write_context(code, artefacts)
+        except (ValueError, OSError) as exc:
+            detail = str(exc) if isinstance(exc, ValueError) else "Could not stage the build context."
+            artefacts.build_log = detail
+            return artefacts
+
+        try:
+            digest = _context_digest(context_dir)
+            success, artefacts.build_log = verify(
+                executable, context_dir, self.build_timeout, self.health_timeout
+            )
+            if success:
+                artefacts.build_status = "built"
+                artefacts.verification_digest = digest
+        except OSError:
+            artefacts.build_log = "Could not read the temporary build context."
+        finally:
+            try:
+                shutil.rmtree(context_dir)
+            except OSError:
+                artefacts.build_status = "failed"
+                artefacts.verification_digest = ""
+                artefacts.build_log += "\nCould not remove the temporary build context."
         return artefacts
 
     # -- validation --------------------------------------------------------
@@ -374,11 +350,13 @@ class DeploymentAgent:
                 issues.append(
                     "Dockerfile should start FROM a pinned slim python:3.12 image."
                 )
-            if not re.search(r"(?im)^\s*USER\s+(?!root)", dockerfile):
+            users = re.findall(r"(?im)^\s*USER[ \t]+([^\s:#]+)", dockerfile)
+            if not users or users[-1].lower() in {"root", "0"}:
                 issues.append(
                     "Dockerfile does not switch to a non-root USER."
                 )
-            if "HEALTHCHECK" not in dockerfile.upper() and not artefacts.healthcheck_script:
+            healthchecks = re.findall(r"(?im)^\s*HEALTHCHECK[ \t]+(.*)$", dockerfile)
+            if (not healthchecks or healthchecks[-1].strip().upper() == "NONE") and not artefacts.healthcheck_script:
                 issues.append(
                     "No HEALTHCHECK in the Dockerfile and no healthcheck script."
                 )
@@ -386,7 +364,7 @@ class DeploymentAgent:
         if not compose.strip():
             issues.append("docker-compose file is missing.")
         else:
-            if "privileged: true" in compose:
+            if re.search(r'(?im)["\']?\bprivileged["\']?\s*:\s*["\']?(?:true|yes|on)\b', compose):
                 issues.append("docker-compose enables privileged mode.")
 
         for label, text in (

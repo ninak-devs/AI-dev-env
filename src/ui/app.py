@@ -418,13 +418,19 @@ def _render_tests(tests) -> None:
 
 
 def _render_deployment(deployment) -> None:
-    """Show deployment artefacts and their validation state."""
+    """Show deployment artefacts, static checks and the last verification."""
     if deployment.validation_ok:
-        st.success("Deployment artefacts validated.")
+        st.success("Deployment artefacts passed static checks.")
     else:
         st.error(f"{len(deployment.validation_issues)} deployment issue(s).")
         for issue in deployment.validation_issues:
             st.markdown(f"- :red[!] {issue}")
+    if deployment.build_status == "built":
+        st.success("Docker startup and health verified. Temporary resources removed.")
+    elif deployment.build_status == "failed":
+        st.error("Docker verification failed.")
+    if deployment.build_log:
+        st.code(deployment.build_log, language="text")
 
     items = [
         ("Dockerfile", deployment.dockerfile, "dockerfile"),
@@ -453,11 +459,25 @@ def _p4_p6_tab() -> None:
     if design is None or not (design.class_diagram or "").strip():
         st.warning("Generate a design (with a class diagram) in the P2 tab first.")
         return
-    if not design.is_approved:
-        st.info(
-            "The design is not formally approved yet. You can still generate "
-            "code, but approving in P3 is recommended."
-        )
+    inputs = (
+        st.session_state.get("project_name"),
+        doc.model_dump_json(exclude={"is_approved"}),
+        design.model_dump_json(exclude={"is_approved", "consistency_check"}),
+    )
+    state_approved = st.session_state.get("right_wing_design_approved", False)
+    if st.session_state.get("right_wing_inputs") != inputs or (state_approved and not design.is_approved):
+        st.session_state.right_wing_inputs = inputs
+        st.session_state.right_wing_design_approved = False
+        st.session_state.code = None
+        st.session_state.tests = None
+        st.session_state.deployment = None
+    if not st.session_state.right_wing_design_approved:
+        st.info("Review the current requirements and design before generating code.")
+        if st.button("Approve design for code generation"):
+            design.is_approved = True
+            st.session_state.right_wing_design_approved = True
+            st.rerun()
+        return
 
     # ---- P4: code ------------------------------------------------------
     st.subheader("P4 - UML-driven code generation")
@@ -475,49 +495,57 @@ def _p4_p6_tab() -> None:
                 st.error(f"Code generation failed: {exc}")
         return
 
-    _render_code(st.session_state.code)
+    code = st.session_state.code
+    _render_code(code)
     if st.button("Regenerate code"):
         st.session_state.code = None
         st.session_state.tests = None
         st.session_state.deployment = None
         st.rerun()
+    if not code.is_approved:
+        if st.session_state.tests is not None:
+            st.subheader("P5 result for this code")
+            _render_tests(st.session_state.tests)
+        if st.button("Approve generated code", disabled=not code.validation_ok):
+            code.is_approved = True
+            st.rerun()
+        return
 
     st.divider()
 
     # ---- P5: tests -----------------------------------------------------
     st.subheader("P5 - Test generation and self-healing")
-    st.caption(
-        "Execution is disabled by default. Generated code is untrusted; running "
-        "it on the host is opt-in and even then uses a throwaway temp directory. "
-        "Use the Docker sandbox (P6) for real isolation."
-    )
-    allow_exec = st.checkbox(
-        "Allow executing generated tests on the host (sandboxed temp dir)",
-        value=False,
-        key="allow_exec",
-    )
-
-    if st.session_state.tests is None:
+    st.caption("Review the generated tests, then approve a Docker sandbox run and up to two repair attempts.")
+    tests = st.session_state.tests
+    if tests is None:
         if st.button("Generate tests"):
             try:
                 with st.spinner("Writing tests from acceptance criteria..."):
-                    agent = TestingAgent(
-                        get_llm(),
-                        sandbox=SandboxRunner(allow_execution=allow_exec),
-                    )
-                    st.session_state.tests = agent.generate_and_test(
-                        doc,
-                        st.session_state.code,
-                        allow_execution=allow_exec,
+                    st.session_state.tests = TestingAgent(get_llm()).generate_and_test(
+                        doc, code, design=design,
                     )
                 st.rerun()
             except (LLMError, ValueError) as exc:
                 st.error(f"Test generation failed: {exc}")
     else:
-        _render_tests(st.session_state.tests)
+        _render_tests(tests)
         if st.button("Regenerate tests"):
             st.session_state.tests = None
+            st.session_state.deployment = None
             st.rerun()
+        if st.button("Approve and run tests in Docker", disabled=not tests.test_files):
+            try:
+                with st.spinner("Running sandboxed tests and checking repairs..."):
+                    candidate = code.model_copy(deep=True)
+                    result = TestingAgent(get_llm(), sandbox=SandboxRunner()).generate_and_test(
+                        doc, candidate, allow_execution=True, reviewed_tests=tests.test_files,
+                    )
+                    st.session_state.code = candidate
+                    st.session_state.tests = result
+                    st.session_state.deployment = None
+                st.rerun()
+            except (LLMError, ValueError) as exc:
+                st.error(f"Test execution failed: {exc}")
 
     st.divider()
 
@@ -528,13 +556,44 @@ def _p4_p6_tab() -> None:
             try:
                 with st.spinner("Generating Dockerfile, compose and scripts..."):
                     st.session_state.deployment = DeploymentAgent(get_llm()).generate_deployment(
-                        doc, st.session_state.code
+                        doc, code, design=design
                     )
                 st.rerun()
             except (LLMError, ValueError) as exc:
                 st.error(f"Deployment generation failed: {exc}")
     else:
-        _render_deployment(st.session_state.deployment)
+        deployment = st.session_state.deployment
+        _render_deployment(deployment)
+        if st.button("Regenerate deployment artefacts"):
+            st.session_state.deployment = None
+            st.rerun()
+        st.caption(
+            "Verification builds a temporary image with the project's fixed Docker recipe. "
+            "It runs the reviewed scripts in an isolated container and removes the resources."
+        )
+        if tests is None or not tests.passed:
+            st.info("Run the tests successfully before approving Docker verification.")
+        if st.button(
+            "Approve and verify deployment in Docker",
+            disabled=not deployment.validation_ok or tests is None or not tests.passed,
+        ):
+            with st.spinner("Building, starting and checking the container..."):
+                agent = DeploymentAgent(allow_execution=True)
+                agent.build_and_verify(code, deployment)
+                st.session_state.verified_bundle = None
+                if deployment.build_status == "built":
+                    try:
+                        st.session_state.verified_bundle = agent.verification_bundle(code, deployment)
+                    except (ValueError, OSError):
+                        pass  # The post-rerun status reports an unavailable download.
+            st.rerun()
+        if deployment.build_status == "built":
+            bundle = st.session_state.get("verified_bundle")
+            if bundle is not None:
+                st.download_button("Download verified Docker bundle", bundle,
+                                   file_name="verified-deployment.zip", mime="application/zip")
+            else:
+                st.warning("The verified bundle could not be prepared.")
 
     st.divider()
     st.subheader("Export")

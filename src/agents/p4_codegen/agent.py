@@ -20,6 +20,7 @@ import re
 from typing import Dict, List, Set
 
 from pydantic import BaseModel, Field
+from src.agents.p4_codegen.paths import safe_relative_path
 
 from src.agents.p4_codegen.prompts import (
     P4_CODEGEN_SYSTEM_PROMPT,
@@ -74,10 +75,9 @@ def is_safe_path(path: str) -> bool:
     """Reject absolute paths, traversal and unexpected file types."""
     if not path or path != path.strip():
         return False
-    normalised = path.replace("\\", "/")
-    if normalised.startswith("/") or re.match(r"^[A-Za-z]:", normalised):
-        return False
-    if ".." in normalised.split("/"):
+    try:
+        normalised = safe_relative_path(path)
+    except ValueError:
         return False
     if not normalised.endswith(_ALLOWED_SUFFIXES):
         return False
@@ -102,6 +102,16 @@ def _collect_code_symbols(files: Dict[str, str]) -> Dict[str, Dict[str, Set[str]
                 for child in node.body:
                     if isinstance(child, (ast.FunctionDef, ast.AsyncFunctionDef)):
                         entry["methods"].add(child.name)
+                        if child.args.args:
+                            receiver = child.args.args[0].arg
+                            for member in ast.walk(child):
+                                if (
+                                    isinstance(member, ast.Attribute)
+                                    and isinstance(member.ctx, ast.Store)
+                                    and isinstance(member.value, ast.Name)
+                                    and member.value.id == receiver
+                                ):
+                                    entry["attributes"].add(member.attr)
                     elif isinstance(child, ast.AnnAssign) and isinstance(
                         child.target, ast.Name
                     ):
@@ -127,7 +137,9 @@ class CodeGenerationAgent:
         max_repair_attempts: int = 1,
     ) -> GeneratedCode:
         """Generate code from an approved design, validating and repairing."""
-        if design is None or not (design.class_diagram or "").strip():
+        if not req_doc.is_approved:
+            raise ValueError("Approve the requirements before generating code.")
+        if design is None or not design.is_approved or not (design.class_diagram or "").strip():
             raise ValueError(
                 "An approved design with a class diagram is required before "
                 "code can be generated."
@@ -210,6 +222,13 @@ class CodeGenerationAgent:
                 )
                 continue
             realised = symbols[uml_class.name]
+            for attribute in uml_class.attributes:
+                names = {attribute.name, f"_{attribute.name}"}
+                if names.isdisjoint(realised["attributes"] | realised["methods"]):
+                    issues.append(f"Attribute '{uml_class.name}.{attribute.name}' is missing.")
+            for value in uml_class.enum_values:
+                if value not in realised["attributes"]:
+                    issues.append(f"Enumeration value '{uml_class.name}.{value}' is missing.")
             for method in uml_class.methods:
                 if method.name and method.name not in realised["methods"]:
                     if method.name.startswith("__"):
@@ -242,13 +261,15 @@ class CodeGenerationAgent:
     ) -> str:
         return (
             "Approved requirements document:\n"
-            f"{req_doc.model_dump_json(indent=2)}\n\n"
+            f"{req_doc.model_dump_json(indent=2, exclude={'raw_prompt'})}\n\n"
             "ClassModel parsed from the approved class diagram:\n"
             f"{class_model.model_dump_json(indent=2)}\n\n"
             "State machine diagram (behaviour):\n"
             f"{(design.state_machine_diagram or '').strip()}\n\n"
             "Sequence diagram (interactions):\n"
             f"{(design.sequence_diagram or '').strip()}\n\n"
+            "Deployment diagram (runtime architecture):\n"
+            f"{(design.deployment_diagram or '').strip()}\n\n"
             "Generate the complete Python project now, realising every class "
             "and method in the ClassModel."
         )

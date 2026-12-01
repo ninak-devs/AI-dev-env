@@ -16,14 +16,15 @@ from __future__ import annotations
 import json
 from pathlib import Path
 
+from src.agents.p4_codegen.paths import safe_relative_path
 from src.core.state import DeploymentArtefacts, GeneratedCode, TestResult
 
 
 def _write_tree(base: Path, files: dict) -> None:
     for rel_path, content in (files or {}).items():
-        target = base / rel_path.replace("\\", "/")
         # Defence in depth: never write outside the artefact directory.
         try:
+            target = base / safe_relative_path(rel_path)
             target.resolve().relative_to(base.resolve())
         except ValueError:
             continue

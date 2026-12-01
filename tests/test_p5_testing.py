@@ -190,6 +190,19 @@ def test_healing_stops_when_model_declines_to_change_code():
     assert len(stub.calls) == 2
 
 
+def test_docker_infrastructure_failure_does_not_request_a_code_repair():
+    stub = StubClient([{"test_files": _TEST_FILES}])
+    sandbox = FakeSandbox([RunOutcome(executed=True, returncode=125)])
+    code = _code()
+    result = P5Agent(stub, sandbox=sandbox).generate_and_test(
+        _req(), code, allow_execution=True,
+    )
+    assert not result.passed
+    assert result.retry_count == 0
+    assert len(stub.calls) == 1
+    assert code.files == _code().files
+
+
 # -- 5. Guard rails: missing code and path traversal -----------------------
 def test_requires_code_and_sanitises_unsafe_test_paths():
     # Without generated code the agent must refuse to work.

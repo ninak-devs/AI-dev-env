@@ -21,6 +21,8 @@ from __future__ import annotations
 from typing import Dict, List
 
 from pydantic import BaseModel, Field
+from src.agents.p4_codegen.agent import CodeGenerationAgent
+from src.agents.p4_codegen.paths import safe_relative_path
 
 from src.agents.p5_testing.prompts import (
     P5_HEALING_SYSTEM_PROMPT,
@@ -28,7 +30,7 @@ from src.agents.p5_testing.prompts import (
 )
 from src.agents.p5_testing.sandbox import SandboxRunner
 from src.core.llm import LLMClient
-from src.core.state import GeneratedCode, RequirementsDocument, TestResult
+from src.core.state import GeneratedCode, RequirementsDocument, TestResult, UMLDiagrams
 
 #: Directories whose contents are always treated as test code.
 _TEST_DIRECTORIES = {"tests", "test", "testing"}
@@ -50,7 +52,7 @@ def _looks_like_test_path(path: str) -> bool:
     if not normalised:
         return False
 
-    parts = normalised.split("/")
+    parts = normalised.casefold().split("/")
     if any(part in _TEST_DIRECTORIES for part in parts[:-1]):
         return True
 
@@ -58,7 +60,7 @@ def _looks_like_test_path(path: str) -> bool:
     return (
         filename.startswith("test_")
         or filename.endswith("_test.py")
-        or filename in {"conftest.py", "pytest.ini", "tox.ini"}
+        or filename in {"conftest.py", "pytest.ini", "tox.ini", "pyproject.toml", "setup.cfg"}
     )
 
 
@@ -100,6 +102,9 @@ class TestingAgent:
         allow_execution: bool = False,
         max_healing_attempts: int = 2,
         run_tests: bool = True,
+        *,
+        design: UMLDiagrams | None = None,
+        reviewed_tests: Dict[str, str] | None = None,
     ) -> TestResult:
         """Generate tests, run them (if allowed) and heal failures.
 
@@ -108,15 +113,20 @@ class TestingAgent:
         instead of pretending the suite passed.
 
         The generated tests are frozen: healing has no way to change them, so a
-        green run always means the implementation was fixed - never that the
-        assertions were weakened.
+        repair can only change the implementation files.
         """
         if code is None or not code.files:
             raise ValueError("Code must be generated before tests can be written.")
 
-        test_files = self._generate_tests(req_doc, code)
+        test_files = (
+            self._generate_tests(req_doc, code, design)
+            if reviewed_tests is None else self._sanitise(reviewed_tests)
+        )
         # Snapshot of the original suite; healing must never mutate this.
-        frozen_tests: Dict[str, str] = dict(test_files)
+        frozen_tests = {
+            path: content for path, content in test_files.items()
+            if path.endswith(".py") and _looks_like_test_path(path)
+        }
 
         if not run_tests or not allow_execution:
             reason = (
@@ -137,9 +147,12 @@ class TestingAgent:
         self.sandbox.allow_execution = True
         healing_log: List[str] = []
         attempts = 0
-        outcome = self.sandbox.run(code.files, test_files)
+        outcome = self.sandbox.run(code.files, frozen_tests)
 
-        while not outcome.passed and attempts < max_healing_attempts:
+        while (
+            outcome.executed and outcome.returncode in (1, 2)
+            and not outcome.passed and attempts < max_healing_attempts
+        ):
             attempts += 1
             healed = self._heal(req_doc, code.files, frozen_tests, outcome)
             if healed is None:
@@ -148,7 +161,16 @@ class TestingAgent:
                 )
                 break
             new_files, reason = healed
+            if new_files == code.files:
+                healing_log.append(f"Attempt {attempts}: no source changes proposed.")
+                break
+            if code.class_model is not None:
+                issues = CodeGenerationAgent(self.llm).validate(new_files, code.class_model)
+                if issues:
+                    healing_log.append(f"Attempt {attempts}: repair rejected. " + " ".join(issues))
+                    break
             code.files = new_files
+            code.is_approved = False
             # ``frozen_tests`` is intentionally left untouched: healing can only
             # fix the implementation, never rewrite the suite.
             healing_log.append(f"Attempt {attempts}: {reason or 'code updated'}")
@@ -169,7 +191,8 @@ class TestingAgent:
 
     # -- helpers -----------------------------------------------------------
     def _generate_tests(
-        self, req_doc: RequirementsDocument, code: GeneratedCode
+        self, req_doc: RequirementsDocument, code: GeneratedCode,
+        design: UMLDiagrams | None,
     ) -> Dict[str, str]:
         source_block = "\n\n".join(
             f"### {path}\n{content}" for path, content in code.files.items()
@@ -177,6 +200,9 @@ class TestingAgent:
         user_msg = (
             "System requirements and acceptance criteria:\n"
             f"{req_doc.model_dump_json(indent=2)}\n\n"
+            "Activity and sequence diagrams (scenarios and branches):\n"
+            f"{(design.activity_diagram or '') if design else ''}\n"
+            f"{(design.sequence_diagram or '') if design else ''}\n\n"
             f"Generated source files:\n{source_block}\n\n"
             "Write the pytest suite now."
         )
@@ -239,10 +265,9 @@ class TestingAgent:
     ) -> Dict[str, str]:
         cleaned: Dict[str, str] = {}
         for path, content in (files or {}).items():
-            normalised = (path or "").strip().replace("\\", "/")
-            if not normalised or ".." in normalised.split("/"):
-                continue
-            if normalised.startswith("/"):
+            try:
+                normalised = safe_relative_path(path)
+            except ValueError:
                 continue
             cleaned[normalised] = content or ""
         if not cleaned and fallback:

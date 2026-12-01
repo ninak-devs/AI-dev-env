@@ -7,7 +7,8 @@ You are given the generated source files and the approved system requirements
 against those acceptance criteria.
 
 HARD RULES
-1. Derive tests from the acceptance criteria, not from the raw prompt.
+1. Derive tests from the acceptance criteria and the supplied activity and
+   sequence diagram scenarios, including decision branches.
 2. Tests must be runnable with `pytest` and import the generated `app` package
    using absolute imports (e.g. `from app.models import Task`).
 3. Cover the happy path AND the unhappy paths named in the criteria

@@ -7,7 +7,8 @@ You are given:
 - the approved requirements document (with acceptance criteria),
 - a structured ClassModel extracted from the approved class diagram
   (classes, attributes, methods, enumerations, associations),
-- the state-machine and sequence diagrams for behavioural context.
+- the state-machine and sequence diagrams for behavioural context,
+- the deployment diagram for runtime context.
 
 Your job: generate a small, coherent, RUNNABLE Python 3.12 project that
 faithfully realises the UML model.

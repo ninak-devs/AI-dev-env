@@ -3,8 +3,7 @@
 An LLM-powered, multi-agent environment that walks a developer through the
 **whole** software engineering lifecycle - not just code generation. The
 developer describes what they want, and the system helps turn that into
-requirements, a multi-view UML design, and (eventually) code, tests,
-deployment and maintenance - with a human review gate at every phase.
+requirements, a multi-view UML design, code, tests and deployment - with a human review gate at every phase.
 
 > Course project for **Coding with AI (WS 2026)**, University of St. Gallen,
 > Prof. Dr. Guido Salvaneschi. Graded on the "wings" around code generation:
@@ -15,20 +14,19 @@ deployment and maintenance - with a human review gate at every phase.
 
 ## What this repository contains today
 
-This repo implements the **left wing** of the pipeline: **P1 (Requirements),
-P2 (Design) and P3 (Design refinement)**, plus the shared infrastructure
-(structured LLM client, state model, artefact exporter, CLI).
+The pipeline covers requirements, design, code generation, testing and local
+Docker verification. Streamlit connects P1?P6 with developer review gates.
 
 | Phase | Status | Module |
 | :--- | :--- | :--- |
 | **P1 - Requirements** | implemented | `src/agents/p1_requirements/` |
 | **P2 - Design** | implemented | `src/agents/p2_p3_design/agent.py` |
 | **P3 - Design refinement** | implemented | `src/agents/p2_p3_design/agent.py` |
-| P4 - Code generation | not started (Person 2) | - |
-| P5 - Testing | not started (Person 2) | - |
-| P6 - Deployment | not started (Person 2) | - |
+| P4 - Code generation | implemented | `src/agents/p4_codegen/` |
+| P5 - Testing and self-healing | implemented | `src/agents/p5_testing/` |
+| P6 - Deployment | implemented for isolated, single-container verification | `src/agents/p6_deployment/` |
 | P7 - Maintenance / drift | not started (Person 3) | - |
-| Streamlit UI | implemented (left wing) | `src/ui/app.py` |
+| Streamlit UI | implemented (P1?P6) | `src/ui/app.py` |
 
 The shared state model (`src/core/state.py`) already defines the contracts for
 P4-P7 (`GeneratedCode`, `TestResult`, `DeploymentArtefacts`, `ProjectState`),
@@ -134,8 +132,11 @@ src/
   agents/
     p1_requirements/            # P1: agent.py, prompts.py
     p2_p3_design/               # P2/P3: agent.py, prompts.py, exporter.py
-  ui/                           # Streamlit wizard (left wing, runnable)
-tests/                          # 34 offline tests (no API key needed)
+    p4_codegen/                 # UML-driven generation and export
+    p5_testing/                 # pytest generation and Docker sandbox
+    p6_deployment/              # deployment generation and verification
+  ui/                           # Streamlit wizard (P1-P6)
+tests/                          # offline suite and opt-in Docker smoke test
 scripts/
   run_showcase.py               # non-interactive run, prompt as CLI args
   run_showcase_from_file.py     # non-interactive run, prompt from a text file
@@ -197,7 +198,7 @@ Check what you have left:
 
 ## How to run the UI
 
-A Streamlit wizard drives P1-P3 with the review gates intact. Start it with:
+A Streamlit wizard drives P1?P6 with developer review gates. Start it with:
 
 ```powershell
 .\.venv\Scripts\python.exe -m streamlit run src/ui/app.py
@@ -216,8 +217,8 @@ The sidebar has two controls:
 Tabs follow the phases: **P1** (analyse, answer clarifications, edit and approve
 requirements), **P2** (generate the seven diagrams, rendered with Mermaid),
 **P3** (refine by feedback, run the consistency checks, export to `showcases/`).
-The last two tabs are placeholders for the right wing (P4-P6) and maintenance
-(P7).
+The P4?P6 tab runs the code, tests and deployment workflow. The P7 tab is
+a placeholder. See [P4?P6 walkthrough and Docker verification](docs/PERSON2_P4_P6.md).
 
 Approval is enforced: P2 refuses to generate until the requirements are
 approved, and approving with open clarification questions requires an explicit
@@ -229,18 +230,12 @@ approved, and approving with open clarification questions requires an explicit
 
 ### 1. Unit tests - offline, no API key, no network (fastest check)
 
-34 tests covering the retry/cache/failure logic, the deterministic design
-checks, the consistency invariant, the exporter, and the agent wiring against a
-stub LLM client.
+The default suite covers the shared infrastructure, phase handoffs, Streamlit
+approvals and Docker lifecycle with test doubles. The live Docker smoke test is
+skipped unless explicitly enabled.
 
 ```powershell
 .\.venv\Scripts\python.exe -m pytest -q
-```
-
-Expected result:
-
-```
-34 passed
 ```
 
 Useful subsets:
@@ -380,16 +375,15 @@ or a hard stop behind it, and each is covered by a regression test.
 
 ## Known limitations
 
-- Only P1-P3 are implemented. The UI covers P1-P3; P4-P7 have placeholder tabs only.
+- P7 is a placeholder. P6 verifies a single isolated service. See the [P4?P6 scope](docs/PERSON2_P4_P6.md).
 - `is_consistent: true` is not proof. It is a floor, not a guarantee: the
   deterministic checks catch structural problems, not semantic contradictions
   between views. The committed P3 artefact for showcase 1 reports 0 issues and
   8 *suggestions* (design justifications, not defects); earlier development runs
   did surface real contradictions, which is why the flag alone should not be
   trusted.
-- Diagrams are Mermaid **strings**; there is no parsed `ClassModel` yet, which is
-  a prerequisite for deriving code from the design (see
-  [`docs/PLAN_P2_P3.md`](docs/PLAN_P2_P3.md)).
+- P4 parses the Mermaid class diagram into a `ClassModel`. Sequence and state
+  behaviour is supplied to generation as diagram source.
 - `langgraph` is listed in `requirements.txt` but no state graph exists yet.
 - Showcase 3 (the "larger" project) is not present.
 

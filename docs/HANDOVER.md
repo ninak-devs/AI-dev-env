@@ -11,13 +11,14 @@
 | P1 Requirements | done, verified | `src/agents/p1_requirements/` |
 | P2 Design (7 Mermaid views) | done, verified | `src/agents/p2_p3_design/agent.py` |
 | P3 Refinement + consistency audit | done, verified on showcase 1 | `src/agents/p2_p3_design/agent.py` |
-| Streamlit UI (P1-P3) | done, runnable | `src/ui/app.py` |
-| P4 Code generation | **not started** | contract only: `GeneratedCode` |
-| P5 Testing / self-healing | **not started** | contract only: `TestResult` |
-| P6 Deployment | **not started** | contract only: `DeploymentArtefacts` |
+| Streamlit UI (P1?P6) | done, runnable | `src/ui/app.py` |
+| P4 Code generation | implemented with design and code review | `src/agents/p4_codegen/` |
+| P5 Testing / self-healing | implemented with a Docker approval gate | `src/agents/p5_testing/` |
+| P6 Deployment | implemented for isolated single-container verification | `src/agents/p6_deployment/` |
 | P7 Drift / maintenance | **not started** | contract only: `ProjectState.drift_detected` |
 
-`34` tests pass offline (no API key, no network).
+The default test suite runs offline. The live Docker smoke test is opt-in.
+See [P4?P6 review and verification](PERSON2_P4_P6.md).
 
 ## 2. Setup from a fresh clone
 
@@ -54,7 +55,8 @@ Open <http://localhost:8501>.
   is the fastest way to see a finished result without spending tokens. Pick
   `01_small_task_tracker`.
 - Tabs: P1 (analyse, answer questions, edit, approve), P2 (7 rendered diagrams),
-  P3 (refine, run the audit, export). P4-P6 and P7 tabs are placeholders.
+  P3 (refine, run the audit, export) and P4?P6 (review code, approve testing,
+  approve deployment verification). The P7 tab is a placeholder.
 
 Approval gates are enforced: P2 will not generate until requirements are
 approved, and approving with open questions requires an explicit checkbox.

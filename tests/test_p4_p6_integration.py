@@ -19,8 +19,18 @@ schema is requested from the model at each step.
 
 from __future__ import annotations
 
+import os
+import shutil
+import subprocess
+import tempfile
+from pathlib import Path
+
+import pytest
+
 from src.agents.p4_codegen.agent import CodeGenerationAgent, _GeneratedCodePayload
-from src.agents.p5_testing.agent import TestingAgent as P5Agent, _TestPayload
+from src.agents.p5_testing.agent import TestingAgent as P5Agent, _HealingPayload, _TestPayload
+from src.agents.p5_testing.sandbox import SANDBOX_IMAGE, SandboxRunner
+from src.agents.p6_deployment import runtime
 from src.agents.p6_deployment.agent import DeploymentAgent, _DeploymentPayload
 from src.core.state import (
     DeploymentArtefacts,
@@ -233,6 +243,7 @@ def test_p4_p5_p6_integration_pipeline_with_mocked_llm():
     assert stub.calls[2]["model"] is _DeploymentPayload
     assert stub.payloads == []  # nothing left unconsumed
 
+
     # P4 generated from the parsed ClassModel, not from the raw prompt.
     assert "ClassModel" in stub.calls[0]["user"]
     assert "TaskList" in stub.calls[0]["user"]
@@ -244,3 +255,120 @@ def test_p4_p5_p6_integration_pipeline_with_mocked_llm():
     # P6 was handed P4's real requirements.txt, closing the loop end-to-end.
     assert "requirements.txt" in stub.calls[2]["user"]
     assert "fastapi" in stub.calls[2]["user"]
+
+@pytest.mark.parametrize("live_docker", [
+    False,
+    pytest.param(True, marks=pytest.mark.skipif(
+        os.getenv("P4_P6_APPROVE_DOCKER") != "1",
+        reason="Live Docker execution requires P4_P6_APPROVE_DOCKER=1.",
+    )),
+], ids=["mocked-docker", "live-docker"])
+def test_healed_code_is_deployed(live_docker, monkeypatch, tmp_path):
+    monkeypatch.setattr(tempfile, "tempdir", str(tmp_path))
+    fixed = {
+        **_GENERATED_FILES,
+        "requirements.txt": "",
+        "app/__main__.py": (
+            "import socket\n"
+            "from app.models import Task\n"
+            "task = Task('startup')\n"
+            "task.markDone()\n"
+            "assert task.done is True\n"
+            "with socket.socket() as server:\n"
+            "    server.bind(('127.0.0.1', 8000))\n"
+            "    server.listen()\n"
+            "    while True:\n"
+            "        connection, _ = server.accept()\n"
+            "        connection.close()\n"
+        ),
+    }
+    faulty = {
+        **fixed, "app/models.py": fixed["app/models.py"].replace(
+            "self.done = True", "self.done = False"
+        ),
+    }
+    deployment_payload = {
+        **_DEPLOYMENT_PAYLOAD,
+        "healthcheck_script": (
+            'python -c "import socket; socket.create_connection((\'127.0.0.1\', 8000), 1).close()"\n'
+        ),
+    }
+    stub = StubClient([
+        {"files": faulty}, {"test_files": _TEST_FILES},
+        {"files": fixed, "reason": "Set done when marking a task complete."},
+        deployment_payload,
+    ])
+    test_runs = []
+    docker_commands = []
+
+    if live_docker:
+        docker = shutil.which("docker")
+        assert docker, "Put the Docker CLI on PATH."
+        subprocess.run(["docker", "image", "inspect", SANDBOX_IMAGE], check=True,
+                       capture_output=True, timeout=15)
+    else:
+        monkeypatch.setattr(shutil, "which", lambda name: "docker")
+
+        def mock_run(args, **kwargs):
+            docker_commands.append(args)
+            if args[1] == "run" and SANDBOX_IMAGE in args:
+                mount = args[args.index("-v") + 1].removesuffix(":/workspace:ro")
+                source = (Path(mount) / "app/models.py").read_text(encoding="utf-8")
+                tests = (Path(mount) / "tests/test_models.py").read_text(encoding="utf-8")
+                test_runs.append(tests)
+                passed = "self.done = True" in source
+                output = "1 passed" if passed else "FAILED tests/test_models.py::test_task_lifecycle"
+                return subprocess.CompletedProcess(args, int(not passed), output, "")
+            if args[1] == "build":
+                context = Path(args[-1])
+                assert (context / "Dockerfile").read_text() == runtime.VERIFICATION_DOCKERFILE
+                assert "self.done = True" in (context / "app/models.py").read_text()
+                assert not (context / "docker-compose.yml").exists()
+            output = "running healthy" if args[1] == "inspect" else ""
+            return subprocess.CompletedProcess(args, 0, output, "")
+
+        monkeypatch.setattr(subprocess, "run", mock_run)
+
+    req = RequirementsDocument(is_approved=True)
+    design = UMLDiagrams(class_diagram=CLASS_DIAGRAM, is_approved=True)
+    code = CodeGenerationAgent(stub).generate_code(req, design)
+    assert code.validation_ok
+    code.is_approved = True
+    outcomes = []
+
+    class RecordingSandbox(SandboxRunner):
+        def run(self, *args, **kwargs):
+            outcome = super().run(*args, **kwargs)
+            outcomes.append(outcome)
+            return outcome
+
+    p5 = P5Agent(stub, sandbox=RecordingSandbox())
+    review = p5.generate_and_test(req, code, design=design)
+    assert review.execution_skipped and not docker_commands
+    result = p5.generate_and_test(
+        req, code, reviewed_tests=review.test_files, allow_execution=True,
+    )
+    assert result.passed, result.model_dump()
+    assert [outcome.returncode for outcome in outcomes] == [1, 0]
+    assert any("test_task_lifecycle" in failure for failure in outcomes[0].failures)
+    assert result.retry_count == 1
+    assert result.test_files == _TEST_FILES
+    assert stub.calls[2]["model"] is _HealingPayload
+    assert not code.is_approved
+    code.is_approved = True
+
+    p6 = DeploymentAgent(stub, allow_execution=True)
+    deployment = p6.generate_deployment(req, code, design=design)
+    assert p6.build_and_verify(code, deployment).build_status == "built", deployment.build_log
+    assert p6.verification_bundle(code, deployment)
+    assert not list(tmp_path.iterdir())
+    if live_docker:
+        print("P5 before repair: tests/test_models.py::test_task_lifecycle FAILED")
+        print(f"P5 repair: {result.healing_log[0]}")
+        print(f"P5 after repair: test_task_lifecycle PASSED ({result.coverage_percent:.1f}% coverage)")
+        print(deployment.build_log)
+    if not live_docker:
+        assert test_runs == [_TEST_FILES["tests/test_models.py"]] * 2
+        assert [cmd[1] for cmd in docker_commands] == [
+            "run", "run", "build", "run", "inspect", "rm", "image",
+        ]

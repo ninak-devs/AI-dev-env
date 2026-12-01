@@ -36,6 +36,23 @@ def _value_after(args: list[str], flag: str) -> str:
     return args[args.index(flag) + 1]
 
 
+def test_source_and_test_paths_cannot_overlap(monkeypatch, tmp_path):
+    monkeypatch.setattr(shutil, "which", lambda name: "docker")
+    monkeypatch.setattr(tempfile, "tempdir", str(tmp_path))
+
+    def fail_if_started(*args, **kwargs):
+        raise AssertionError("Conflicting files reached Docker.")
+
+    monkeypatch.setattr(subprocess, "run", fail_if_started)
+    outcome = SandboxRunner(allow_execution=True).run(
+        {"tests/Test_app.py": "source"},
+        {"tests/test_app.py": "test"},
+    )
+    assert not outcome.executed
+    assert "conflicting" in outcome.failures[0]
+    assert not list(tmp_path.iterdir())
+
+
 # -- 1. Execution disabled by default --------------------------------------
 def test_execution_disabled_by_default_never_calls_docker(monkeypatch):
     calls: list = []

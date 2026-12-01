@@ -239,9 +239,11 @@ class DeploymentArtefacts(BaseModel):
     validation_issues: List[str] = Field(default_factory=list)
     validation_ok: bool = False
     build_status: str = Field(
-        default="not_started", description="not_started|generated|built|failed|skipped"
+        default="not_started",
+        description="not_started|generated|generated_with_issues|built|failed|skipped",
     )
     build_log: str = ""
+    verification_digest: str = ""
 
 
 # ---------------------------------------------------------------------------

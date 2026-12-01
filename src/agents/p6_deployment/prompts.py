@@ -16,6 +16,12 @@ HARD RULES
    simple process/import healthcheck is acceptable.
 5. docker-compose must not publish unnecessary ports and must mount data
    volumes explicitly. No privileged mode.
+6. For the isolated verification run, run_script and healthcheck_script are
+   executed with /bin/sh in /app as UID 10001. Keep the service in the
+   foreground, use /tmp for any writable state, and use the loopback interface
+   for HTTP health probes. The environment provides only the standard library
+   and runs with networking disabled. For an interactive CLI, provide a
+   non-interactive verification mode with a meaningful process health probe.
 
 Return ONLY the JSON described by the schema with these keys: 'dockerfile',
 'docker_compose', 'run_script' (a POSIX shell entrypoint), 'healthcheck_script'

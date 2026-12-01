@@ -109,7 +109,7 @@ def _req() -> RequirementsDocument:
 
 
 def _design(class_diagram: str | None = CLASS_DIAGRAM) -> UMLDiagrams:
-    return UMLDiagrams(class_diagram=class_diagram)
+    return UMLDiagrams(class_diagram=class_diagram, is_approved=True)
 
 
 # -- 1. UML class parsing --------------------------------------------------
@@ -240,6 +240,13 @@ def test_validate_rejects_absolute_paths_and_unsafe_constructs():
 def test_generate_code_requires_a_class_diagram():
     with pytest.raises(ValueError):
         CodeGenerationAgent(StubClient([])).generate_code(_req(), _design(""))
+
+
+def test_generate_code_refuses_unapproved_design_before_llm_call():
+    design = _design()
+    design.is_approved = False
+    with pytest.raises(ValueError, match="approved design"):
+        CodeGenerationAgent(StubClient([])).generate_code(_req(), design)
 
 
 def test_generate_code_rejects_a_diagram_with_no_parsable_classes():
