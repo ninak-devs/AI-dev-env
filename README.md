@@ -1,9 +1,10 @@
 ﻿# AI-Assisted Software Engineering Environment
 
 An LLM-powered, multi-agent environment that walks a developer through the
-**whole** software engineering lifecycle - not just code generation. The
-developer describes what they want, and the system helps turn that into
-requirements, a multi-view UML design, code, tests and deployment - with a human review gate at every phase.
+**whole** software engineering lifecycle, not just code generation. The
+developer describes what they want, and the system turns that into
+requirements, a multi-view UML design, code, tests, a verified deployment and
+disciplined maintenance, with a human review gate after every phase.
 
 > Course project for **Coding with AI (WS 2026)**, University of St. Gallen,
 > Prof. Dr. Guido Salvaneschi. Graded on the "wings" around code generation:
@@ -12,29 +13,337 @@ requirements, a multi-view UML design, code, tests and deployment - with a human
 
 ---
 
-## What this repository contains today
+## Status
 
-The pipeline covers requirements, design, code generation, testing and local
-Docker verification. Streamlit connects P1?P6 with developer review gates.
+| Phase | Status | Module | Owner |
+| :--- | :--- | :--- | :--- |
+| **P1 - Requirements** | implemented | `src/agents/p1_requirements/` | Person 1 |
+| **P2 - Design (7 views)** | implemented | `src/agents/p2_p3_design/` | Person 1 |
+| **P3 - Design refinement and audit** | implemented | `src/agents/p2_p3_design/` | Person 1 |
+| **P4 - Code generation** | implemented | `src/agents/p4_codegen/` | Person 2 |
+| **P5 - Testing and self-healing** | implemented (Docker sandbox) | `src/agents/p5_testing/` | Person 2 |
+| **P6 - Deployment** | implemented for isolated single-container verification | `src/agents/p6_deployment/` | Person 2 |
+| **P7 - Drift detection and maintenance** | implemented | `src/agents/p7_maintenance/` | Person 3 |
+| **Orchestration (LangGraph)** | implemented | `src/orchestration/` | Person 3 |
+| **Streamlit UI** | pipeline view (main) plus phase tabs (detail) | `src/ui/` | all |
 
-| Phase | Status | Module |
-| :--- | :--- | :--- |
-| **P1 - Requirements** | implemented | `src/agents/p1_requirements/` |
-| **P2 - Design** | implemented | `src/agents/p2_p3_design/agent.py` |
-| **P3 - Design refinement** | implemented | `src/agents/p2_p3_design/agent.py` |
-| P4 - Code generation | implemented | `src/agents/p4_codegen/` |
-| P5 - Testing and self-healing | implemented | `src/agents/p5_testing/` |
-| P6 - Deployment | implemented for isolated, single-container verification | `src/agents/p6_deployment/` |
-| P7 - Maintenance / drift | not started (Person 3) | - |
-| Streamlit UI | implemented (P1?P6) | `src/ui/app.py` |
-
-The shared state model (`src/core/state.py`) already defines the contracts for
-P4-P7 (`GeneratedCode`, `TestResult`, `DeploymentArtefacts`, `ProjectState`),
-so those phases can be added without changing P1-P3.
+Showcase 1 (`01_small_task_tracker`) has been run end to end with DeepSeek and
+Docker: P4 to P6 in the pipeline, the P7 drift demo and a full maintenance cycle
+(additive change, 1.0.0 to 1.1.0). See [`docs/demo_p7.md`](docs/demo_p7.md).
 
 ---
 
-## Capabilities
+## Architecture
+
+### Agents
+
+| Agent | Phase | Input | Output (`src/core/state.py`) | LLM |
+| :--- | :--- | :--- | :--- | :--- |
+| `RequirementsAgent` | P1 | one-line idea, answers, feedback | `RequirementsDocument` (UR, REQ, NFR, questions) | yes |
+| `DesignAgent.generate_initial_design` | P2 | approved requirements | `UMLDiagrams` (7 Mermaid views, ADs) | yes |
+| `DesignAgent.refine_design` / `self_review_design` | P3 | design, feedback | refined `UMLDiagrams`, `ConsistencyCheckResult` | yes, plus deterministic checks |
+| `CodeGenerationAgent` | P4 | approved requirements and design (parsed `ClassModel`) | `GeneratedCode` | yes, plus AST validation |
+| `TestingAgent` + `SandboxRunner` | P5 | code, acceptance criteria, diagrams | `TestResult` (coverage, healing log) | yes, tests run in Docker |
+| `DeploymentAgent` | P6 | code, deployment diagram | `DeploymentArtefacts` (Dockerfile, compose, scripts, build status) | yes, verification in Docker |
+| `detect_drift` / `align_uml` | P7 | class diagram, code | `DriftReport`, aligned class diagram | no (Python `ast`) |
+| `MaintenanceAgent` | P7 | drift report | code that follows the diagram | yes |
+| `MaintenanceWorkflow` | P7 | change request | `MaintenanceRecord` (red test, fix, SemVer, commit message) | yes, red/green in Docker |
+
+All agents are stateless and talk to the LLM only through `LLMClient.call_structured`
+(Pydantic schema, disk cache, retries). The orchestration wraps each agent in a
+node adapter, so the agents themselves do not depend on LangGraph.
+
+### Artefact flow
+
+```mermaid
+flowchart TD
+    dev(["Developer: one-line idea"]) --> P1
+
+    subgraph LEFT["Left wing: requirements and design"]
+        P1["P1 RequirementsAgent"] --> A1[/"requirements.json / .md"/]
+        A1 --> P2["P2 DesignAgent"]
+        P2 --> A2[/"7 Mermaid diagrams + architectural decisions"/]
+        A2 --> P3["P3 refine + consistency audit"]
+        P3 --> A3[/"refined design + audit"/]
+    end
+
+    subgraph RIGHT["Right wing: code, tests, deployment"]
+        P4["P4 CodeGenerationAgent"] --> A4[/"p4_code/ (from the class diagram)"/]
+        A4 --> P5["P5 TestingAgent"]
+        P5 --> A5[/"p5_tests/ + coverage (Docker sandbox)"/]
+        A5 --> P6["P6 DeploymentAgent"]
+        P6 --> A6[/"Dockerfile, compose, run.sh, health check"/]
+    end
+
+    subgraph MAINT["P7: drift and maintenance"]
+        P7["P7 drift check (ast)"] --> A7[/"drift_report.json"/]
+        P7 -- "change request" --> M["Reproduce, failing test, fix, classify and SemVer, align"]
+        M --> A8[/"CHANGELOG.md, CR-n.md, commit message"/]
+    end
+
+    A3 --> P4
+    A6 --> P7
+    M -.->|updates| A1
+    M -.->|updates| A3
+    M -.->|changes code and tests| A4
+```
+
+### Orchestration and review gates
+
+`src/orchestration/graph.py` builds a LangGraph `StateGraph` over the shared
+`ProjectState`. Every phase node ends in the same review node, which pauses the
+graph with `interrupt()` until the developer decides:
+
+```mermaid
+flowchart LR
+    phase["Phase node"] --> review{"Review gate<br/>interrupt()"}
+    review -- "approve" --> next["Next phase<br/>(artefact exported)"]
+    review -- "refine + feedback" --> phase
+    review -- "edit manually" --> review
+    review -- "bugfix (after P5 test run)" --> p4["P4"]
+    review -- "align_uml / align_code (P7)" --> p7["P7 drift check"]
+    review -- "maintain (P7)" --> m1["Maintenance cycle"]
+```
+
+- **Approval is blocked** while a check fails: open clarification questions,
+  red tests, a failed container verification, remaining drift, a change request
+  whose new test is not red, or a fix that is not green. An explicit override
+  (`force`) is possible and visible.
+- **Cycles:** refinement in every phase, bugfix from P5 back to P4, and the
+  maintenance cycle that re-verifies the container after a change.
+- **Without Docker** the execution steps are skipped and recorded as `SKIPPED`.
+- The compiled graph and its checkpointer are kept with `st.cache_resource`;
+  the run is selected by a `thread_id` in `st.session_state`.
+
+### P7: drift detection and maintenance
+
+- **Drift detection** compares the Mermaid class diagram with the code via
+  Python `ast`, in both directions: classes, public methods, attributes and enum
+  values. Each item has a location (`app/models.py:141`). Exception classes and
+  internal attributes are reported as *info*, not as drift.
+- **Bidirectional repair:** *Update diagram from code* rewrites the class
+  diagram deterministically; *Update code from diagram* asks the LLM for the
+  smallest change and checks the result again. Code changed in P7 is tested and
+  deployed again.
+- **Maintenance cycle (lecture):** a change request goes through
+  *Reproduce* (analysis), *Failing test* (new tests must be red in Docker),
+  *Fix* (old tests frozen, everything green), *Classify and version*
+  (corrective, preventive, adaptive, additive, perfective, emergency; the SemVer
+  bump is at least what the public API diff demands) and *Align design*
+  (requirements and all seven diagrams refined, class diagram aligned to the code).
+- The system **never commits**. It writes `CHANGELOG.md`, a protocol
+  `p7_maintenance/changes/CR-n.md` and a commit message; the developer commits
+  design, code and tests together.
+
+---
+
+## LLMs and tools
+
+**LLM used by the system:** `deepseek/deepseek-v4.1-flash-1017` via
+**OpenRouter** (OpenAI-compatible API, shared daily budget). Every call uses
+JSON output validated against a Pydantic schema; `reasoning_effort` defaults to
+`low`.
+
+**Frameworks and tools in the system:**
+
+| Tool | Used for |
+| :--- | :--- |
+| LangGraph | state graph, `interrupt()` review gates, checkpointer |
+| Pydantic | shared contracts between all phases, structured LLM output |
+| Streamlit + `streamlit-mermaid` | two-column UI, Mermaid rendering |
+| Mermaid.js | all seven UML views |
+| Python `ast` | P4 validation, P7 drift detection, SemVer API rule |
+| pytest + pytest-cov | generated test suites (inside Docker) and our own offline suite |
+| Docker | P5 test sandbox, P6 container verification, P7 red/green runs |
+
+**AI tools used during development:** by team agreement the default was
+Continue with DeepSeek, and members could also use other assistants such as
+Claude Code or Codex. Person 3 built the orchestration, the pipeline view and P7
+with Claude Code; where an AI tool failed or hallucinated is recorded in
+[`docs/ai_log.md`](docs/ai_log.md). Each individual report documents the tools
+its author used.
+
+---
+
+## Setup
+
+Python 3.11 or newer (the full test suite passes on 3.11, 3.12 and 3.13).
+
+```bash
+python3 -m venv .venv
+source .venv/bin/activate            # Windows: .\.venv\Scripts\Activate.ps1
+pip install -r requirements.txt
+```
+
+### API key
+
+```bash
+cp .env.example .env                 # Windows: Copy-Item .env.example .env
+```
+
+```dotenv
+OPENROUTER_API_KEY=sk-or-v1-...
+OPENROUTER_BASE_URL=https://openrouter.ai/api/v1
+OPENROUTER_MODEL=deepseek/deepseek-v4.1-flash-1017
+```
+
+`.env` is gitignored; never commit it. Optional: `OPENROUTER_REASONING_EFFORT`
+(default `low`). Remaining budget: `python check_budget.py`.
+
+> The key is validated lazily, at call time, so the package imports and the
+> test suite runs **without** credentials.
+
+### Docker (for P5, P6 and P7)
+
+Start Docker Desktop (Linux containers), then build the test sandbox image once:
+
+```bash
+docker build --tag ai-dev-env-sandbox:1.0 docker/sandbox
+```
+
+Without Docker the pipeline still runs; test runs and container verification
+are skipped and marked as such.
+
+---
+
+## How to run the app
+
+```bash
+.venv/bin/python -m streamlit run src/ui/app.py
+```
+
+Open <http://localhost:8501>.
+
+**Sidebar:** *Use LLM Cache* (default ON: reuses `.llm_cache/`, costs nothing)
+and *Load a showcase* (pulls a project from `showcases/`).
+
+**Tab "Pipeline" (main view)**, two columns:
+
+- *Left:* phase progress (P1 to P7, with approved / failed / skipped), chat with
+  the agents, feedback field and the buttons **Approve & continue**,
+  **Request change**, **Edit manually** (plus *Send failures to P4* after a test
+  run, the P7 repair buttons and the *Maintenance* form).
+- *Right:* artefact viewer for requirements, diagrams, code, tests, deployment
+  (with container status), drift and maintenance (with the commit message).
+- *Start:* a new project from a one-line description (P1), a loaded showcase at
+  P4, or a drift check at P7. Docker execution can be switched off on the start
+  screen.
+
+**Tabs P1, P2, P3, P4-P6:** the original per-phase views of Person 1 and
+Person 2, kept as detail views. They do not share state with the pipeline view
+yet. See [P4-P6 walkthrough and Docker verification](docs/PERSON2_P4_P6.md).
+
+### Run a showcase without the UI
+
+```bash
+# P4 -> P5 -> P6 for a showcase, every gate approved automatically,
+# never approving a failure. Writes pipeline_run_log.json.
+.venv/bin/python scripts/run_pipeline_showcase.py 01_small_task_tracker
+.venv/bin/python scripts/run_pipeline_showcase.py 01_small_task_tracker --strict-p6-review
+```
+
+The left-wing CLI is still available:
+`python -m src.cli_left_wing --project showcases/my_project`
+(full guide: [`docs/PERSON1.md`](docs/PERSON1.md) and the section
+[P1-P3 in detail](#p1-p3-in-detail-person-1)).
+
+---
+
+## How to run the demo
+
+The step-by-step script is [`docs/demo_p7.md`](docs/demo_p7.md). In short:
+
+1. Start Docker, start the app, keep *Use LLM Cache* ON, load
+   `01_small_task_tracker`, open the **Pipeline** tab.
+2. **Drift:** *Start drift check (P7)*, rename `markDone` to `complete` in
+   `showcases/01_small_task_tracker/p4_code/app/models.py`, *Reload code from
+   disk*, then repair with *Update code from diagram* and *Update diagram from
+   code*.
+3. **Maintenance:** paste the exact change request from the demo script into
+   *Maintenance* and approve the five steps: red tests, green fix,
+   additive / minor (1.0.0 to 1.1.0), aligned requirements and diagrams,
+   commit message.
+
+All LLM answers for these exact inputs were cached in a dry run, so the demo
+runs fast and costs nothing on that machine. **Warm the cache on the demo
+machine first** (`.llm_cache/` is gitignored). Approvals write into
+`showcases/01_small_task_tracker/`; reset with `git checkout` afterwards.
+
+---
+
+## How to test it
+
+Offline, no API key, no network, no Docker:
+
+```bash
+.venv/bin/python -m pytest -q          # about 120 tests, 1 opt-in Docker test skipped
+```
+
+Live Docker fixture of Person 2 (no LLM):
+
+```bash
+P4_P6_APPROVE_DOCKER=1 .venv/bin/python -m pytest -q -rP tests/test_p4_p6_integration.py -k live-docker
+```
+
+`pytest.ini` limits collection to `tests/`; generated suites under
+`showcases/` only run inside the Docker sandbox.
+
+| File | Proves |
+| :--- | :--- |
+| `test_llm_retry.py` | truncated JSON is retried and dumped; empty content reports `finish_reason`; fences are stripped; a missing key fails fast; the cache avoids a second call |
+| `test_consistency_checks.py`, `test_consistency_invariant.py` | deterministic design checks; recorded issues **always** force `is_consistent = false` |
+| `test_exporter.py`, `test_agents_with_stub.py`, `test_regressions.py` | P1-P3 artefacts, normalisation of model slips, ambiguity handling |
+| `test_p4_codegen.py`, `test_p5_*.py`, `test_p6_deployment.py`, `test_p4_p6_integration.py`, `test_right_wing_ui.py` | P4-P6 generation, sandbox isolation, deployment verification and approval gates |
+| `test_orchestration.py` | the LangGraph flow: review gates, refine/edit/bugfix cycles, failed phases, blocked approvals, skipped Docker steps, start at any phase |
+| `test_pipeline_ui.py` | the pipeline view drives the graph (AppTest), pipeline is the first tab |
+| `test_p7_drift.py` | drift in both directions, exceptions as info, `align_uml` round trip, the UI demo scenario |
+| `test_p7_maintenance.py` | the full corrective cycle (1.0.0 to 1.0.1), "not reproduced" and "no Docker" gates, API rule overriding the model, commit message |
+
+---
+
+## Repository layout
+
+```
+src/
+  core/
+    llm.py                      # structured LLM client (cache, retries, schema)
+    state.py                    # Pydantic contracts for P1-P7 and the orchestration
+  agents/
+    p1_requirements/            # P1 (Person 1)
+    p2_p3_design/               # P2/P3 and the left-wing exporter (Person 1)
+    p4_codegen/                 # UML-driven code generation, UML parser (Person 2)
+    p5_testing/                 # test generation, self-healing, Docker sandbox (Person 2)
+    p6_deployment/              # deployment generation and verification (Person 2)
+    p7_maintenance/             # drift.py, agent.py, maintenance.py (Person 3)
+  orchestration/
+    nodes.py                    # one adapter per phase around the agents
+    graph.py                    # LangGraph state graph, review gates, Orchestrator API
+  ui/
+    app.py                      # Streamlit app with all tabs
+    pipeline_view.py            # main view: pipeline, chat, buttons, artefact viewer
+  cli_left_wing.py              # interactive P1 -> P3 CLI
+docker/sandbox/                 # image for P5 test runs
+scripts/
+  run_pipeline_showcase.py      # run a showcase through the graph from P4
+  run_showcase.py, run_showcase_from_file.py, inspect_design.py   # left-wing helpers
+showcases/
+  01_small_task_tracker/        # P1-P3, P4 code, P5 tests, P6 deployment, run log
+  02_medium_booking/            # P1-P2
+  my_project/                   # P1-P2
+tests/                          # offline suite and opt-in Docker smoke test
+docs/                           # course brief, plan, per-person notes, AI log, demo
+```
+
+---
+
+## P1-P3 in detail (Person 1)
+
+> **Full CLI guide for P1-P3:** see [`docs/PERSON1.md`](docs/PERSON1.md) for scope,
+> design decisions and how to run the left-wing CLI. The complete step-by-step
+> walkthrough of the interactive CLI (answering clarification questions,
+> approving, refining and auditing in P3, inspecting the artefacts) is in the
+> [previous README version](https://github.com/ninak-devs/AI-dev-env/blob/7764777/README.md#3-interactive-run---exercise-the-review-gates-the-actual-workflow)
+> (section "Interactive run - exercise the review gates").
 
 ### P1 - Requirements engineering (`RequirementsAgent`)
 
@@ -49,7 +358,7 @@ Turns a vague one-liner into a reviewable requirements document.
   availability, usability).
 - **Folds answers back in** and clears the ambiguity flag.
 - **Refines on developer feedback** without losing requirement IDs.
-- **Self-repairing normalisation** - fills missing/duplicate IDs and empty
+- **Self-repairing normalisation** fills missing/duplicate IDs and empty
   acceptance criteria so downstream phases can rely on the invariants.
 
 ### P2 - Design (`DesignAgent.generate_initial_design`)
@@ -72,326 +381,88 @@ The diagram rules from the lecture case studies (*VeloCity*, *Lakeside*,
 ### P3 - Design refinement and audit (`DesignAgent`)
 
 - **`refine_design`** applies a developer change request across *all* diagrams
-  and the architectural decisions at once, so the views cannot drift apart.
-  Diagrams the model fails to return are restored from the previous version
-  rather than silently dropped.
+  and the architectural decisions at once. Diagrams the model fails to return
+  are restored from the previous version rather than silently dropped.
 - **`self_review_design`** audits the design against the requirements and the
   five consistency rules.
-- **Deterministic checks in plain Python**
-  (`run_programmatic_consistency_checks`) run on top of the LLM's own
-  self-report: missing diagrams, wrong Mermaid headers, missing system
-  boundary, unlabelled activity branches, missing swimlanes, missing status
-  enumeration or multiplicities, missing `[*]` pseudo-states, missing dashed
-  response arrows, unlabelled deployment paths, missing architectural
-  decisions, and state names that do not appear in the class diagram (Rule 4).
+- **Deterministic checks in plain Python** (`run_programmatic_consistency_checks`)
+  run on top of the LLM's self-report: missing diagrams, wrong Mermaid headers,
+  missing system boundary, unlabelled activity branches, missing swimlanes,
+  missing status enumeration or multiplicities, missing `[*]` pseudo-states,
+  missing dashed response arrows, unlabelled deployment paths, missing
+  architectural decisions, and state names missing from the class diagram.
 
-### The invariant: a self-report is not evidence
-
-A model that lists issues but still claims `is_consistent: true` is
-self-contradictory. **Any** recorded issue - from the LLM or from the
-deterministic checks - forces `is_consistent = false`. This is guarded by
-`tests/test_consistency_invariant.py`.
+**The invariant: a self-report is not evidence.** Any recorded issue, from the
+LLM or from the deterministic checks, forces `is_consistent = false`
+(`tests/test_consistency_invariant.py`).
 
 ### Infrastructure
 
-- **`src/core/llm.py` - `LLMClient`.** Every agent call is *structured*: the
-  caller passes a Pydantic model, its JSON schema is injected into the prompt,
-  and the response is validated against the same model. Agents never parse free
-  text.
-  - **Disk cache** in `.llm_cache/` keyed by model + prompts + schema. Saves the
-    API budget and makes demo runs reproducible. Bypass with `--no-cache`.
-  - **Retries** on truncated/unparseable JSON; the offending payload is dumped
-    to `debug/` with `finish_reason` and length for diagnosis.
-  - **Fail fast** on a missing/placeholder API key (retrying cannot fix config).
-  - Markdown fences are stripped even though the model is told not to add them.
-  - `max_tokens` defaults to **32k** because reasoning tokens are billed against
-    it; 8k truncated a seven-diagram design mid-object.
-- **`src/core/state.py`.** Pydantic models are the contract between phases and
-  serialise to JSON, so a project can be saved, diffed and reloaded.
-- **`src/agents/p2_p3_design/exporter.py`.** Writes the artefacts per showcase:
+- **`LLMClient`** (`src/core/llm.py`): structured calls only; disk cache in
+  `.llm_cache/` keyed by model + prompts + schema; retries on truncated JSON
+  with the payload dumped to `debug/` (gitignored); fail fast on a missing key;
+  `max_tokens` 32k because reasoning tokens count against it.
+- **Artefact layout per project** (`showcases/<name>/`):
   ```
-  <project>/p1_requirements/requirements.json   # machine readable
-  <project>/p1_requirements/requirements.md     # reviewable
-  <project>/p2_design/01_use_case.mmd ... 07_deployment.mmd
-  <project>/p2_design/design.json
-  <project>/docs/design.md                      # all seven views, Piz Alva style
+  p1_requirements/   requirements.json, requirements.md
+  p2_design/         01_use_case.mmd ... 07_deployment.mmd, design.json
+  p3_refined/        refined design (showcase 1)
+  docs/design.md     all seven views, Piz Alva style
+  p4_code/           generated source + code.json
+  p5_tests/          generated pytest suite + tests.json
+  p6_deployment/     Dockerfile, docker-compose.yml, run.sh, healthcheck.sh
+  p7_maintenance/    aligned design, drift_report.json, changes/, maintenance.json
+  CHANGELOG.md       written by the maintenance cycle
+  project_state.json snapshot of the ProjectState
   ```
-- **`src/cli_left_wing.py`.** Interactive driver with review gates after P1 and
-  during P3. Nothing advances without explicit approval.
 
 ---
-
-## Repository layout
-
-```
-src/
-  cli_left_wing.py              # interactive P1 -> review -> P2 -> P3 -> export
-  core/
-    llm.py                      # structured LLM client (cache, retries, schema)
-    state.py                    # Pydantic contracts for P1-P7
-  agents/
-    p1_requirements/            # P1: agent.py, prompts.py
-    p2_p3_design/               # P2/P3: agent.py, prompts.py, exporter.py
-    p4_codegen/                 # UML-driven generation and export
-    p5_testing/                 # pytest generation and Docker sandbox
-    p6_deployment/              # deployment generation and verification
-  ui/                           # Streamlit wizard (P1-P6)
-tests/                          # offline suite and opt-in Docker smoke test
-scripts/
-  run_showcase.py               # non-interactive run, prompt as CLI args
-  run_showcase_from_file.py     # non-interactive run, prompt from a text file
-  inspect_design.py             # quick sanity report on a generated design
-  showcase2.txt                 # example prompt file
-showcases/
-  01_small_task_tracker/        # generated artefacts (p1, p2, p3_refined, docs)
-  02_medium_booking/            # generated artefacts (p1, p2, docs)
-check_budget.py                 # prints OpenRouter key usage/remaining budget
-docs/                           # course requirements, plan, per-person notes
-config/                         # placeholder package
-```
-
----
-
-## Setup
-
-Requires **Python 3.13** (developed on 3.13.14) and a virtualenv.
-
-```powershell
-python -m venv .venv
-.\.venv\Scripts\Activate.ps1
-pip install -r requirements.txt
-```
-
-Dependencies: `langgraph`, `langchain-core`, `openai`, `pydantic`, `streamlit`,
-`streamlit-mermaid`, `pytest`, `python-dotenv`. (Only `openai`, `pydantic`,
-`python-dotenv` and `pytest` are exercised by the current P1-P3 code;
-`langgraph`/`streamlit` are reserved for P7 and the UI.)
-
-### API key
-
-The LLM is reached through **OpenRouter** (OpenAI-compatible). Copy the example
-env file and add a real key:
-
-```powershell
-Copy-Item .env.example .env
-```
-
-```dotenv
-OPENROUTER_API_KEY=sk-or-v1-...
-OPENROUTER_BASE_URL=https://openrouter.ai/api/v1
-OPENROUTER_MODEL=deepseek/deepseek-v4.1-flash-1017
-```
-
-Optional: `OPENROUTER_REASONING_EFFORT` (default `low` - faster and cheaper for
-structured extraction).
-
-Check what you have left:
-
-```powershell
-.\.venv\Scripts\python.exe check_budget.py
-```
-
-> The key is validated lazily, at call time, so the package imports and the test
-> suite runs **without** credentials.
-
----
-
-## How to run the UI
-
-A Streamlit wizard drives P1?P6 with developer review gates. Start it with:
-
-```powershell
-.\.venv\Scripts\python.exe -m streamlit run src/ui/app.py
-```
-
-Then open <http://localhost:8501>. Add `--server.port 8502` to run a second
-instance.
-
-The sidebar has two controls:
-
-- **Use LLM Cache** (default ON) - reuses responses from `.llm_cache/` and costs
-  nothing. Turn it OFF for live calls during a demo.
-- **Load a showcase** - pulls an existing project from `showcases/` into the
-  session. The refined design is preferred over the initial one when both exist.
-
-Tabs follow the phases: **P1** (analyse, answer clarifications, edit and approve
-requirements), **P2** (generate the seven diagrams, rendered with Mermaid),
-**P3** (refine by feedback, run the consistency checks, export to `showcases/`).
-The P4?P6 tab runs the code, tests and deployment workflow. The P7 tab is
-a placeholder. See [P4?P6 walkthrough and Docker verification](docs/PERSON2_P4_P6.md).
-
-Approval is enforced: P2 refuses to generate until the requirements are
-approved, and approving with open clarification questions requires an explicit
-"accept these gaps" checkbox.
-
----
-
-## How to test it
-
-### 1. Unit tests - offline, no API key, no network (fastest check)
-
-The default suite covers the shared infrastructure, phase handoffs, Streamlit
-approvals and Docker lifecycle with test doubles. The live Docker smoke test is
-skipped unless explicitly enabled.
-
-```powershell
-.\.venv\Scripts\python.exe -m pytest -q
-```
-
-Useful subsets:
-
-```powershell
-.\.venv\Scripts\python.exe -m pytest tests\test_llm_retry.py -v
-.\.venv\Scripts\python.exe -m pytest tests\test_consistency_checks.py -v
-.\.venv\Scripts\python.exe -m pytest -q -k invariant
-```
-
-What the suites prove:
-
-| File | Proves |
-| :--- | :--- |
-| `test_llm_retry.py` | truncated JSON is retried and the raw payload is saved; empty content reports `finish_reason`; fences are stripped; a missing key fails fast; the cache avoids a second call |
-| `test_consistency_checks.py` | a well-formed design scores zero issues; each individual violation is caught; merging a clean LLM audit with local issues marks the design inconsistent |
-| `test_consistency_invariant.py` | recorded issues **always** force `is_consistent = false` |
-| `test_exporter.py` | the expected files are created; requirements JSON round-trips; `design.md` contains every section; only existing diagrams become `.mmd`; missing diagrams are visibly marked |
-| `test_agents_with_stub.py` | agents normalise model slips, skip pointless LLM round-trips, reject empty input, and restore diagrams the model dropped |
-| `test_regressions.py` | a partly answered questionnaire stays ambiguous (blank answers included); a lifecycle entity missing from the state machine is reported, a declared scope silences it, and an entity without a lifecycle is not demanded |
-
-### 2. Non-interactive end-to-end run (uses the API, but the cache makes it cheap)
-
-Approves every phase automatically - useful as a smoke test.
-
-```powershell
-.\.venv\Scripts\python.exe -m src.cli_left_wing `
-  --project showcases/01_small_task_tracker `
-  --prompt "A small to-do app to manage and search tasks." `
-  --auto --answer-text "CLI, SQLite storage, search by title and tags."
-```
-
-Or via the helpers, which keep long prompts out of shell quoting:
-
-```powershell
-.\.venv\Scripts\python.exe -m scripts.run_showcase showcases/02_medium_booking "A room booking system..." "FastAPI, SQLite, hourly slots."
-.\.venv\Scripts\python.exe -m scripts.run_showcase_from_file showcases/02_medium_booking scripts/showcase2.txt
-```
-
-(`run_showcase_from_file` expects line 1 = description, line 2 = answers.)
-
-Add `--no-cache` to force fresh LLM calls. Expect a run to take a few minutes
-and to consume real tokens.
-
-### 3. Interactive run - exercise the review gates (the actual workflow)
-
-```powershell
-.\.venv\Scripts\python.exe -m src.cli_left_wing --project showcases/my_project
-```
-
-Walkthrough:
-
-1. Enter a vague description, e.g. `I need a small to-do app`.
-2. P1 prints the requirements, then asks the clarification questions. Answer
-   each at the `Q1>` prompt.
-3. At `[Review] Feedback or change request (empty = approve)` press **Enter** to
-   approve, or type feedback (e.g. `tasks also need priorities and due dates`)
-   to force a refinement round.
-4. P2 prints a per-diagram status table (`ok` / `MISSING`) and the audit result.
-5. At `[P3] Design change request` you can:
-   - press **Enter** to approve and export,
-   - type `review` to run the self-audit and see issues and suggestions,
-   - type a change request (e.g. `add a due_date attribute and handle overdue
-     tasks`) to refine all diagrams consistently.
-6. Artefacts are written to `showcases/my_project/`.
-
-### 4. Inspect the generated artefacts
-
-```powershell
-.\.venv\Scripts\python.exe scripts\inspect_design.py showcases/01_small_task_tracker
-```
-
-Reports the size of `design.md`, the number of Mermaid blocks, any
-`_(diagram missing)_` markers, the section headings, and the per-diagram sizes
-from `design.json`.
-
-Then open **`showcases/01_small_task_tracker/docs/design.md`** in VS Code and
-use the Markdown preview - the Mermaid blocks render graphically. The individual
-`.mmd` files can be pasted into <https://mermaid.live> if you prefer.
-
-### 5. Offline demo without spending anything
-
-Re-run any showcase command. Because `.llm_cache/` is keyed on model + prompts +
-schema, identical runs are served from disk and cost nothing. This is the
-recommended way to rehearse a live demo - **warm the cache first**.
-
-> Changing a prompt invalidates the cache for the calls that use it, so freeze
-> the prompts before warming.
-
----
-
-## Design decisions worth knowing
-
-- **Structured output over text parsing.** A prompt change cannot silently break
-  downstream code, because every response is validated against a Pydantic model.
-- **Deterministic checks over trust.** The LLM's `consistency_check` is a
-  self-report; `run_programmatic_consistency_checks` is the evidence. This is the
-  "immediately verifiable output" requirement.
-- **Human-in-the-loop by construction.** `is_approved` stays `false` until the
-  developer explicitly approves; the CLI cannot skip a gate.
-- **Cache for budget and reproducibility.** DeepSeek calls are billed; the disk
-  cache protects the daily budget and makes showcases re-runnable.
-- **Missing artefacts are visible, never silent.** Dropped diagrams are restored
-  or reported as `_(diagram missing)_` / `MISSING`.
 
 ## Failure handling
 
 The pipeline assumes the model is wrong some of the time and is built to fail
-visibly rather than quietly. Each failure mode below has a deterministic check
-or a hard stop behind it, and each is covered by a regression test.
+visibly rather than quietly.
 
 | Failure | What happens | Guard |
 | :--- | :--- | :--- |
-| Vague or incomplete request | `is_ambiguous = true` plus 3-5 clarification questions | P1 prompts; the review gate |
-| Only some questions answered | The document **stays** ambiguous | `unanswered_questions()` recomputes the flag (`tests/test_regressions.py`) |
-| A lifecycle entity is missing from the state machine | The design is marked inconsistent and the entity is named | the coverage check (Rule 4 extension) |
-| A diagram is missing or has the wrong header | The design is marked inconsistent and the gap is named | `run_programmatic_consistency_checks` |
-| The model claims consistency while listing issues | The claim is overridden to `is_consistent = false` | the invariant (`tests/test_consistency_invariant.py`) |
-| The model drops diagrams during a refinement | The previous version is restored, not lost | `refine_design` merge |
-| Truncated or unparseable JSON | Retried, then the raw payload is dumped to `debug/` | `LLMClient` retry + `finish_reason` logging |
-| Missing or placeholder API key | Fails immediately instead of retrying | `LLMClient` fail-fast |
+| Vague or incomplete request | `is_ambiguous = true` plus clarification questions | P1 prompts; approval blocked while questions are open |
+| A diagram is missing, malformed or inconsistent | The design is marked inconsistent and the gap is named | `run_programmatic_consistency_checks`, the invariant |
+| Truncated or unparseable JSON | Retried, then the raw payload is dumped to `debug/` | `LLMClient` |
+| An agent raises during a phase | The phase is reported as `FAILED`, the graph keeps running, *Retry* is offered | node guard in `src/orchestration/nodes.py` |
+| Generated tests fail | Self-healing changes code only, tests stay frozen; approval blocked while red | P5, `approval_blocker` |
+| Container exits or is unhealthy | `build_status = failed`; approval blocked; refine P6 with feedback | P6 verification |
+| Code and class diagram diverge | Drift with location; approval blocked until repaired | P7 `detect_drift` |
+| A change request is not reproduced, or the fix is not green | Approval blocked | P7 maintenance gates (real pytest runs) |
+| The model proposes a too small SemVer bump | Raised to what the public API diff demands | `api_rule` |
 
 ### Limits of the guarantees
 
-- The deterministic checks are **structural**. They catch a missing state
-  machine or an unlabelled branch; they cannot catch a semantically wrong guard
-  or a contradictory requirement.
-- Multi-entity lifecycle coverage is heuristic. An entity is treated as owning a
-  lifecycle when it has a `Status`/`State` enumeration or a `startDate`/`endDate`
-  pair; other lifecycle models are not detected.
-- Coverage is decided by the `%% entities:` declaration when present and
-  otherwise inferred from the enumeration literals that appear in the diagram. A
-  model can avoid a warning by declaring a narrow scope - the declaration is part
-  of the artefact, so this is auditable rather than silent.
-- The cache is keyed on prompts and schema. Editing a prompt silently invalidates
-  the cached responses that used it, so a cheap re-run may cost real tokens.
+- The deterministic design checks are **structural**; they cannot catch a
+  semantically wrong guard or a contradictory requirement. `is_consistent: true`
+  is a floor, not a guarantee.
+- A green verification is only as strong as the generated checks. In showcase 1
+  the first P6 repair weakened the smoke checks; a mutation check showed that
+  only the strict version catches a broken `search` (see `docs/ai_log.md`).
+- P7 compares only the class diagram with the code. *Update diagram from code*
+  changes only the class diagram; the maintenance cycle refines all seven.
+- The cache is keyed on prompts and schema: changing a prompt or an input
+  invalidates the cached answers.
 
 ## Known limitations
 
-- P7 is a placeholder. P6 verifies a single isolated service. See the [P4?P6 scope](docs/PERSON2_P4_P6.md).
-- `is_consistent: true` is not proof. It is a floor, not a guarantee: the
-  deterministic checks catch structural problems, not semantic contradictions
-  between views. The committed P3 artefact for showcase 1 reports 0 issues and
-  8 *suggestions* (design justifications, not defects); earlier development runs
-  did surface real contradictions, which is why the flag alone should not be
-  trusted.
-- P4 parses the Mermaid class diagram into a `ClassModel`. Sequence and state
-  behaviour is supplied to generation as diagram source.
-- `langgraph` is listed in `requirements.txt` but no state graph exists yet.
-- Showcase 3 (the "larger" project) is not present.
+- P6 verifies a single isolated service. See the [P4-P6 scope](docs/PERSON2_P4_P6.md).
+- The LangGraph checkpointer is in memory; a Streamlit restart loses running
+  pipelines (SQLite checkpointer is an open point).
+- The pipeline view and the older phase tabs do not share state yet.
+- Showcase 2 has no P3 refinement and no P4-P7 run yet; showcase 3 does not exist.
 
 ## Further reading
 
-- [`docs/project_requirements.md`](docs/project_requirements.md) - the course brief and grading criteria C1-C7
+- [`docs/HANDOVER.md`](docs/HANDOVER.md) - state, setup and pitfalls (P1-P6)
+- [`docs/project_requirements.md`](docs/project_requirements.md) - course brief and criteria C1-C7
 - [`docs/PERSON1.md`](docs/PERSON1.md) - P1-P3 scope, decisions and failure handling
-- [`docs/HANDOVER.md`](docs/HANDOVER.md) - **start here**: current state, setup from a fresh clone, how to run it, and the pitfalls
-- [`docs/PLAN_P2_P3.md`](docs/PLAN_P2_P3.md) - contracts for P4-P7 and the order of work
-- [`docs/project_plan_and_roles.md`](docs/project_plan_and_roles.md) - team split and milestones
-- [`docs/first_steps.md`](docs/first_steps.md) - historical bootstrap transcript (the source tree is authoritative where they differ)
+- [`docs/PERSON2_P4_P6.md`](docs/PERSON2_P4_P6.md) - P4-P6 review and Docker verification
+- [`docs/demo_p7.md`](docs/demo_p7.md) - demo script for drift detection and maintenance
+- [`docs/ai_log.md`](docs/ai_log.md) - where DeepSeek and the development tools failed or hallucinated
+- [`docs/report_notes.md`](docs/report_notes.md) - design limits and open points (Person 3)
+- [`docs/project_plan_and_roles.md`](docs/project_plan_and_roles.md), [`docs/first_steps.md`](docs/first_steps.md) - historical
