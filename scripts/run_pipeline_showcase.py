@@ -14,6 +14,7 @@ LLM responses are cached in ``.llm_cache/``, so a repeated run costs nothing.
 Usage::
 
     python scripts/run_pipeline_showcase.py 01_small_task_tracker [--no-docker]
+        [--strict-p6-review]
 """
 
 from __future__ import annotations
@@ -47,6 +48,24 @@ P6_FEEDBACK = (
     "writable state."
 )
 
+#: Reviewer feedback after the first repair weakened the smoke checks
+#: (every command ended in '|| true'). Repeats the foreground rule because P6
+#: regenerates its artefacts from scratch with only the current feedback.
+P6_STRICT_FEEDBACK = (
+    "Review of the verified artefacts: the smoke checks were weakened. Every "
+    "command ends in '|| true' and the health probe only checks a marker file "
+    "and an import, so a broken CLI would still pass. Requirements: "
+    "(1) run.sh uses 'set -eu' and runs the non-interactive smoke checks "
+    "(add, list, search, done) WITHOUT '|| true' or ignored errors; if any check "
+    "fails, run.sh exits non-zero immediately, so the container stops and the "
+    "verification fails. (2) Only after all checks succeeded, run.sh writes the "
+    "ready marker /tmp/todo.ready and then stays in the foreground with a POSIX "
+    "idle loop (while true; do sleep 3600; done). (3) healthcheck.sh exits "
+    "non-zero unless the ready marker exists AND 'python -m app.cli list' "
+    "succeeds against the same TODO_DB_PATH under /tmp. Use only /tmp for "
+    "writable state."
+)
+
 
 def load_state(name: str) -> ProjectState:
     base = SHOWCASES / name
@@ -66,7 +85,13 @@ def main() -> int:
     parser = argparse.ArgumentParser()
     parser.add_argument("showcase")
     parser.add_argument("--no-docker", action="store_true")
+    parser.add_argument(
+        "--strict-p6-review",
+        action="store_true",
+        help="After the P6 verification, send the strict reviewer feedback once.",
+    )
     args = parser.parse_args()
+    strict_sent = False
 
     orch = Orchestrator(
         LLMClient(use_cache=True), allow_docker=not args.no_docker, export_dir=SHOWCASES
@@ -111,6 +136,10 @@ def main() -> int:
                 and P6_VERIFY not in retried:
             retried.add(P6_VERIFY)
             decision = {"action": "refine", "feedback": P6_FEEDBACK}
+        elif phase == P6_VERIFY and args.strict_p6_review and not strict_sent:
+            # A human reviewer rejects a passing but weakened verification.
+            strict_sent = True
+            decision = {"action": "refine", "feedback": P6_STRICT_FEEDBACK}
         elif pending.status == "FAILED" or approval_blocker(state):
             # Never approve a failure automatically; that needs a human.
             print(f"Stopping at {phase}: {approval_blocker(state) or 'phase failed twice'}")

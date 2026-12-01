@@ -1,30 +1,46 @@
 #!/bin/sh
-set -u
-
-cd /app || exit 1
+set -eu
 
 export PYTHONUNBUFFERED=1
-export TODO_DB_PATH="${TODO_DB_PATH:-/tmp/todo.db}"
+export PYTHONDONTWRITEBYTECODE=1
+export HOME=/tmp
+export TODO_DB_PATH=${TODO_DB_PATH:-/tmp/todo.db}
 
-# Ensure the database parent directory exists when it is writable.
-db_dir=$(dirname "$TODO_DB_PATH")
-mkdir -p "$db_dir" 2>/dev/null || true
+rm -f /tmp/todo.ready
 
-# Non-interactive smoke checks. They are best-effort so the container can
-# still stay up for health probing if the CLI reports a transient issue.
-if ! python -m app.cli --help >/tmp/todo-help.out 2>/tmp/todo-help.err; then
-  echo "warning: CLI help smoke check failed" >&2
-  cat /tmp/todo-help.err >&2 || true
-fi
+case $TODO_DB_PATH in
+  /tmp/*) ;;
+  *)
+    echo 'run: TODO_DB_PATH must be under /tmp for verification' >&2
+    exit 1
+    ;;
+esac
 
-python -m app.cli add --title "smoke test" --tags "smoke" >/tmp/todo-add.out 2>/tmp/todo-add.err || true
-python -m app.cli list >/tmp/todo-list.out 2>/tmp/todo-list.err || true
-python -m app.cli search smoke >/tmp/todo-search.out 2>/tmp/todo-search.err || true
+cd /app
 
-# Signal readiness for the process/import health probe.
-touch /tmp/todo.ready
+mkdir -p $(dirname $TODO_DB_PATH)
 
-# Keep the container in the foreground.
+id=$(python -m app.cli add --title 'deploy smoke task' --tags smoke,deploy)
+case $id in
+  ''|*[!0-9]*)
+    echo run: add did not return a numeric task id: $id >&2
+    exit 1
+    ;;
+esac
+
+python -m app.cli list > /tmp/todo-smoke-list.out
+grep -q 'deploy smoke task' /tmp/todo-smoke-list.out
+
+python -m app.cli search smoke > /tmp/todo-smoke-search.out
+grep -q 'deploy smoke task' /tmp/todo-smoke-search.out
+
+python -m app.cli done $id
+
+python -m app.cli list --done > /tmp/todo-smoke-done.out
+grep -q 'deploy smoke task' /tmp/todo-smoke-done.out
+
+: > /tmp/todo.ready
+
 while true; do
   sleep 3600
 done

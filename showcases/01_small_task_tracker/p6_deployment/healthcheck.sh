@@ -1,13 +1,21 @@
 #!/bin/sh
 set -eu
 
-cd /app || exit 1
+export PYTHONUNBUFFERED=1
+export PYTHONDONTWRITEBYTECODE=1
+export HOME=/tmp
+export TODO_DB_PATH=${TODO_DB_PATH:-/tmp/todo.db}
 
-# Process/import health probe for the CLI-only application.
-test -f /tmp/todo.ready || exit 1
-python -c "import app.cli" >/dev/null 2>&1 || exit 1
+case $TODO_DB_PATH in
+  /tmp/*) ;;
+  *)
+    echo 'healthcheck: TODO_DB_PATH must be under /tmp' >&2
+    exit 1
+    ;;
+esac
 
-# Verify the configured database directory is writable.
-python -c "import os; p=os.environ.get('TODO_DB_PATH','/tmp/todo.db'); d=os.path.dirname(p) or '.'; raise SystemExit(0 if os.access(d, os.W_OK) else 1)" >/dev/null 2>&1 || exit 1
+cd /app
 
-exit 0
+[ -f /tmp/todo.ready ] || exit 1
+
+python -m app.cli list >/dev/null 2>&1

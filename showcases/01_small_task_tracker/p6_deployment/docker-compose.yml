@@ -1,25 +1,23 @@
 services:
   todo:
-    build:
-      context: .
-      dockerfile: Dockerfile
+    build: .
     image: todo-cli:local
-    container_name: todo-cli
-    environment:
-      TODO_DB_PATH: /data/todo.db
-    volumes:
-      - todo-data:/data
-    tmpfs:
-      - /tmp:rw,noexec,nosuid,size=64m
+    user: '10001:10001'
     read_only: true
-    user: "10001:10001"
-    restart: unless-stopped
+    environment:
+      TODO_DB_PATH: /tmp/todo.db
+    volumes:
+      - todo-data:/tmp
     healthcheck:
-      test: ["CMD", "/bin/sh", "/app/healthcheck.sh"]
+      test: /bin/sh /app/healthcheck.sh
       interval: 30s
       timeout: 5s
       retries: 3
-      start_period: 10s
-
+      start_period: 15s
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    restart: unless-stopped
 volumes:
   todo-data:

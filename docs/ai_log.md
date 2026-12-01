@@ -74,10 +74,35 @@ Neue Beobachtung nach dem Refine: Der Vordergrund-Fehler ist behoben, aber die S
 `healthcheck.sh` prüft nur noch die Ready-Datei, den Import von `app.cli` und ob `/tmp` beschreibbar
 ist. Die Verifikation würde also auch bestehen, wenn `add` oder `list` fehlschlagen. Das Modell hat
 das Feedback wörtlich erfüllt und dabei eine Prüfung geschwächt, die vorher streng war.
-Beleg: `showcases/01_small_task_tracker/p6_deployment/run.sh` und `healthcheck.sh` (nach dem Refine),
-`pipeline_run_log.json`
+Beleg: abgeschwächte Fassung von `showcases/01_small_task_tracker/p6_deployment/run.sh` und
+`healthcheck.sh` im Commit `8340d0b` (abrufbar mit
+`git show 8340d0b:showcases/01_small_task_tracker/p6_deployment/run.sh`), `pipeline_run_log.json`
 Lehre: Das Modell erfüllt den inhaltlichen Teil (sinnvolle Prüfungen), verfehlt aber eine
 technische Randbedingung der Laufzeitumgebung. Die echte Ausführung in Docker deckt das auf,
 eine statische Prüfung hätte es nicht erkannt. Ein grünes Ergebnis nach einem Refine ist kein
 Beweis: Der Mensch muss prüfen, ob die Reparatur die Prüfung selbst aufgeweicht hat (vergleichbar mit
 einem Self-Healing, das Tests abschwächt). Das spricht für die Review-Gates nach jeder Phase.
+
+### 2026-12-01 | P6 Deployment (zweiter Refine) | System | DeepSeek V4.1 Flash
+Situation: Review der abgeschwächten Fassung (Eintrag oben). Zweiter Refine von P6 mit strengem
+Reviewer-Feedback: Smoke-Checks ohne `|| true`, bei Fehler sofort abbrechen, Ready-Marker erst
+nach allen Checks, Health-Check führt `app.cli list` aus. Die Vordergrund-Regel wird im Feedback
+wiederholt, weil P6 seine Artefakte jedes Mal neu erzeugt.
+Beobachtung: DeepSeek hat alle Punkte umgesetzt (67 s, ein Aufruf). `run.sh` nutzt `set -eu`,
+prüft die Ausgaben von `list`, `search` und `list --done` mit `grep`, prüft, ob `add` eine numerische
+ID liefert, und schreibt den Ready-Marker erst am Schluss. Die Verifikation bestand.
+Gegenprobe ohne LLM (Mutationstest): In `app/cli.py` gibt `search` absichtlich immer eine leere
+Liste zurück. Beide P6-Fassungen wurden in Docker gegen den Originalcode und gegen diese Mutante
+geprüft:
+
+| P6-Fassung | Originalcode | Mutante (search leer) |
+|---|---|---|
+| abgeschwächt (`8340d0b`) | built | **built** (Fehler nicht erkannt) |
+| streng (aktuell) | built | **failed** (Fehler erkannt) |
+
+Beleg: `showcases/01_small_task_tracker/p6_deployment/run.sh`, `healthcheck.sh`, `pipeline_run_log.json`
+Reaktion: Strenge Fassung übernommen. Das Skript `scripts/run_pipeline_showcase.py` hat dafür die
+Option `--strict-p6-review`.
+Lehre: Mit präzisem Feedback liefert DeepSeek eine gute Prüfung. Ohne menschliches Review wäre
+aber die abgeschwächte Fassung als "grün" durchgegangen. Erst der Mutationstest zeigt den
+Unterschied, das Ergebnis "built" allein sagt nichts über die Stärke der Prüfung.
