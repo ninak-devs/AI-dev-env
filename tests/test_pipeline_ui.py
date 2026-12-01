@@ -1,0 +1,180 @@
+"""Streamlit pipeline view (Person 3). Offline: stub LLM, no Docker."""
+
+from __future__ import annotations
+
+from streamlit.testing.v1 import AppTest
+
+from src.agents.p4_codegen.agent import _GeneratedCodePayload
+from src.agents.p5_testing.agent import _TestPayload
+from src.agents.p6_deployment.agent import _DeploymentPayload
+from src.core.state import (
+    ClarificationQuestion,
+    ConsistencyCheckResult,
+    RequirementsDocument,
+    SystemRequirement,
+    UMLDiagrams,
+)
+from src.orchestration.graph import Orchestrator
+from src.ui import pipeline_view
+
+CLASS_DIAGRAM = "classDiagram\nclass Task {\n  +String title\n  +markDone()\n}\n"
+CODE = {
+    "app/__init__.py": "",
+    "app/models.py": (
+        "class Task:\n"
+        "    def __init__(self, title):\n"
+        "        self.title = title\n\n"
+        "    def markDone(self):\n"
+        "        self.done = True\n"
+    ),
+}
+DEPLOYMENT = {
+    "dockerfile": "FROM python:3.12-slim\nWORKDIR /app\nCOPY . /app\nUSER 10001\n"
+    'CMD ["python", "-m", "app"]\n',
+    "docker_compose": "services:\n  app:\n    build: .\n",
+    "run_script": "#!/bin/sh\nexec python -m app\n",
+    "healthcheck_script": "#!/bin/sh\npython -c 'import app'\n",
+    "env_template": "APP_ENV=\n",
+}
+
+
+class StubClient:
+    def __init__(self, queues):
+        self.queues = {model: list(items) for model, items in queues.items()}
+        self.calls = []
+        self.use_cache = True
+
+    def call_structured(self, system_prompt, user_prompt, response_model, **kwargs):
+        self.calls.append({"user": user_prompt, "model": response_model})
+        payload = self.queues[response_model].pop(0)
+        if isinstance(payload, dict):
+            return response_model(**payload)
+        return payload.model_copy(deep=True)
+
+
+def _requirements(open_question: bool) -> RequirementsDocument:
+    return RequirementsDocument(
+        raw_prompt="task tracker",
+        clarification_questions=(
+            [ClarificationQuestion(id="Q1", category="Scope", question="CLI or web?")]
+            if open_question
+            else []
+        ),
+        user_requirements=["UR-1: Track tasks"],
+        system_requirements=[
+            SystemRequirement(
+                id="REQ-1.1", user_requirement_ref="UR-1", title="Done",
+                specification="A task can be marked done.",
+                acceptance_criteria=["done is True"],
+            )
+        ],
+    )
+
+
+_SCRIPT = """
+from src.ui.app import (render_requirements, render_design, render_audit,
+                        _render_code, _render_tests, _render_deployment)
+from src.ui.pipeline_view import render_pipeline_tab
+render_pipeline_tab({"requirements": render_requirements, "design": render_design,
+                     "audit": render_audit, "code": _render_code,
+                     "tests": _render_tests, "deployment": _render_deployment})
+"""
+
+
+def _button(page, label):
+    return next(b for b in page.button if b.label == label)
+
+
+def _chat_text(page) -> str:
+    return "\n".join(m["content"] for m in page.session_state.pl_chat)
+
+
+def test_pipeline_view_runs_p1_to_end_without_docker(monkeypatch):
+    stub = StubClient(
+        {
+            RequirementsDocument: [_requirements(True), _requirements(False)],
+            UMLDiagrams: [UMLDiagrams(class_diagram=CLASS_DIAGRAM)],
+            ConsistencyCheckResult: [ConsistencyCheckResult(is_consistent=True)],
+            _GeneratedCodePayload: [{"files": dict(CODE)}],
+            _TestPayload: [{"test_files": {"tests/test_m.py": "def test_x():\n    assert True\n"}}],
+            _DeploymentPayload: [dict(DEPLOYMENT)],
+        }
+    )
+    orch = Orchestrator(stub)
+    monkeypatch.setattr(pipeline_view, "get_orchestrator", lambda: orch)
+
+    page = AppTest.from_string(_SCRIPT, default_timeout=30).run()
+    page.checkbox(key="pl_docker_choice").uncheck().run()
+    page.text_area(key="pl_prompt").input("a small task tracker").run()
+    _button(page, "Start pipeline").click().run()
+
+    assert not page.exception
+    assert "Open clarifying questions: 1" in _chat_text(page)
+    assert orch.allow_docker is False
+
+    # Answer the open question through the form.
+    page.text_input(key="pl_ans_Q1").input("CLI")  # form: input and submit in one run
+    _button(page, "Submit answers").click().run()
+    assert "Answers: Q1: CLI" in _chat_text(page)
+
+    # Request change without feedback is refused in the UI, no LLM call.
+    calls = len(stub.calls)
+    _button(page, "Request change").click().run()
+    assert len(stub.calls) == calls
+    assert any("Describe the change" in w.value for w in page.warning)
+
+    for _ in range(6):  # P1, P2, P3, P4, P5 generation, P6
+        _button(page, "Approve & continue").click().run()
+        assert not page.exception
+
+    chat = _chat_text(page)
+    assert "P5 Test run (Docker)** :gray[skipped]" in chat
+    assert "P6 Verification (Docker)** :gray[skipped]" in chat
+    assert "Pipeline finished." in chat
+    assert any("Pipeline finished" in s.value for s in page.success)
+    assert any("skipped (Docker disabled)" in m.value for m in page.markdown)
+
+
+def test_manual_edit_round_trip(monkeypatch):
+    stub = StubClient({RequirementsDocument: [_requirements(False)]})
+    orch = Orchestrator(stub)
+    monkeypatch.setattr(pipeline_view, "get_orchestrator", lambda: orch)
+
+    page = AppTest.from_string(_SCRIPT, default_timeout=30).run()
+    page.text_area(key="pl_prompt").input("a small task tracker").run()
+    _button(page, "Start pipeline").click().run()
+
+    _button(page, "Edit manually").click().run()
+    editor = next(t for t in page.text_area if t.key.startswith("pl_edit_"))
+    edited = editor.value.replace("A task can be marked done.", "Edited by hand.")
+    editor.input(edited).run()
+    _button(page, "Save edit").click().run()
+
+    assert not page.exception
+    state = orch.get_state(page.session_state.pl_thread_id)
+    assert state.requirements.system_requirements[0].specification == "Edited by hand."
+    assert "Manual edit of `requirements`" in _chat_text(page)
+
+
+def test_full_app_starts_showcase_at_p4_and_pipeline_is_first_tab(monkeypatch):
+    stub = StubClient({_GeneratedCodePayload: [{"files": dict(CODE)}]})
+    orch = Orchestrator(stub)
+    monkeypatch.setattr(pipeline_view, "get_orchestrator", lambda: orch)
+
+    page = AppTest.from_string(
+        "from src.ui.app import main\nmain()\n", default_timeout=60
+    )
+    page.session_state["pending_load"] = "01_small_task_tracker"
+    page.run()
+    assert [t.label for t in page.tabs][0] == "Pipeline"
+
+    _button(page, "Start from showcase at P4").click().run()
+    assert not page.exception
+    state = orch.get_state(page.session_state.pl_thread_id)
+    assert state.current_phase == "P4_CODE"
+    assert state.project_name == "01_small_task_tracker"
+    assert "Task" in stub.calls[0]["user"]
+
+    # Showing the diagrams in the pipeline view next to the old P2/P3 tabs.
+    page.radio(key="pl_view_P4_CODE").set_value("Design").run()
+    assert not page.exception

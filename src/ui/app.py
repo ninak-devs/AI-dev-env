@@ -20,6 +20,7 @@ from src.agents.p5_testing.sandbox import SandboxRunner
 from src.agents.p6_deployment.agent import DeploymentAgent
 from src.core.llm import LLMClient, LLMError
 from src.core.state import RequirementsDocument, UMLDiagrams
+from src.ui.pipeline_view import render_pipeline_tab
 
 SHOWCASE_DIR = Path("showcases")
 DIAGRAM_HEIGHT = "420px"
@@ -636,6 +637,7 @@ def main() -> None:
 
     tabs = st.tabs(
         [
+            "Pipeline",
             "P1 Requirements",
             "P2 Design",
             "P3 Refinement",
@@ -645,14 +647,26 @@ def main() -> None:
     )
 
     with tabs[0]:
-        _p1_tab()
+        # Main view (LangGraph). The phase tabs below remain as detail views.
+        render_pipeline_tab(
+            {
+                "requirements": render_requirements,
+                "design": render_design,
+                "audit": render_audit,
+                "code": _render_code,
+                "tests": _render_tests,
+                "deployment": _render_deployment,
+            }
+        )
     with tabs[1]:
-        _p2_tab()
+        _p1_tab()
     with tabs[2]:
-        _p3_tab()
+        _p2_tab()
     with tabs[3]:
-        _p4_p6_tab()
+        _p3_tab()
     with tabs[4]:
+        _p4_p6_tab()
+    with tabs[5]:
         st.header("P7 - Maintenance / drift")
         st.info(
             "Not implemented yet. Person 3 can implement this tab against "

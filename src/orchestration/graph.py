@@ -46,9 +46,13 @@ from pathlib import Path
 from typing import Any, Dict, Optional
 
 from langgraph.checkpoint.memory import InMemorySaver
+from langgraph.checkpoint.serde.jsonplus import JsonPlusSerializer
 from langgraph.graph import END, START, StateGraph
 from langgraph.types import Command, interrupt
+from pydantic import BaseModel
 
+import src.core.state as state_module
+import src.orchestration.nodes as nodes_module
 from src.core.state import PhaseResult, ProjectState
 from src.orchestration.nodes import (
     ARTEFACT_OF_PHASE,
@@ -68,6 +72,28 @@ from src.orchestration.nodes import (
 )
 
 REVIEW = "review"
+
+
+# ---------------------------------------------------------------------------
+# Checkpoint serialisation
+# ---------------------------------------------------------------------------
+def make_serializer() -> JsonPlusSerializer:
+    """Serializer that explicitly allows our Pydantic state models.
+
+    LangGraph warns when it loads unregistered types from a checkpoint and
+    will block them in a future version. Pass the same serializer to a
+    SqliteSaver if we switch (``SqliteSaver(conn, serde=make_serializer())``).
+    """
+    allowed = []
+    for module in (state_module, nodes_module):
+        for name, obj in vars(module).items():
+            if (
+                isinstance(obj, type)
+                and issubclass(obj, BaseModel)
+                and obj.__module__ == module.__name__
+            ):
+                allowed.append((module.__name__, name))
+    return JsonPlusSerializer(allowed_msgpack_modules=allowed)
 
 
 # ---------------------------------------------------------------------------
@@ -218,12 +244,22 @@ class Orchestrator:
         self.nodes = PhaseNodes(
             llm_client, allow_docker=allow_docker, export_dir=export_dir, sandbox=sandbox
         )
-        self.checkpointer = checkpointer or InMemorySaver()
+        self.checkpointer = checkpointer or InMemorySaver(serde=make_serializer())
         self.graph = build_graph(self.nodes).compile(checkpointer=self.checkpointer)
 
     @property
     def llm(self) -> Any:
         return self.nodes.llm
+
+    @property
+    def allow_docker(self) -> bool:
+        return self.nodes.allow_docker
+
+    @allow_docker.setter
+    def allow_docker(self, value: bool) -> None:
+        # Read at every node run and approval, so a UI toggle applies to the
+        # next step without rebuilding the graph (which would lose the runs).
+        self.nodes.allow_docker = bool(value)
 
     @staticmethod
     def _config(thread_id: str) -> Dict[str, Any]:
