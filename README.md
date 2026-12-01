@@ -244,8 +244,7 @@ yet. See [P4-P6 walkthrough and Docker verification](docs/PERSON2_P4_P6.md).
 
 The left-wing CLI is still available:
 `python -m src.cli_left_wing --project showcases/my_project`
-(full guide: [`docs/PERSON1.md`](docs/PERSON1.md) and the section
-[P1-P3 in detail](#p1-p3-in-detail-person-1)).
+(full guide: [`docs/cli_left_wing.md`](docs/cli_left_wing.md)).
 
 ---
 
@@ -338,12 +337,11 @@ docs/                           # course brief, plan, per-person notes, AI log, 
 
 ## P1-P3 in detail (Person 1)
 
-> **Full CLI guide for P1-P3:** see [`docs/PERSON1.md`](docs/PERSON1.md) for scope,
-> design decisions and how to run the left-wing CLI. The complete step-by-step
-> walkthrough of the interactive CLI (answering clarification questions,
-> approving, refining and auditing in P3, inspecting the artefacts) is in the
-> [previous README version](https://github.com/ninak-devs/AI-dev-env/blob/7764777/README.md#3-interactive-run---exercise-the-review-gates-the-actual-workflow)
-> (section "Interactive run - exercise the review gates").
+> **Full CLI guide for P1-P3:** the complete step-by-step guide to the left-wing
+> CLI (options, non-interactive and interactive runs, answering clarification
+> questions, approving, refining and auditing in P3, inspecting the artefacts)
+> is in [`docs/cli_left_wing.md`](docs/cli_left_wing.md). Scope and design
+> decisions of P1-P3 are in [`docs/PERSON1.md`](docs/PERSON1.md).
 
 ### P1 - Requirements engineering (`RequirementsAgent`)
 
@@ -461,6 +459,7 @@ visibly rather than quietly.
 - [`docs/HANDOVER.md`](docs/HANDOVER.md) - state, setup and pitfalls (P1-P6)
 - [`docs/project_requirements.md`](docs/project_requirements.md) - course brief and criteria C1-C7
 - [`docs/PERSON1.md`](docs/PERSON1.md) - P1-P3 scope, decisions and failure handling
+- [`docs/cli_left_wing.md`](docs/cli_left_wing.md) - step-by-step guide to the left-wing CLI (P1-P3)
 - [`docs/PERSON2_P4_P6.md`](docs/PERSON2_P4_P6.md) - P4-P6 review and Docker verification
 - [`docs/demo_p7.md`](docs/demo_p7.md) - demo script for drift detection and maintenance
 - [`docs/ai_log.md`](docs/ai_log.md) - where DeepSeek and the development tools failed or hallucinated
