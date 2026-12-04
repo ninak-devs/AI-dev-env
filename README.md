@@ -27,9 +27,20 @@ disciplined maintenance, with a human review gate after every phase.
 | **Orchestration (LangGraph)** | implemented | `src/orchestration/` | Person 3 |
 | **Streamlit UI** | pipeline view (main) plus phase tabs (detail) | `src/ui/` | all |
 
-Showcase 1 (`01_small_task_tracker`) has been run end to end with DeepSeek and
-Docker: P4 to P6 in the pipeline, the P7 drift demo and a full maintenance cycle
-(additive change, 1.0.0 to 1.1.0). See [`docs/demo_p7.md`](docs/demo_p7.md).
+All three showcases have been run end to end (P1 to P7) with DeepSeek and Docker,
+each from the first description to a tested, verified container plus one
+maintenance change:
+
+| Showcase | Scope | Tests | Maintenance change | Limit found |
+| :--- | :--- | :--- | :--- | :--- |
+| `01_small_task_tracker` | CLI + SQLite | green, injected bug caught | overdue warning, additive, 1.0.0 to 1.1.0 | first P6 repair weakened the smoke checks |
+| `02_medium_booking` | web API + HTML page + SQLite, standard library only | 71 tests, 92 % coverage | 2 h cancellation notice, additive, 1.0.0 to 2.0.0 (breaking) | a bugfix regenerates all code; a class the tests import vanished |
+| `03_large_alerting` | collector, evaluator, web server, SQLite event queue, frontend | 55 tests, 83 % coverage | startup race "database is locked", corrective, 1.0.0 to 1.0.1 | 32k token cap; the race was reproduced only with a developer hint |
+
+Showcase 2 uses only the standard library instead of FastAPI because the P5
+sandbox and the P6 verifier run without network and install no packages. The
+decisions and failures of every run are in [`docs/ai_log.md`](docs/ai_log.md);
+the demo steps are in [`docs/demo_p7.md`](docs/demo_p7.md).
 
 ---
 
@@ -242,6 +253,9 @@ yet. See [P4-P6 walkthrough and Docker verification](docs/PERSON2_P4_P6.md).
 .venv/bin/python scripts/run_pipeline_showcase.py 01_small_task_tracker --strict-p6-review
 ```
 
+The runs of showcases 2 and 3, with every review decision and feedback text
+given at the gates, are in [`scripts/showcase_runs/`](scripts/showcase_runs/README.md).
+
 The left-wing CLI is still available:
 `python -m src.cli_left_wing --project showcases/my_project`
 (full guide: [`docs/cli_left_wing.md`](docs/cli_left_wing.md)).
@@ -325,9 +339,11 @@ docker/sandbox/                 # image for P5 test runs
 scripts/
   run_pipeline_showcase.py      # run a showcase through the graph from P4
   run_showcase.py, run_showcase_from_file.py, inspect_design.py   # left-wing helpers
+  showcase_runs/                # drivers and review decisions for showcases 2 and 3
 showcases/
-  01_small_task_tracker/        # P1-P3, P4 code, P5 tests, P6 deployment, run log
-  02_medium_booking/            # P1-P2
+  01_small_task_tracker/        # P1-P7
+  02_medium_booking/            # P1-P7, maintenance CR-1 (2.0.0)
+  03_large_alerting/            # P1-P7, maintenance CR-1 (1.0.1)
   my_project/                   # P1-P2
 tests/                          # offline suite and opt-in Docker smoke test
 docs/                           # course brief, plan, per-person notes, AI log, demo
@@ -444,7 +460,12 @@ visibly rather than quietly.
 - P7 compares only the class diagram with the code. *Update diagram from code*
   changes only the class diagram; the maintenance cycle refines all seven.
 - The cache is keyed on prompts and schema: changing a prompt or an input
-  invalidates the cached answers.
+  invalidates the cached answers. Self-healing prompts contain test output with
+  random ports, so a replay of P5 is not deterministic. Start a demo of P7 from
+  the exported artefacts instead of replaying P4 to P6.
+- Unit tests, the design audit and the health probe do not see failures between
+  processes. In showcase 3 all of them passed while a startup race crashed about
+  one start in ten.
 
 ## Known limitations
 
@@ -452,7 +473,10 @@ visibly rather than quietly.
 - The LangGraph checkpointer is in memory; a Streamlit restart loses running
   pipelines (SQLite checkpointer is an open point).
 - The pipeline view and the older phase tabs do not share state yet.
-- Showcase 2 has no P3 refinement and no P4-P7 run yet; showcase 3 does not exist.
+- Large projects exceed the default `max_tokens` of 32k in P4; showcase 3 ran
+  with `LLMClient(max_tokens=96000)`.
+- A P4 bugfix regenerates the whole code without seeing the current version, so
+  names outside the class diagram can change and break the frozen tests.
 
 ## Further reading
 
