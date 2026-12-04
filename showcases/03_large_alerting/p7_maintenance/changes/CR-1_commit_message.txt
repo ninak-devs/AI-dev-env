@@ -1,0 +1,8 @@
+fix: set the SQLite busy timeout before switching to WAL mode and ret...
+
+Maintenance CR-1 (corrective, patch): 1.0.0 -> 1.0.1
+
+Request: Bug: when the web server, collector and evaluator start at the same time on a new database, one of them sometimes crashes with "sqlite3.OperationalError: database is locked" while creating the schema and switching to WAL mode. In single-container mode the container then stops. Expected: all processes start reliably; schema creation and the WAL switch wait for the lock (busy timeout) and are safe when several processes initialise the same database at the same time.
+Fix: Set the SQLite busy timeout before switching to WAL mode and retry schema creation/WAL switching on lock errors so concurrent process startup on a fresh database succeeds.
+Aligned in this commit: requirements, all seven diagrams (P3 refine), class diagram (aligned to code: Metric.state, Metric.isStale, MetricState, _SqliteStore.busyTimeout, _SqliteStore.enableWalMode, _SqliteStore.initializeSchema, _SqliteStore.retryOnLock), code, tests, CHANGELOG.md
+New tests: tests/test_cr1_concurrent_startup.py

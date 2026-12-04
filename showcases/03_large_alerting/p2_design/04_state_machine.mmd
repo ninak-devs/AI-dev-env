@@ -1,0 +1,31 @@
+stateDiagram-v2
+  %% entities: Rule, Measurement, Event, Alert
+  state "Rule" as RuleLifecycle {
+    state "Armed" as RuleArmed
+    state "Triggered" as RuleTriggered
+    [*] --> RuleArmed : rule created and validated
+    RuleArmed --> RuleTriggered : condition false to true AND metric Fresh
+    RuleTriggered --> RuleArmed : condition false again (rearm)
+    RuleTriggered --> RuleTriggered : condition still true (no duplicate alert)
+    RuleArmed --> RuleArmed : condition false (no trigger)
+  }
+  state "Measurement" as MeasurementLifecycle {
+    state "Fresh" as MeasurementFresh
+    state "Stale" as MeasurementStale
+    [*] --> MeasurementFresh : collected successfully
+    MeasurementFresh --> MeasurementStale : provider failed after 3 retries
+    MeasurementStale --> MeasurementFresh : next successful collection
+  }
+  state "Event" as EventLifecycle {
+    state "Pending" as EventPending
+    state "Processed" as EventProcessed
+    [*] --> EventPending : inserted by collector
+    EventPending --> EventProcessed : evaluator finished handling
+    EventPending --> EventPending : redelivered (idempotent, no duplicate alert)
+  }
+  state "Alert" as AlertLifecycle {
+    state "Pending" as AlertPending
+    state "Delivered" as AlertDelivered
+    [*] --> AlertPending : rule triggered
+    AlertPending --> AlertDelivered : shown in user's alert history
+  }

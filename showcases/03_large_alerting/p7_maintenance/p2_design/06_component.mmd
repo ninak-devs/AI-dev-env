@@ -1,0 +1,53 @@
+flowchart LR
+  subgraph WebTier["Web Tier (web process)"]
+    Web["<<component>>\nWebServer"]
+    UI["<<component>>\nFrontendUi"]
+    API["<<component>>\nJsonApi"]
+    Health["<<component>>\nHealthEndpoint"]
+    RuleSvc["<<component>>\nRuleService"]
+    AlertSvc["<<component>>\nAlertService"]
+  end
+  subgraph WorkerTier["Worker Tier (collector and evaluator processes)"]
+    Col["<<component>>\nCollectorWorker"]
+    Eval["<<component>>\nEvaluatorWorker"]
+    Engine["<<component>>\nRuleEngine"]
+    Purge["<<component>>\nRetentionPurger"]
+    Cfg["<<component>>\nConfigLoader"]
+  end
+  subgraph AdapterTier["Provider Adapter Layer"]
+    PA["<<component>>\nProviderAdapter"]
+    WP["<<component>>\nSimulatedWeatherProvider"]
+    SP["<<component>>\nSimulatedStockProvider"]
+  end
+  subgraph DataTier["Persistence Layer"]
+    Repo["<<component>>\nRepository"]
+    Q["<<component>>\nEventQueue"]
+    Store["<<component>>\n_SqliteStore"]
+    DB[("<<component>>\nSqliteDatabase")]
+  end
+  UI -.->|"<<use>>"| API
+  API -.->|"<<use>>"| RuleSvc
+  API -.->|"<<use>>"| AlertSvc
+  Health -.->|"<<use>>"| Repo
+  RuleSvc -.->|"<<use>>"| Repo
+  AlertSvc -.->|"<<use>>"| Repo
+  Col -.->|"<<use>>"| PA
+  PA -.->|"<<use>>"| WP
+  PA -.->|"<<use>>"| SP
+  Col -.->|"<<use>>"| Repo
+  Col -.->|"<<use>>"| Q
+  Col -.->|"<<use>>"| Purge
+  Eval -.->|"<<use>>"| Engine
+  Eval -.->|"<<use>>"| Q
+  Eval -.->|"<<use>>"| Repo
+  Engine -.->|"<<use>>"| Repo
+  Purge -.->|"<<use>>"| Repo
+  Cfg -.->|"<<use>>"| Col
+  Cfg -.->|"<<use>>"| Eval
+  Cfg -.->|"<<use>>"| Web
+  Web -.->|"<<use>>"| Store
+  Col -.->|"<<use>>"| Store
+  Eval -.->|"<<use>>"| Store
+  Repo -.->|"<<use>>"| Store
+  Q -.->|"<<use>>"| Store
+  Store -.->|"<<use>>"| DB

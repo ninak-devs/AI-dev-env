@@ -1,0 +1,45 @@
+flowchart LR
+    Staff(["Staff Member"])
+    Operator(["Operator"])
+
+    subgraph SystemBoundary["Room Booking System"]
+        UC1(["Create Staff Record"])
+        UC2(["Delete Staff Record"])
+        UC3(["View Staff Record"])
+        UC4(["Create Room"])
+        UC5(["List Rooms"])
+        UC6(["Create Booking"])
+        UC7(["List Bookings"])
+        UC8(["View Booking"])
+        UC9(["Cancel Booking"])
+        UC10(["View Overview Page"])
+        UC11(["Submit Booking Form"])
+        UC12(["Check Service Health"])
+        UC13(["Validate Slot Window"])
+        UC14(["Enforce Unique Room Slot"])
+        UC15(["Check Future Bookings"])
+        UC16(["Filter Bookings"])
+        UC17(["Enforce Two-Hour Cancellation Notice"])
+    end
+
+    Staff --> UC1
+    Staff --> UC2
+    Staff --> UC3
+    Staff --> UC4
+    Staff --> UC5
+    Staff --> UC6
+    Staff --> UC7
+    Staff --> UC8
+    Staff --> UC9
+    Staff --> UC10
+    Staff --> UC11
+    Operator --> UC12
+
+    UC6 -.->|"<<include>>"| UC13
+    UC6 -.->|"<<include>>"| UC14
+    UC11 -.->|"<<include>>"| UC6
+    UC2 -.->|"<<include>>"| UC15
+    UC9 -.->|"<<include>>"| UC17
+    UC16 -.->|"<<extend>>"| UC7
+    UC10 -.->|"<<include>>"| UC5
+    UC10 -.->|"<<include>>"| UC7

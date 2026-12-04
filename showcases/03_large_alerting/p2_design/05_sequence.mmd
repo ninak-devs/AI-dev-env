@@ -1,0 +1,71 @@
+sequenceDiagram
+  actor User
+  actor Operator
+  participant Web as WebServer
+  participant DB as SqliteDatabase
+  participant Col as CollectorWorker
+  participant PA as ProviderAdapter
+  participant Eval as EvaluatorWorker
+
+  Operator->>Web: GET /health
+  Web->>DB: SELECT 1 (connectivity check)
+  DB-->>Web: ok
+  Web-->>Operator: 200 {"status":"healthy"}
+
+  User->>Web: POST /api/rules (username, metricId, type, threshold, percentChange, windowMinutes)
+  Web->>DB: SELECT metric by metricId
+  DB-->>Web: metric or empty
+  Web->>Web: validate rule (metric exists, numeric, X>0, N>0, single metric class)
+  alt rule invalid
+    Web-->>User: 400 validation error
+  else rule valid
+    Web->>DB: INSERT rule (state=Armed)
+    Web-->>User: 201 rule created
+  end
+
+  User->>Web: DELETE /api/users/alice
+  Web->>DB: DELETE rules, alerts and user for alice
+  DB-->>Web: rows deleted
+  Web-->>User: 204 no content
+
+  loop every COLLECTION_INTERVAL_SECONDS
+    Col->>PA: fetch(metricId)
+    alt fetch fails
+      PA-->>Col: provider error
+      loop up to 3 retries with RETRY_BACKOFF_SECONDS
+        Col->>PA: fetch(metricId) retry
+      end
+      Col->>DB: INSERT measurement (state=Stale)
+    else fetch succeeds
+      PA-->>Col: value
+      Col->>DB: INSERT measurement (state=Fresh), clear stale flag
+    end
+    Col->>DB: INSERT event (status=Pending)
+  end
+
+  loop evaluator cycle
+    Eval->>DB: SELECT events WHERE status=Pending
+    DB-->>Eval: event with measurement
+    alt metric is Stale
+      Eval->>DB: UPDATE event status=Processed (evaluation skipped)
+    else metric is Fresh
+      Eval->>Eval: evaluate rules (threshold or percent-change with baseline)
+      alt condition false to true and rule Armed
+        Eval->>DB: INSERT alert (status=Pending)
+        Eval->>DB: UPDATE rule state=Triggered
+      else rule Triggered and condition now false
+        Eval->>DB: UPDATE rule state=Armed (rearm)
+      else no crossing or no baseline
+        Eval->>Eval: keep rule state unchanged
+      end
+      Eval->>DB: UPDATE event status=Processed
+    end
+  end
+
+  loop every FRONTEND_REFRESH_SECONDS
+    User->>Web: GET /api/alerts?username=alice
+    Web->>DB: SELECT alerts for user
+    DB-->>Web: alerts with status
+    Web->>DB: UPDATE alert status=Delivered
+    Web-->>User: alerts with delivery status
+  end

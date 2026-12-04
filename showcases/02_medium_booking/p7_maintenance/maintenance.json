@@ -1,0 +1,60 @@
+{
+  "version": "2.0.0",
+  "records": [
+    {
+      "id": "CR-1",
+      "request": "Minimum cancellation notice: a booking can only be cancelled if its slot starts at least 2 hours from now. DELETE /bookings/{id} for a booking that starts in less than 2 hours returns HTTP 409 with a JSON error message and keeps the booking. Bookings that start 2 hours or more in the future can still be cancelled with HTTP 204 as before.",
+      "status": "closed",
+      "summary": "CR-1 adds a two-hour minimum cancellation notice to DELETE /bookings/{id}, requiring HTTP 409 with a JSON error and no deletion when the booking starts in less than two hours.",
+      "affected_requirements": [
+        "REQ-4.1",
+        "REQ-7.1",
+        "NFR-7"
+      ],
+      "affected_classes": [
+        "BookingService",
+        "Booking",
+        "SlotValidator",
+        "BookingRequestHandler"
+      ],
+      "reproduction_steps": [
+        "Start the API with a temporary BOOKING_DB_PATH.",
+        "POST /staff with {\"email\":\"alice@example.com\"} and record the returned staff id.",
+        "POST /rooms with {\"name\":\"Room A\"} and record the returned room id.",
+        "Compute the next full UTC hour (for example, if now is 10:30 UTC use 11:00:00Z); this slot is future and less than two hours away.",
+        "POST /bookings with {\"staff_id\":<staff id>,\"room_id\":<room id>,\"slot_start\":\"<next full hour>\"} and record the returned booking id.",
+        "DELETE /bookings/<booking id>.",
+        "GET /bookings/<booking id> to check whether the booking still exists."
+      ],
+      "expected_behaviour": "DELETE /bookings/{id} for a booking whose slot_start is less than two hours from the current UTC time must return HTTP 409 with a JSON error message and leave the booking unchanged; bookings starting two hours or more in the future must still return HTTP 204 and be deleted.",
+      "actual_behaviour": "DELETE /bookings/{id} currently deletes any booking whose slot_start is strictly after the current UTC time and returns HTTP 204, so a booking starting less than two hours from now is cancelled instead of being rejected with HTTP 409.",
+      "new_test_files": {
+        "tests/test_cr1_cancel_notice.py": "from __future__ import annotations\n\nfrom datetime import datetime, timedelta, timezone\n\nfrom tests.helpers import (\n    create_room,\n    create_staff,\n    future_slot,\n    parse_json,\n    post_booking,\n    request,\n)\n\n\ndef _slot_less_than_two_hours_away():\n    \"\"\"Return a full-hour slot that is safely in the future but less than 2 hours away.\"\"\"\n    now = datetime.now(timezone.utc)\n    earliest = now + timedelta(minutes=5)\n    target = earliest.replace(minute=0, second=0, microsecond=0)\n    if target < earliest:\n        target += timedelta(hours=1)\n    return target\n\n\ndef test_cancel_booking_within_two_hours_returns_409_and_keeps_booking(api):\n    staff_id = create_staff(api.base_url)\n    room_id = create_room(api.base_url)\n    slot = _slot_less_than_two_hours_away()\n\n    status, _h, body = post_booking(api.base_url, staff_id, room_id, slot)\n    assert status == 201, body\n    booking_id = parse_json(body)[\"id\"]\n\n    status, headers, body = request(\n        \"DELETE\", f\"{api.base_url}/bookings/{booking_id}\"\n    )\n    assert status == 409\n    assert \"application/json\" in headers.get(\"Content-Type\", \"\")\n    data = parse_json(body)\n    assert isinstance(data, dict)\n    assert isinstance(data[\"error\"], str)\n\n    # The booking must still exist and be unchanged.\n    status, _h, body = request(\n        \"GET\", f\"{api.base_url}/bookings/{booking_id}\"\n    )\n    assert status == 200\n    data = parse_json(body)\n    assert data[\"id\"] == booking_id\n    assert data[\"staff_id\"] == staff_id\n    assert data[\"room_id\"] == room_id\n    returned_slot = datetime.fromisoformat(data[\"slot_start\"].replace(\"Z\", \"+00:00\"))\n    assert returned_slot == slot.astimezone(timezone.utc)\n\n\ndef test_cancel_booking_more_than_two_hours_away_succeeds(api):\n    staff_id = create_staff(api.base_url)\n    room_id = create_room(api.base_url)\n    slot = future_slot(days=1, hour=10)  # clearly more than 2 hours away\n\n    status, _h, body = post_booking(api.base_url, staff_id, room_id, slot)\n    assert status == 201, body\n    booking_id = parse_json(body)[\"id\"]\n\n    status, _h, _b = request(\n        \"DELETE\", f\"{api.base_url}/bookings/{booking_id}\"\n    )\n    assert status == 204\n\n    status, _h, body = request(\n        \"GET\", f\"{api.base_url}/bookings/{booking_id}\"\n    )\n    assert status == 404\n    assert \"error\" in parse_json(body)\n"
+      },
+      "red_confirmed": true,
+      "red_run": "RED as expected: 1 new test(s) fail.\nFAILED ../dev::test_cancel_booking_within_two_hours_returns_409_and_keeps_booking",
+      "fix_summary": "Added a two-hour minimum cancellation notice in BookingService.cancelBooking, raising ConflictError (HTTP 409) and keeping the booking when its slot starts in less than two hours.",
+      "changed_files": [
+        "app/service.py"
+      ],
+      "green_confirmed": true,
+      "green_run": "GREEN: all 15 test files pass, coverage 92%, self-healing attempts 0.",
+      "category": "additive",
+      "bump": "major",
+      "rationale": "CR-1 adds a new minimum-notice cancellation rule and a new 409 error path, which is new functionality, but it changes the existing DELETE /bookings/{id} contract so clients that previously cancelled within two hours now fail, making it a breaking public API behavior change.",
+      "api_changes": [],
+      "version_before": "1.0.0",
+      "version_after": "2.0.0",
+      "aligned_artefacts": [
+        "requirements",
+        "all seven diagrams (P3 refine)",
+        "class diagram (aligned to code: BookingRequestHandler, BookingService.deleteStaff, BookingStatus, HealthHandler, HtmlUiHandler, JsonApiHandler)",
+        "code",
+        "tests",
+        "CHANGELOG.md"
+      ],
+      "changelog_entry": "## [2.0.0] - 2026-12-04\n\n### Additive (CR-1)\n- Added a two-hour minimum cancellation notice in BookingService.cancelBooking, raising ConflictError (HTTP 409) and keeping the booking when its slot starts in less than two hours.\n- Tests: tests/test_cr1_cancel_notice.py\n",
+      "commit_message": "feat!: added a two-hour minimum cancellation notice in BookingService...\n\nMaintenance CR-1 (additive, major): 1.0.0 -> 2.0.0\n\nRequest: Minimum cancellation notice: a booking can only be cancelled if its slot starts at least 2 hours from now. DELETE /bookings/{id} for a booking that starts in less than 2 hours returns HTTP 409 with a JSON error message and keeps the booking. Bookings that start 2 hours or more in the future can still be cancelled with HTTP 204 as before.\nFix: Added a two-hour minimum cancellation notice in BookingService.cancelBooking, raising ConflictError (HTTP 409) and keeping the booking when its slot starts in less than two hours.\nAligned in this commit: requirements, all seven diagrams (P3 refine), class diagram (aligned to code: BookingRequestHandler, BookingService.deleteStaff, BookingStatus, HealthHandler, HtmlUiHandler, JsonApiHandler), code, tests, CHANGELOG.md\nNew tests: tests/test_cr1_cancel_notice.py\n"
+    }
+  ]
+}

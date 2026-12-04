@@ -1,70 +1,67 @@
 flowchart TD
-  subgraph LStaff["Staff Member"]
-    S1(["Start booking"])
-    S2["Submit POST /bookings (room_id, staff_id, slot_start)"]
-    S3["Correct the request and resubmit"]
-    S4["Pick another room or another hour"]
-    S5["Receive 201 with id, slot_start and slot_end"]
-    S6(["Booking created"])
-    S7(["Start cancellation"])
-    S8["Submit DELETE /bookings/{id}"]
-    S9(["Booking cancelled"])
-    S10(["Request failed"])
-  end
-  subgraph LApi["API / Booking Service"]
-    V1["Validate JSON body with Pydantic schema"]
-    D1{"Body valid?"}
-    V2["Normalise slot_start to a UTC instant"]
-    D2{"Hour-aligned?"}
-    V3["Look up room_id and staff_id"]
-    D3{"Room and staff exist?"}
-    D6{"Database reachable?"}
-    V4["INSERT booking (UNIQUE room_id, slot_start)"]
-    D4{"UNIQUE conflict?"}
-    V5["Commit transaction and build 201 response"]
-    E422["Return 422 with JSON detail"]
-    E404["Return 404 with JSON detail"]
-    E409["Return 409 with JSON detail"]
-    E500["Rollback and return 5xx with JSON detail"]
-    C1["Delete booking row"]
-    D5{"Booking id exists?"}
-    C2["Return 204 with empty body"]
-    C3["Return 404 with JSON detail"]
-  end
-  subgraph LDb["SQLite Database"]
-    DBW[("Insert row / rollback")]
-    DBX[("Delete row")]
-  end
-  S1 --> S2
-  S2 --> V1
-  V1 --> D1
-  D1 -->|no| E422
-  D1 -->|yes| V2
-  E422 --> S3
-  S3 --> S2
-  V2 --> D2
-  D2 -->|no| E422
-  D2 -->|yes| V3
-  V3 --> D3
-  D3 -->|no| E404
-  E404 --> S3
-  D3 -->|yes| D6
-  D6 -->|no| E500
-  E500 --> S10
-  D6 -->|yes| V4
-  V4 --> DBW
-  DBW --> D4
-  D4 -->|yes| E409
-  E409 --> S4
-  S4 --> S2
-  D4 -->|no| V5
-  V5 --> S5
-  S5 --> S6
-  S7 --> S8
-  S8 --> D5
-  D5 -->|no| C3
-  C3 --> S10
-  D5 -->|yes| C1
-  C1 --> DBX
-  DBX --> C2
-  C2 --> S9
+    subgraph StaffLane["Staff (User)"]
+        S1(["Start"])
+        S2["Submit booking via POST /bookings (JSON)"]
+        S2H["Submit booking via POST /ui/bookings (HTML form)"]
+        S3["Read error message (JSON or HTML)"]
+        S4(["End: booking created (201)"])
+        S5(["End: request rejected"])
+        S6(["End: redirected to GET / (303)"])
+    end
+
+    subgraph OperatorLane["Operator"]
+        O1(["Start"])
+        O2["GET /health"]
+        O3(["End: 200 {status: ok}"])
+    end
+
+    subgraph ApiLane["System / API"]
+        A1["Receive booking request"]
+        A2{"slot_start on a full hour?"}
+        A3{"slot_start in future AND <= 30 days ahead?"}
+        A4["Look up staff and room"]
+        A5{"staff and room exist?"}
+        A6["Insert booking row"]
+        A7{"UNIQUE(room_id, slot_start) violated?"}
+        A14{"HTML form request?"}
+        A8["Return 201 Created (JSON)"]
+        A13["Return 303 with Location /"]
+        A9["Return 400 with error message (JSON or HTML page)"]
+        A10["Return 404 with error message (JSON or HTML page)"]
+        A11["Return 409 with error message (JSON or HTML page)"]
+        A16["HealthHandler returns 200 {status: ok}"]
+    end
+
+    subgraph DbLane["Database (SQLite)"]
+        D1[("SELECT staff, room")]
+        D2[("INSERT INTO bookings")]
+    end
+
+    S1 --> S2
+    S1 --> S2H
+    S2 --> A1
+    S2H --> A1
+    A1 --> A2
+    A2 -->|no| A9
+    A2 -->|yes| A3
+    A3 -->|no| A9
+    A3 -->|yes| A4
+    A4 --> D1
+    D1 --> A5
+    A5 -->|no| A10
+    A5 -->|yes| A6
+    A6 --> D2
+    D2 --> A7
+    A7 -->|yes| A11
+    A7 -->|no| A14
+    A14 -->|yes| A13
+    A14 -->|no| A8
+    A8 --> S4
+    A13 --> S6
+    A9 --> S3
+    A10 --> S3
+    A11 --> S3
+    S3 --> S5
+    O1 --> O2
+    O2 --> A16
+    A16 --> O3

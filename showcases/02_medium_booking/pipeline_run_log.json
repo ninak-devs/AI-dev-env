@@ -1,0 +1,133 @@
+{
+  "showcase": "02_medium_booking",
+  "reached": "P5_TEST_RUN",
+  "tests_passed": false,
+  "coverage_percent": 47.0,
+  "failures": [
+    "FAILED ../dev::test_create_staff_happy_path - assert 500 == 201",
+    "FAILED ../dev::test_create_staff_missing_email - assert 500 == 400",
+    "FAILED ../dev::test_create_staff_empty_email - assert 500 == 400",
+    "FAILED ../dev::test_create_staff_non_string_email - assert 500 == 400",
+    "FAILED ../dev::test_get_staff_happy_path - AssertionError: b'{\"error\": \"inter...",
+    "FAILED ../dev::test_get_unknown_staff_404 - assert 500 == 404",
+    "FAILED ../dev::test_delete_staff_with_future_booking_conflict - AssertionErro...",
+    "FAILED ../dev::test_delete_staff_without_future_bookings - AssertionError: b'...",
+    "FAILED ../dev::test_delete_unknown_staff_404 - assert 500 == 404",
+    "FAILED ../dev::test_past_bookings_retained_with_null_staff_after_delete - Ass...",
+    "FAILED ../dev::test_create_room_happy_path - assert 500 == 201",
+    "FAILED ../dev::test_create_room_missing_name - assert 500 == 400",
+    "FAILED ../dev::test_create_room_empty_name - assert 500 == 400",
+    "FAILED ../dev::test_create_room_non_string_name - assert 500 == 400",
+    "FAILED ../dev::test_list_rooms_returns_array - assert 500 == 200",
+    "FAILED ../dev::test_created_room_appears_in_list - assert 500 == 201",
+    "FAILED ../dev::test_create_valid_booking - AssertionError: b'{\"error\": \"inter...",
+    "FAILED ../dev::test_booking_not_full_hour_minutes - AssertionError: b'{\"error...",
+    "FAILED ../dev::test_booking_not_full_hour_seconds - AssertionError: b'{\"error...",
+    "FAILED ../dev::test_booking_in_past_rejected - AssertionError: b'{\"error\": \"i...",
+    "FAILED ../dev::test_booking_beyond_30_days_rejected - AssertionError: b'{\"err...",
+    "FAILED ../dev::test_booking_unknown_staff_404 - AssertionError: b'{\"error\": \"...",
+    "FAILED ../dev::test_booking_unknown_room_404 - AssertionError: b'{\"error\": \"i...",
+    "FAILED ../dev::test_booking_non_integer_ids_400 - assert 500 == 400",
+    "FAILED ../dev::test_booking_invalid_slot_format_400 - AssertionError: b'{\"err...",
+    "FAILED ../dev::test_booking_persisted_and_retrievable - AssertionError: b'{\"e...",
+    "FAILED ../dev::test_get_unknown_booking_404 - assert 500 == 404",
+    "FAILED ../dev::test_double_booking_sequential_conflict - AssertionError: b'{\"...",
+    "FAILED ../dev::test_double_booking_concurrent_conflict - AssertionError: b'{\"...",
+    "FAILED ../dev::test_same_room_different_slot_succeeds - AssertionError: b'{\"e...",
+    "FAILED ../dev::test_different_room_same_slot_succeeds - AssertionError: b'{\"e...",
+    "FAILED ../dev::test_two_hour_meeting_is_two_bookings - AssertionError: b'{\"er...",
+    "FAILED ../dev::test_one_post_creates_one_row - AssertionError: b'{\"error\": \"i...",
+    "FAILED ../dev::test_cancel_future_booking - AssertionError: b'{\"error\": \"inte...",
+    "FAILED ../dev::test_cancelled_slot_can_be_rebooked - AssertionError: b'{\"erro...",
+    "FAILED ../dev::test_cancel_started_booking_conflict - AssertionError: b'{\"err...",
+    "FAILED ../dev::test_cancel_unknown_booking_404 - assert 500 == 404",
+    "FAILED ../dev::test_list_all_bookings - AssertionError: b'{\"error\": \"internal...",
+    "FAILED ../dev::test_filter_by_room - AssertionError: b'{\"error\": \"internal se...",
+    "FAILED ../dev::test_filter_by_date - AssertionError: b'{\"error\": \"internal se...",
+    "FAILED ../dev::test_filter_room_and_date_combined - AssertionError: b'{\"error...",
+    "FAILED ../dev::test_unknown_room_filter_returns_empty - assert 500 == 200",
+    "FAILED ../dev::test_date_with_no_bookings_returns_empty - AssertionError: b'{...",
+    "FAILED ../dev::test_created_booking_appears_in_list - AssertionError: b'{\"err...",
+    "FAILED ../dev::test_list_is_read_only - AssertionError: b'{\"error\": \"internal...",
+    "FAILED ../dev::test_validation_error_is_json - assert 500 == 400",
+    "FAILED ../dev::test_not_found_error_is_json - assert 500 == 404",
+    "FAILED ../dev::test_conflict_error_is_json - AssertionError: b'{\"error\": \"int...",
+    "FAILED ../dev::test_ui_error_is_html - http.client.RemoteDisconnected: Remote...",
+    "FAILED ../dev::test_home_returns_html - assert 500 == 200",
+    "FAILED ../dev::test_home_lists_rooms - AssertionError: b'{\"error\": \"internal ...",
+    "FAILED ../dev::test_home_lists_bookings - AssertionError: b'{\"error\": \"intern...",
+    "FAILED ../dev::test_home_contains_booking_form - AssertionError: b'{\"error\": ...",
+    "FAILED ../dev::test_ui_booking_redirects_on_success - AssertionError: b'{\"err...",
+    "FAILED ../dev::test_ui_booking_conflict_returns_html_409 - AssertionError: b'...",
+    "FAILED ../dev::test_ui_booking_invalid_slot_returns_html_400 - AssertionError...",
+    "FAILED ../dev::test_ui_booking_unknown_staff_returns_html_404 - AssertionErro...",
+    "FAILED ../dev::test_ui_booking_unknown_room_returns_html_404 - AssertionError...",
+    "FAILED ../dev::test_data_survives_restart - AssertionError: b'{\"error\": \"inte...",
+    "FAILED ../dev::test_duplicate_after_restart_still_conflicts - AssertionError:...",
+    "FAILED ../dev::test_new_db_path_starts_empty - assert 500 == 200"
+  ],
+  "healing_log": [
+    "Attempt 1: repair rejected. Class 'Staff' from the UML model is missing from the generated code. Class 'Room' from the UML model is missing from the generated code. Class 'Booking' from the UML model is missing from the generated code. Class 'StaffService' from the UML model is missing from the generated code. Class 'RoomService' from the UML model is missing from the generated code. Class 'BookingService' from the UML model is missing from the generated code. Class 'SlotValidator' from the UML model is missing from the generated code. Class 'BookingRepository' from the UML model is missing from the generated code. Class 'SqliteAdapter' from the UML model is missing from the generated code."
+  ],
+  "build_status": "not_started",
+  "version": "1.0.0",
+  "maintenance": [],
+  "steps": [
+    {
+      "decision": "start",
+      "seconds": 0.0,
+      "phase": "P4_CODE",
+      "status": "AWAITING_REVIEW",
+      "message": "7 files generated. Structural validation passed."
+    },
+    {
+      "decision": "approve",
+      "seconds": 0.0,
+      "phase": "P5_TEST_GENERATION",
+      "status": "AWAITING_REVIEW",
+      "message": "2 test files generated."
+    },
+    {
+      "decision": "approve",
+      "seconds": 50.9,
+      "phase": "P5_TEST_RUN",
+      "status": "AWAITING_REVIEW",
+      "message": "Tests FAILED. Coverage 93%. Self-healing attempts: 1. Failures: FAILED ../dev::test_html_index - assert 'name=\"staff_id\"' in \"<!DOCTYPE html>...; FAILED ../dev::test_ui_booking_invalid_slot - assert 'error' in \"<!doctype ht...; FAILED ../dev::test_ui_booking_unknown_staff - assert 'error' in \"<!doctype h...; FAILED ../dev::test_readme_lists_endpoints - AssertionError: assert 'GET /' i...; FAILED ../dev::test_dockerfile_exists_and_stdlib_only - AssertionError: asser..."
+    },
+    {
+      "decision": "refine",
+      "seconds": 0.0,
+      "phase": "P5_TEST_GENERATION",
+      "status": "AWAITING_REVIEW",
+      "message": "14 test files generated."
+    },
+    {
+      "decision": "approve",
+      "seconds": 50.2,
+      "phase": "P5_TEST_RUN",
+      "status": "AWAITING_REVIEW",
+      "message": "Tests FAILED. Coverage 94%. Self-healing attempts: 1. Failures: FAILED ../dev::test_ui_error_is_html - assert 'error' in \"<!doctype html>\\n<h...; FAILED ../dev::test_ui_booking_conflict_returns_html_409 - assert 'error' in ...; FAILED ../dev::test_ui_booking_invalid_slot_returns_html_400 - assert 'error'...; FAILED ../dev::test_ui_booking_unknown_staff_returns_html_404 - assert 'error...; FAILED ../dev::test_ui_booking_unknown_room_returns_html_404 - assert 'error'..."
+    },
+    {
+      "decision": "bugfix",
+      "seconds": 0.0,
+      "phase": "P4_CODE",
+      "status": "AWAITING_REVIEW",
+      "message": "7 files generated. Structural validation passed."
+    },
+    {
+      "decision": "approve",
+      "seconds": 0.0,
+      "phase": "P5_TEST_GENERATION",
+      "status": "AWAITING_REVIEW",
+      "message": "Reusing the reviewed test suite (14 files)."
+    },
+    {
+      "decision": "approve",
+      "seconds": 59.5,
+      "phase": "P5_TEST_RUN",
+      "status": "AWAITING_REVIEW",
+      "message": "Tests FAILED. Coverage 47%. Self-healing attempts: 1. Failures: FAILED ../dev::test_create_staff_happy_path - assert 500 == 201; FAILED ../dev::test_create_staff_missing_email - assert 500 == 400; FAILED ../dev::test_create_staff_empty_email - assert 500 == 400; FAILED ../dev::test_create_staff_non_string_email - assert 500 == 400; FAILED ../dev::test_get_staff_happy_path - AssertionError: b'{\"error\": \"inter..."
+    }
+  ]
+}

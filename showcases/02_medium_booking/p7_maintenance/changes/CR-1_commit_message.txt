@@ -1,0 +1,8 @@
+feat!: added a two-hour minimum cancellation notice in BookingService...
+
+Maintenance CR-1 (additive, major): 1.0.0 -> 2.0.0
+
+Request: Minimum cancellation notice: a booking can only be cancelled if its slot starts at least 2 hours from now. DELETE /bookings/{id} for a booking that starts in less than 2 hours returns HTTP 409 with a JSON error message and keeps the booking. Bookings that start 2 hours or more in the future can still be cancelled with HTTP 204 as before.
+Fix: Added a two-hour minimum cancellation notice in BookingService.cancelBooking, raising ConflictError (HTTP 409) and keeping the booking when its slot starts in less than two hours.
+Aligned in this commit: requirements, all seven diagrams (P3 refine), class diagram (aligned to code: BookingRequestHandler, BookingService.deleteStaff, BookingStatus, HealthHandler, HtmlUiHandler, JsonApiHandler), code, tests, CHANGELOG.md
+New tests: tests/test_cr1_cancel_notice.py

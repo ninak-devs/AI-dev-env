@@ -1,0 +1,35 @@
+flowchart TB
+  Browser["<<device>>\nUser Browser"]
+  Operator["<<device>>\nOperator Workstation"]
+  subgraph Host["<<device>>\nDocker Host"]
+    subgraph Compose["<<executionEnvironment>>\ndocker-compose project"]
+      subgraph WebC["<<artifact>>\nweb container\nweb_server.py"]
+        WebComp["<<component>>\nWebServer, FrontendUi, JsonApi, HealthEndpoint, RuleService, AlertService, Repository, EventQueue, _SqliteStore, SqliteDatabase"]
+      end
+      subgraph ColC["<<artifact>>\ncollector container\ncollector.py"]
+        ColComp["<<component>>\nCollectorWorker, ProviderAdapter, SimulatedWeatherProvider, SimulatedStockProvider, RetentionPurger, ConfigLoader, Repository, EventQueue, _SqliteStore, SqliteDatabase"]
+      end
+      subgraph EvalC["<<artifact>>\nevaluator container\nevaluator.py"]
+        EvalComp["<<component>>\nEvaluatorWorker, RuleEngine, ConfigLoader, Repository, EventQueue, _SqliteStore, SqliteDatabase"]
+      end
+    end
+    subgraph Single["<<executionEnvironment>>\nsingle-container mode"]
+      Proc["<<artifact>>\nrun.sh starting web, collector and evaluator processes"]
+      ProcComp["<<component>>\nall web, collector and evaluator components"]
+    end
+    Vol[("<<artifact>>\nshared volume: alerts.db (SQLite)")]
+    InitNote["<<artifact>>\nstartup init: busy_timeout + retry schema/WAL on lock"]
+  end
+  Browser -->|"HTTP: HTML page and JSON API (username, rules, metrics, alerts)"| WebC
+  Browser -->|"HTTP: HTML page and JSON API (single-container mode)"| Proc
+  Operator -->|"HTTP: GET /health"| WebC
+  Operator -->|"HTTP: GET /health (single-container mode)"| Proc
+  WebC -->|"SQLite file I/O: users, rules, alerts, metrics"| Vol
+  ColC -->|"SQLite file I/O: measurements, events, purge deletes"| Vol
+  EvalC -->|"SQLite file I/O: events, rules, alerts"| Vol
+  Proc -->|"SQLite file I/O: all tables in one process group"| Vol
+  WebComp -.->|"startup init"| InitNote
+  ColComp -.->|"startup init"| InitNote
+  EvalComp -.->|"startup init"| InitNote
+  ProcComp -.->|"startup init"| InitNote
+  InitNote -.->|"guards"| Vol

@@ -1,44 +1,51 @@
 sequenceDiagram
-  actor Staff
-  participant API as BookingRouter (FastAPI)
-  participant Schema as BookingRequestSchema
-  participant Service as BookingService
-  participant Repo as BookingRepository
-  participant DB as SQLite
+    actor Staff
+    participant API as JsonApiHandler
+    participant SVC as BookingService
+    participant VAL as SlotValidator
+    participant REPO as BookingRepository
+    participant DB as SqliteAdapter
 
-  Staff->>API: POST /bookings (room_id, staff_id, slot_start)
-  API->>Schema: validate(body)
-  alt invalid body (missing field or bad type)
-    Schema-->>API: ValidationError
-    API-->>Staff: 422 {detail} (no DB write)
-  else valid body
-    API->>Service: createBooking(room_id, staff_id, slot_start)
-    Service->>Service: normaliseToUtc(slot_start) and checkHourAligned()
-    alt slot_start not hour-aligned
-      Service-->>API: ValidationError
-      API-->>Staff: 422 {detail: slot_start must be hour-aligned} (no DB write)
-    else hour-aligned
-      Service->>Repo: checkReferences(room_id, staff_id)
-      Repo->>DB: SELECT room WHERE id=? ; SELECT staff WHERE id=?
-      DB-->>Repo: rows
-      alt room or staff missing
-        Repo-->>Service: NotFound
-        Service-->>API: NotFound
-        API-->>Staff: 404 {detail} (no DB write)
-      else references exist
-        Service->>Repo: insert(room_id, staff_id, slot_start, slot_end)
-        Repo->>DB: INSERT booking (UNIQUE room_id, slot_start)
-        alt UNIQUE constraint violated
-          DB-->>Repo: IntegrityError
-          Repo-->>Service: Conflict
-          Service-->>API: Conflict
-          API-->>Staff: 409 {detail: slot already booked} (transaction rolled back)
-        else insert committed
-          DB-->>Repo: committed row (id)
-          Repo-->>Service: Booking
-          Service-->>API: Booking
-          API-->>Staff: 201 (id, room_id, staff_id, slot_start, slot_end)
+    Staff->>API: POST /bookings {staff_id, room_id, slot_start}
+    API->>SVC: createBooking(staff_id, room_id, slot_start)
+    SVC->>VAL: isFullHour(slot_start)
+    VAL-->>SVC: boolean
+    alt slot_start not on a full hour
+        SVC-->>API: ValidationError
+        API-->>Staff: 400 JSON {error}
+    else full hour
+        SVC->>VAL: isFuture(slot_start) and isWithin30Days(slot_start)
+        VAL-->>SVC: boolean
+        alt outside the allowed window
+            SVC-->>API: ValidationError
+            API-->>Staff: 400 JSON {error}
+        else valid window
+            SVC->>REPO: findStaff(staff_id)
+            REPO->>DB: SELECT id, email FROM staff
+            DB-->>REPO: row or none
+            REPO-->>SVC: Staff or none
+            SVC->>REPO: findRoom(room_id)
+            REPO->>DB: SELECT id, name FROM rooms
+            DB-->>REPO: row or none
+            REPO-->>SVC: Room or none
+            alt staff or room missing
+                SVC-->>API: NotFoundError
+                API-->>Staff: 404 JSON {error}
+            else both exist
+                SVC->>REPO: insertBooking(staff_id, room_id, slot_start)
+                REPO->>DB: INSERT INTO bookings
+                alt UNIQUE(room_id, slot_start) violated
+                    DB-->>REPO: IntegrityError
+                    REPO-->>SVC: ConflictError
+                    SVC-->>API: ConflictError
+                    API-->>Staff: 409 JSON {error}
+                else insert succeeded
+                    DB-->>REPO: booking row
+                    REPO-->>SVC: Booking
+                    SVC-->>API: Booking
+                    API-->>Staff: 201 JSON {id, staff_id, room_id, slot_start}
+                end
+            end
         end
-      end
     end
-  end
+    Note over API,Staff: POST /ui/bookings uses the same validation and conflict branches; success returns 303 Location / (see Activity Diagram).

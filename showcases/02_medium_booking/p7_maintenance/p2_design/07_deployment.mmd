@@ -1,0 +1,23 @@
+flowchart TB
+    subgraph ClientDevice["<<device>> Staff Workstation"]
+        Browser["<<artifact>><br/>WebBrowser"]
+    end
+
+    OperatorDevice["<<device>> Operator Console"]
+
+    subgraph DockerHost["<<executionEnvironment>> Docker Host"]
+        EnvConfig["<<artifact>><br/>env: PORT=8000, BOOKING_DB_PATH=/tmp/booking.db"]
+        subgraph Container["<<executionEnvironment>> Container booking-api"]
+            ApiArtifact["<<artifact>><br/>booking_api.py"]
+            Runtime["<<artifact>><br/>Python 3 stdlib runtime"]
+        end
+        subgraph Volume["<<executionEnvironment>> Mounted volume (optional, e.g. /data)"]
+            DbFile["<<artifact>><br/>booking.db"]
+        end
+    end
+
+    Browser -->|"HTTP: HTML form fields (staff_id, room_id, slot_start) and JSON payloads"| ApiArtifact
+    OperatorDevice -->|"HTTP: GET /health, no payload"| ApiArtifact
+    EnvConfig -.->|"configures listening port and database file path"| ApiArtifact
+    ApiArtifact -->|"file I/O: SQLite pages containing staff email, room name and booking rows"| DbFile
+    Runtime -.->|"in-process library calls: http.server, sqlite3, json"| ApiArtifact

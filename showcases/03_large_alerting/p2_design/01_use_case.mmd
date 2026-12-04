@@ -1,0 +1,38 @@
+flowchart LR
+  User(["User"])
+  Operator(["Operator"])
+  Timer(["Scheduler\n<<timer>>"])
+  Provider(["Simulated Weather/Stock Provider\n<<external system>>"])
+  subgraph SystemBoundary["Weather & Stock Alerting Service"]
+    UC1(["Manage Rules"])
+    UC2(["Validate Rule"])
+    UC3(["View Metrics"])
+    UC4(["View Alert History"])
+    UC5(["Collect Measurements"])
+    UC6(["Retry Provider Fetch"])
+    UC7(["Mark Metric Stale"])
+    UC8(["Evaluate Rules"])
+    UC9(["Check Metric Freshness"])
+    UC10(["Generate Alert"])
+    UC11(["Mark Alert Delivered"])
+    UC12(["Purge Expired Records"])
+    UC13(["Deploy Services"])
+    UC14(["Check Health"])
+    UC15(["Manage User Profile"])
+  end
+  User --> UC1
+  User --> UC3
+  User --> UC4
+  User --> UC15
+  Operator --> UC13
+  Operator --> UC14
+  Timer --> UC5
+  Timer --> UC8
+  Timer --> UC12
+  Provider --> UC5
+  UC1 -.->|"<<include>>"| UC2
+  UC5 -.->|"<<extend>>"| UC6
+  UC5 -.->|"<<extend>>"| UC7
+  UC8 -.->|"<<include>>"| UC9
+  UC8 -.->|"<<include>>"| UC10
+  UC4 -.->|"<<include>>"| UC11

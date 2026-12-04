@@ -1,0 +1,120 @@
+sequenceDiagram
+  actor User
+  actor Operator
+  actor Provider as Simulated Provider
+  participant Web as WebServer
+  participant DB as SqliteDatabase
+  participant Store as _SqliteStore
+  participant Cfg as ConfigLoader
+  participant Col as CollectorWorker
+  participant PA as ProviderAdapter
+  participant Eval as EvaluatorWorker
+
+  Note over Web,Store: Startup: busy timeout before schema/WAL; retry on lock
+  Web->>Cfg: load()
+  Cfg-->>Web: intervals
+  Web->>Store: connect()
+  Store->>DB: open connection
+  Store->>DB: set busy_timeout
+  loop retry on sqlite3.OperationalError lock
+    Store->>DB: initializeSchema()
+  end
+  loop retry on sqlite3.OperationalError lock
+    Store->>DB: enableWalMode()
+  end
+  Col->>Cfg: load()
+  Cfg-->>Col: intervals
+  Col->>Store: connect(); set busy_timeout; initializeSchema(); enableWalMode()
+  Eval->>Cfg: load()
+  Cfg-->>Eval: intervals
+  Eval->>Store: connect(); set busy_timeout; initializeSchema(); enableWalMode()
+
+  Operator->>Web: GET /health
+  Web->>DB: SELECT 1 (connectivity check)
+  DB-->>Web: ok
+  Web-->>Operator: 200 {"status":"healthy"}
+
+  User->>Web: POST /api/users (username)
+  Web->>DB: INSERT user
+  Web-->>User: 201 user created
+
+  User->>Web: POST /api/rules (username, metricId, type, threshold, percentChange, windowMinutes)
+  Web->>DB: SELECT metric by metricId
+  DB-->>Web: metric or empty
+  Web->>Web: validate rule (metric exists, numeric, X>0, N>0, single metric class)
+  alt rule invalid
+    Web-->>User: 400 validation error
+  else rule valid
+    Web->>DB: INSERT rule (state=Armed)
+    Web-->>User: 201 rule created
+  end
+
+  User->>Web: GET /api/rules?username=alice
+  Web->>DB: SELECT rules for user
+  DB-->>Web: rules
+  Web-->>User: 200 rules
+
+  User->>Web: PUT /api/rules/{ruleId}
+  Web->>DB: UPDATE rule after validation
+  Web-->>User: 200 rule updated
+
+  User->>Web: DELETE /api/rules/{ruleId}
+  Web->>DB: DELETE rule
+  Web-->>User: 204 no content
+
+  User->>Web: GET /api/metrics
+  Web->>DB: SELECT metrics with stale state
+  DB-->>Web: metrics
+  Web-->>User: 200 metrics
+
+  User->>Web: DELETE /api/users/alice
+  Web->>DB: DELETE rules, alerts and user for alice
+  DB-->>Web: rows deleted
+  Web-->>User: 204 no content
+
+  loop every COLLECTION_INTERVAL_SECONDS
+    Col->>PA: fetch(metricId)
+    PA->>Provider: fetch(metricId)
+    alt fetch fails
+      Provider-->>PA: provider error
+      PA-->>Col: provider error
+      loop up to 3 retries with RETRY_BACKOFF_SECONDS
+        Col->>PA: fetch(metricId) retry
+        PA->>Provider: fetch(metricId) retry
+      end
+      Col->>DB: INSERT measurement (state=Stale), set metric stale flag
+    else fetch succeeds
+      Provider-->>PA: value
+      PA-->>Col: value
+      Col->>DB: INSERT measurement (state=Fresh), clear metric stale flag
+    end
+    Col->>DB: INSERT event (status=Pending)
+  end
+
+  loop evaluator cycle
+    Eval->>DB: SELECT events WHERE status=Pending
+    DB-->>Eval: event with measurement
+    alt metric is Stale
+      Eval->>DB: UPDATE event status=Processed (evaluation skipped)
+    else metric is Fresh
+      Eval->>Eval: evaluate rules (threshold or percent-change with baseline)
+      alt condition false to true and rule Armed
+        Eval->>DB: INSERT alert (status=Pending)
+        Eval->>DB: INSERT alert event (status=Pending)
+        Eval->>DB: UPDATE rule state=Triggered
+      else rule Triggered and condition now false
+        Eval->>DB: UPDATE rule state=Armed (rearm)
+      else no crossing or no baseline
+        Eval->>Eval: keep rule state unchanged
+      end
+      Eval->>DB: UPDATE event status=Processed
+    end
+  end
+
+  loop every FRONTEND_REFRESH_SECONDS
+    User->>Web: GET /api/alerts?username=alice
+    Web->>DB: SELECT alerts for user
+    DB-->>Web: alerts with status
+    Web->>DB: UPDATE alert status=Delivered
+    Web-->>User: alerts with delivery status
+  end

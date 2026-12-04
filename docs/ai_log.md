@@ -164,3 +164,135 @@ automatically warn ..."). Das war ein Fehler im eigenen Code (Claude Code), nich
 Behoben: Der Titel nimmt jetzt die Zusammenfassung des Fixes.
 Lehre: Mit einer klaren Kette aus Analyse, rotem Test und eingefrorener Suite liefert DeepSeek
 kleine, saubere Änderungen. Der Align-Schritt ist der teuerste (zwei grosse Aufrufe).
+
+### 2026-12-04 | Showcase 2, P1 bis P3 | System | DeepSeek V4.1 Flash
+Situation: Showcase 2 (Raumbuchung) lag nur mit P1 und P2 vor, erzeugt im Auto-Modus: Alle fünf
+Rückfragen hatten denselben Pauschaltext als Antwort ("FastAPI REST API, SQLite …"). Fragen zu
+Aufbewahrung, Last, Login und Rollen blieben damit unbeantwortet, Details wie Uvicorn auf Port 8000
+oder ein Docker-Volume hat DeepSeek selbst ergänzt. Richtungswechsel: FastAPI ersetzt durch die
+Standardbibliothek, weil P5-Sandbox und P6-Verifikation ohne Netzwerk laufen und keine Pakete
+installieren. Neu über den Orchestrator: P1 Refine mit echten Antworten pro Frage, dann P2 und P3.
+Beobachtungen:
+- P1 Refine: Antworten und Technik-Feedback korrekt übernommen, FastAPI nur noch als Verbot
+  erwähnt. Dabei aber den Endpunkt zum Auflisten aller Buchungen (`GET /bookings`, früher REQ-3.4)
+  stillschweigend gestrichen, obwohl das Feedback ihn nicht betraf. Zweite Refine-Runde mit
+  "Keep everything else unchanged" hat ihn sauber ergänzt (UR-14, REQ-4.3 mit Filtern).
+- P2 (38 s): 7/7 Diagramme, Audit "consistent". Echter Designfehler übersehen: `Booking` hatte ein
+  Status-Enum mit `Cancelled`, die Requirements verlangen aber 404 nach dem Storno und erneute
+  Buchbarkeit. Bleibt die stornierte Zeile stehen, blockiert UNIQUE(room_id, slot_start) den Slot
+  für immer.
+- P3 Self-Review: fand drei andere echte Fehler (fehlende 303-Weiterleitung, Actor "Operator" ohne
+  Ablauf, zwei Lifelines ohne Klasse), prüfte das Enum ausdrücklich ("names match exactly") und
+  übersah den Konflikt trotzdem. Gefunden hat ihn erst der menschliche Review (Claude Code als
+  Werkzeug der Entwicklerin).
+- P3 Refine mit Feedback: Konflikt behoben (Zustände Requested, Stored, Deleted; Klassen für
+  Service, Repository und SQLite-Adapter ergänzt). Das neue Audit meldete sechs Punkte: vier sind
+  Fehlalarme einer festen Regel im Audit-Code, die immer ein Status-Enum verlangt
+  (`src/agents/p2_p3_design/agent.py`, Regel 4). Zwei betreffen die Abdeckung der Ablaufdiagramme,
+  die das erste Audit bei gleichem Umfang nicht bemängelt hatte.
+Entscheidung: P3 freigegeben, die Punkte dokumentiert statt weiterer Runden.
+Lehre: Der Self-Review findet lokale Widersprüche zwischen Diagrammen, aber keine Widersprüche
+zwischen Datenmodell und Datenbank-Constraint. Das LLM-Audit ist zwischen Läufen nicht konsistent,
+die feste Regel ist zu starr. Der Auto-Modus mit einer Pauschalantwort umgeht den Zweck der
+Rückfragen.
+
+### 2026-12-04 | Showcase 2, P4 bis P6 | System | DeepSeek V4.1 Flash
+Situation: Code, Tests und Deployment für die Raumbuchung (Standardbibliothek) mit Docker.
+Beobachtungen:
+- Erster Testlauf: 6 Fehler. Drei echte Codefehler (Buchung in der Vergangenheit angenommen,
+  HTML-Fehlerseiten ohne Fehlermeldung) und drei falsche Tests: Anführungszeichen-Stil im HTML
+  erzwungen, README-Endpunkte wörtlich statt als Tabelle gesucht, und ein Test verlangte ein
+  `Dockerfile`, das erst in P6 entsteht. Das Self-Healing wollte deshalb das Dockerfile schreiben
+  und wurde von der Pfadsperre gestoppt.
+- Reaktion: Tests per Review-Feedback neu erzeugt (die drei falschen Tests ersetzt, die echten
+  Fehler weiter geprüft), dann Bugfix mit gezieltem Hinweis.
+- Bugfix in P4: DeepSeek verbrauchte dreimal alle 32'000 Token nur für Reasoning und lieferte
+  leeren Inhalt (finish_reason=length), obwohl `reasoning_effort` auf "low" steht.
+- Ein Bugfix erzeugt in P4 den ganzen Code neu und sieht den alten Code nicht. Dabei verschwand
+  die Klasse `BookingRequestHandler`, die nicht im Klassendiagramm steht, die freigegebenen Tests
+  aber importieren. pytest brach beim Laden ab. Die Strukturprüfung bemerkt so etwas nicht.
+  Abhilfe: Name ausdrücklich im Bugfix-Hinweis nennen.
+- Danach: Self-Healing behob eine Schnittstellen-Abweichung zum Test-Harness, alle 71 Tests grün,
+  92 % Coverage, Container-Verifikation beim ersten Versuch bestanden.
+- Stichprobe mit 19 Grenzfällen (Zeitzonen, ungültiges JSON, HTML-Escaping, 303 nach Formular)
+  von Hand: keine Fehler gefunden. Darum gab es keinen echten Fehler für einen corrective
+  Wartungsfall.
+Entwicklungsfehler (Claude Code): Ein Wiederholungslauf aus dem Cache sollte den Zustand nur
+neu aufbauen. Das Self-Healing schickt aber Testausgaben mit zufälligen Ports und Zeitstempeln
+an das LLM, daher greift der Cache dort nicht, und der Lauf reparierte anders. Der Export beim
+Freigeben überschrieb dabei den geheilten Code in `p4_code`. Wiederhergestellt aus dem LLM-Cache
+(genau die Ausgabe des Systems, lokal mit allen 71 Tests geprüft). P7 startete danach aus den
+exportierten Artefakten statt aus einer Wiederholung.
+Lehre: Bugfix als Neugenerierung ist riskant für eingefrorene Tests. Wiederholungen mit
+Self-Healing sind nicht deterministisch. Für die Demo ab exportierten Artefakten starten.
+
+### 2026-12-04 | Showcase 2, P7 Wartung (Stornofrist) | System | DeepSeek V4.1 Flash
+Change Request: Stornierung nur bis 2 Stunden vor Beginn, sonst 409.
+- Drift-Check: 7 Methoden in `BookingRepository` nur im Code. "Update diagram from code" behob
+  das ohne LLM.
+- Reproduce, Failing Test (1 neuer Test, rot in Docker), Fix (nur `app/service.py`, alle 15
+  Testdateien grün) liefen ohne Eingriff.
+- Classify: additive, aber major (1.0.0 -> 2.0.0). Die feste API-Regel sah keine Änderung,
+  DeepSeek wertete die strengere Vorbedingung von DELETE als Breaking Change. Das System nimmt
+  die höhere Stufe. Fachlich vertretbar, aber diskutierbar.
+- Align: Der P3-Refine führte das in P3 bewusst entfernte `BookingStatus` wieder ins
+  Klassendiagramm ein. Die deterministische Nachkorrektur von P7 (Python `ast`) entfernte es,
+  weil es im Code nicht existiert.
+- Container-Verifikation bestanden, kein Drift, Version 2.0.0.
+Lehre: Das LLM vergisst frühere Designentscheidungen, wenn sie nicht im aktuellen Prompt stehen.
+Die Prüfung gegen den Code fängt das auf.
+
+### 2026-12-04 | Showcase 3, P1 bis P6 | System | DeepSeek V4.1 Flash
+Situation: Grosser Showcase aus dem Projektplan, verteilter Alarm-Dienst für Wetter- und
+Kursdaten (Collector, Evaluator, Web-Server, Event-Queue in SQLite, HTML-Frontend), nur
+Standardbibliothek, simulierte Datenquellen, Compose mit drei Services plus Ein-Container-Modus.
+Beobachtungen:
+- P1: Fünf sinnvolle Rückfragen (Regeltypen, Ausfälle, Aufbewahrung, Datenschutz, Latenz).
+  Nach den Antworten 8 UR, 20 REQ, 9 NFR. DeepSeek erfand dabei eine Frist ("stale innerhalb von
+  5 Sekunden sichtbar"), die der eigenen Vorgabe "Seite lädt alle 10 Sekunden neu" widersprach.
+  Korrigiert per Refine, dazu Intervalle über Umgebungsvariablen einstellbar gemacht (Testbarkeit).
+- P2: 7/7 Diagramme, aber die drei Hauptkomponenten (Collector, Evaluator, Web-Server) sowie
+  Queue und Datenbankzugriff fehlten im Klassendiagramm, sie kamen nur als Lifelines vor. Das
+  Audit bemerkte das nicht.
+- P3: Der Self-Review fand echte Lücken (Re-Arm-Pfad fehlte, falsche Lifeline). Nach dem Refine
+  waren die Klassen da, aber die Anweisung, Zustände exakt wie die Enum-Werte zu benennen, wurde
+  ignoriert. Die feste Audit-Regel 4 (ein Status-Enum, gleiche Namen) erzeugt bei vier Entitäten
+  mit eigenem Lebenszyklus nur Fehlalarme. Jede Refine-Runde behob Punkte und fand neue
+  (13, dann 11 Meldungen). Freigegeben mit dokumentierten Restpunkten.
+- P4: Erster Versuch scheiterte, weil die Antwort bei 32'000 Token abgeschnitten wurde (Reasoning
+  plus Code für ein grosses Projekt). Das Modell erlaubt 384'000 Token, der gemeinsame Wrapper
+  begrenzt auf 32'000. Für den Lauf per Parameter auf 96'000 gesetzt (ohne Codeänderung): 6 Dateien,
+  rund 2'000 Zeilen.
+- P5: 55 Tests, alle grün beim ersten Lauf, 83 % Coverage. Es sind aber nur Unit-Tests je Klasse,
+  kein Test startet die drei Prozesse zusammen.
+- P6: Container mit allen drei Prozessen gebaut, Health-Check bestanden.
+- Eigene Stichprobe (Claude Code): End-to-End funktioniert (Alarm nach 1 s, Duplikatschutz hält,
+  Löschen kaskadiert). Beim gleichzeitigen Start auf einer neuen Datenbank stürzen aber manchmal
+  Web-Server oder Collector ab ("database is locked" beim Anlegen des Schemas und beim Umschalten
+  auf WAL), etwa 1 von 10 Starts. P5 und P6 haben das nicht erkannt, der Container-Check hatte Glück.
+Lehre: Beim grossen Projekt reicht das Token-Budget nicht mehr, und die Qualitätsprüfungen der
+Pipeline (Audit, Unit-Tests, Health-Check) sehen Fehler im Zusammenspiel der Prozesse nicht.
+Die Race Condition wurde als corrective Wartungsfall für P7 verwendet.
+
+### 2026-12-04 | Showcase 3, P7 Wartung (Race Condition, corrective) | System | DeepSeek V4.1 Flash
+Bug-Report: Beim gleichzeitigen Start der drei Prozesse auf einer neuen Datenbank stürzt manchmal
+einer mit "database is locked" ab (Schema anlegen, WAL-Modus setzen).
+- Drift-Check: 24 Methoden nur im Code, per "Update diagram from code" behoben.
+- Reproduce: korrekte Analyse, betroffene Klassen und Requirements richtig benannt.
+- Failing Test, Versuch 1 (ohne Hilfe): Test grün gegen den alten Code, Fehler nicht reproduziert.
+  Die Sperre im Graph hat die Freigabe richtig verweigert.
+- Versuch 2 mit Entwickler-Feedback (6 Prozesse, 10 Runden, gemeinsame Startzeit): Test korrekt
+  umgesetzt, aber wieder grün. Ursache, durch eigene Experimente gefunden (Claude Code als
+  Werkzeug der Entwicklerin): Der Test importierte das Modul erst nach der Wartezeit. Die
+  unterschiedlich langen Importe zerstörten die Gleichzeitigkeit. Mit denselben Sandbox-Flags
+  (1 CPU, read-only, tmpfs) stürzte ein Stresstest mit Import vor dem Warten in 15 von 15 Runden ab.
+- Versuch 3 mit präzisiertem Feedback (Import vor dem Warten): rot, Fehler reproduziert.
+- Fix: nur `app/repository.py`, Busy-Timeout vor dem WAL-Wechsel und Wiederholung bei
+  Lock-Fehlern. Alle 6 Testdateien grün. Der Schritt dauerte 37 Minuten (lange Reasoning-Phase).
+- Classify: corrective, patch (1.0.0 -> 1.0.1), keine API-Änderung. Feste Regel und LLM einig.
+- Align: +2 System-Requirements, Diagramme nachgezogen, kein Drift. Container-Check bestanden.
+- Unabhängige Prüfung mit dem Stresstest unter Sandbox-Flags: 0 von 15 Runden mit Absturz
+  (vorher 15 von 15).
+Lehre: DeepSeek versteht und behebt die Race Condition, kann sie aber nicht allein zuverlässig
+reproduzieren. Ein Test für Nebenläufigkeit braucht Wissen über Timing, das erst Experimente
+liefern. Der Ablauf "erst rot, dann Fix" hat zweimal einen wertlosen Test aufgehalten.

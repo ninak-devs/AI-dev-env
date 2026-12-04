@@ -1,0 +1,130 @@
+flowchart TD
+    subgraph StaffLane["Staff (User)"]
+        S1(["Start: create booking"])
+        S2["POST /bookings (JSON)"]
+        S2H["POST /ui/bookings (HTML form)"]
+        S3["Read error message (JSON or HTML)"]
+        S4(["End: 201 Created"])
+        S5(["End: request rejected"])
+        S6(["End: 303 redirect to GET /"])
+        S7(["Start: cancel booking"])
+        S8["DELETE /bookings/{id}"]
+        S9(["End: 204 cancelled"])
+        S10(["End: 409 booking kept"])
+        S11(["Start: delete staff"])
+        S12["DELETE /staff/{id}"]
+        S13(["End: 204 deleted"])
+        S14(["End: 409 staff kept"])
+        S15(["Start: browse"])
+        S16["GET / , GET /rooms or GET /bookings"]
+        S17(["End: 200 HTML or JSON"])
+    end
+
+    subgraph OperatorLane["Operator"]
+        O1(["Start"])
+        O2["GET /health"]
+        O3(["End: 200 {status: ok}"])
+    end
+
+    subgraph ApiLane["System / API"]
+        A1["Receive booking request"]
+        A2{"slot_start on a full hour?"}
+        A3{"slot_start in future AND <= 30 days ahead?"}
+        A4["Look up staff and room"]
+        A5{"staff and room exist?"}
+        A6["Insert booking row"]
+        A7{"UNIQUE(room_id, slot_start) violated?"}
+        A14{"HTML form request?"}
+        A8["Return 201 Created (JSON)"]
+        A13["Return 303 with Location /"]
+        A9["Return 400 with error message (JSON or HTML page)"]
+        A10["Return 404 with error message (JSON or HTML page)"]
+        A11["Return 409 with error message (JSON or HTML page)"]
+        A16["HealthHandler returns 200 {status: ok}"]
+        A20["Receive cancellation request"]
+        A21{"booking exists?"}
+        A22{"slot_start >= now + 2 hours?"}
+        A23["Delete booking row"]
+        A24["Return 204 No Content"]
+        A25["Return 404 with error message"]
+        A26["Return 409 ConflictError, booking kept"]
+        A30["Receive staff deletion request"]
+        A31{"staff exists?"}
+        A32{"any booking with slot_start > now?"}
+        A33["Delete staff row and set staff_id NULL on retained past bookings"]
+        A34["Return 204 No Content"]
+        A35["Return 404 with error message"]
+        A36["Return 409 with error message"]
+        A40["Render page or list rows"]
+        A41["Return 200 HTML or JSON"]
+    end
+
+    subgraph DbLane["Database (SQLite)"]
+        D1[("SELECT staff, room")]
+        D2[("INSERT INTO bookings")]
+        D3[("SELECT booking by id")]
+        D4[("DELETE FROM bookings")]
+        D5[("SELECT future bookings of staff")]
+        D6[("DELETE FROM staff; UPDATE bookings SET staff_id = NULL")]
+        D7[("SELECT rooms and bookings")]
+    end
+
+    S1 --> S2
+    S1 --> S2H
+    S2 --> A1
+    S2H --> A1
+    A1 --> A2
+    A2 -->|no| A9
+    A2 -->|yes| A3
+    A3 -->|no| A9
+    A3 -->|yes| A4
+    A4 --> D1
+    D1 --> A5
+    A5 -->|no| A10
+    A5 -->|yes| A6
+    A6 --> D2
+    D2 --> A7
+    A7 -->|yes| A11
+    A7 -->|no| A14
+    A14 -->|yes| A13
+    A14 -->|no| A8
+    A8 --> S4
+    A13 --> S6
+    A9 --> S3
+    A10 --> S3
+    A11 --> S3
+    S3 --> S5
+    S7 --> S8
+    S8 --> A20
+    A20 --> D3
+    D3 --> A21
+    A21 -->|no| A25
+    A21 -->|yes| A22
+    A22 -->|no| A26
+    A22 -->|yes| A23
+    A23 --> D4
+    D4 --> A24
+    A24 --> S9
+    A25 --> S10
+    A26 --> S10
+    S11 --> S12
+    S12 --> A30
+    A30 --> A31
+    A31 -->|no| A35
+    A31 -->|yes| D5
+    D5 --> A32
+    A32 -->|yes| A36
+    A32 -->|no| A33
+    A33 --> D6
+    D6 --> A34
+    A34 --> S13
+    A35 --> S14
+    A36 --> S14
+    S15 --> S16
+    S16 --> A40
+    A40 --> D7
+    D7 --> A41
+    A41 --> S17
+    O1 --> O2
+    O2 --> A16
+    A16 --> O3

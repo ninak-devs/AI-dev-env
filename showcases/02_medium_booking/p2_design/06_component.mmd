@@ -1,28 +1,33 @@
 flowchart LR
-  subgraph Svc["booking-api service"]
-    Router["<<component>>\nHTTP Router (FastAPI)"]
-    Schema["<<component>>\nPydantic Schemas"]
-    BookingSvc["<<component>>\nBooking Service"]
-    ConflictGuard["<<component>>\nConflict Guard"]
-    Repo["<<component>>\nRepository Layer"]
-    Adapter["<<component>>\nSQLite Adapter"]
-    Config["<<component>>\nConfig (DATABASE_URL)"]
-    Docs["<<component>>\nOpenAPI Docs (/docs, /openapi.json)"]
-    Health["<<component>>\nHealth Check (/health)"]
-  end
-  IApi(["<<interface>>\nIBookingAPI"])
-  IStore(["<<interface>>\nIBookingStore"])
-  DbFile[("<<artifact>>\nbookings.db file")]
-  Router -.->|"<<provide>>"| IApi
-  Repo -.->|"<<provide>>"| IStore
-  Router -.->|"<<use>>"| Schema
-  Router -.->|"<<use>>"| BookingSvc
-  Router -.->|"<<use>>"| Docs
-  Router -.->|"<<use>>"| Health
-  BookingSvc -.->|"<<use>>"| ConflictGuard
-  BookingSvc -.->|"<<use>>"| Repo
-  ConflictGuard -.->|"<<use>>"| Repo
-  Repo -.->|"<<use>>"| Adapter
-  Adapter -.->|"<<use>>"| DbFile
-  BookingSvc -.->|"<<use>>"| Config
-  Adapter -.->|"<<use>>"| Config
+    Client(["Internal Network Client"])
+
+    subgraph App["Room Booking Application (single process)"]
+        Router["<<component>><br/>HttpRouter"]
+        JsonApi["<<component>><br/>JsonApiHandler"]
+        HtmlUi["<<component>><br/>HtmlUiHandler"]
+        Health["<<component>><br/>HealthHandler"]
+        StaffSvc["<<component>><br/>StaffService"]
+        RoomSvc["<<component>><br/>RoomService"]
+        BookingSvc["<<component>><br/>BookingService"]
+        Validator["<<component>><br/>SlotValidator"]
+        Repo["<<component>><br/>BookingRepository"]
+        DbAdapter["<<component>><br/>SqliteAdapter"]
+    end
+
+    Db[("<<artifact>><br/>booking.db")]
+
+    Client -->|"HTTP: JSON and HTML payloads"| Router
+    Router -.->|"<<use>>"| JsonApi
+    Router -.->|"<<use>>"| HtmlUi
+    Router -.->|"<<use>>"| Health
+    JsonApi -.->|"<<use>>"| StaffSvc
+    JsonApi -.->|"<<use>>"| RoomSvc
+    JsonApi -.->|"<<use>>"| BookingSvc
+    HtmlUi -.->|"<<use>>"| BookingSvc
+    HtmlUi -.->|"<<use>>"| RoomSvc
+    BookingSvc -.->|"<<use>>"| Validator
+    BookingSvc -.->|"<<use>>"| Repo
+    StaffSvc -.->|"<<use>>"| Repo
+    RoomSvc -.->|"<<use>>"| Repo
+    Repo -.->|"<<use>>"| DbAdapter
+    DbAdapter -->|"SQL: staff, room and booking rows"| Db

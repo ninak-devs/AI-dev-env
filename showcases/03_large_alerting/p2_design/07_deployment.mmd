@@ -1,0 +1,22 @@
+flowchart TB
+  Browser["<<device>>\nUser Browser"]
+  Operator["<<device>>\nOperator Workstation"]
+  subgraph Host["<<device>>\nDocker Host"]
+    subgraph Compose["<<executionEnvironment>>\ndocker-compose project"]
+      WebC["<<artifact>>\nweb container\nweb_server.py"]
+      ColC["<<artifact>>\ncollector container\ncollector.py"]
+      EvalC["<<artifact>>\nevaluator container\nevaluator.py"]
+    end
+    subgraph Single["<<executionEnvironment>>\nsingle-container mode"]
+      Proc["<<artifact>>\nrun.sh starting web, collector and evaluator processes"]
+    end
+    Vol[("<<artifact>>\nshared volume: alerts.db (SQLite)")]
+  end
+  Browser -->|"HTTP: HTML page and JSON API (username, rules, metrics, alerts)"| WebC
+  Browser -->|"HTTP: HTML page and JSON API (single-container mode)"| Proc
+  Operator -->|"HTTP: GET /health"| WebC
+  Operator -->|"HTTP: GET /health (single-container mode)"| Proc
+  WebC -->|"SQLite file I/O: users, rules, alerts, metrics"| Vol
+  ColC -->|"SQLite file I/O: measurements, events, purge deletes"| Vol
+  EvalC -->|"SQLite file I/O: events, rules, alerts"| Vol
+  Proc -->|"SQLite file I/O: all tables in one process group"| Vol

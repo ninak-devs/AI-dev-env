@@ -1,0 +1,159 @@
+classDiagram
+  class User {
+    +String username
+    +String createdAt
+    +createRule()
+    +deleteAccount()
+  }
+  class Rule {
+    +int ruleId
+    +String metricId
+    +RuleType type
+    +float threshold
+    +float percentChange
+    +int windowMinutes
+    +RuleState state
+    +validate()
+    +evaluate(Measurement)
+  }
+  class Metric {
+    +String metricId
+    +String kind
+    +String location
+    +String unit
+    +latestMeasurement()
+  }
+  class Measurement {
+    +int measurementId
+    +float value
+    +String collectedAt
+    +MeasurementState state
+    +isStale()
+  }
+  class Event {
+    +int eventId
+    +String eventType
+    +EventStatus status
+    +String processedAt
+    +markProcessed()
+  }
+  class Alert {
+    +int alertId
+    +float triggerValue
+    +String triggeredAt
+    +AlertStatus status
+    +markDelivered()
+  }
+  class ProviderAdapter {
+    <<interface>>
+    +fetch(metricId) Measurement
+  }
+  class SimulatedWeatherProvider {
+    +fetch(metricId) Measurement
+  }
+  class SimulatedStockProvider {
+    +fetch(metricId) Measurement
+  }
+  class RuleEngine {
+    +evaluate(Rule, Measurement) bool
+    +hasBaseline(Rule) bool
+    +rearm(Rule)
+  }
+  class CollectorWorker {
+    +float collectionInterval
+    +float[] retryBackoff
+    +run()
+    +collectOnce()
+    +retryFetch(metricId)
+    +markStale(metricId)
+  }
+  class EvaluatorWorker {
+    +run()
+    +consumeEvent(Event)
+    +evaluateRules(Measurement)
+    +rearmRules(Measurement)
+  }
+  class WebServer {
+    +int port
+    +serve()
+    +handleRequest()
+    +health()
+  }
+  class EventQueue {
+    +enqueue(Event)
+    +dequeuePending() Event
+    +markProcessed(eventId)
+    +purgeOlderThan(hours)
+  }
+  class Repository {
+    +saveMeasurement(Measurement)
+    +findMetric(metricId)
+    +saveRule(Rule)
+    +deleteUser(username)
+    +saveAlert(Alert)
+    +markAlertDelivered(alertId)
+    +purgeExpired()
+  }
+  class Config {
+    +float collectionInterval
+    +float[] retryBackoff
+    +float frontendRefresh
+    +load()
+  }
+  class RuleState {
+    <<enumeration>>
+    Armed
+    Triggered
+  }
+  class MeasurementState {
+    <<enumeration>>
+    Fresh
+    Stale
+  }
+  class EventStatus {
+    <<enumeration>>
+    Pending
+    Processed
+  }
+  class AlertStatus {
+    <<enumeration>>
+    Pending
+    Delivered
+  }
+  class RuleType {
+    <<enumeration>>
+    Threshold
+    PercentChange
+  }
+  User "1" --> "0..*" Rule : owns
+  User "1" --> "0..*" Alert : receives
+  Rule "0..*" --> "1" Metric : references
+  Rule "1" --> "0..*" Alert : generates
+  Rule "1" --> "1" RuleState : has
+  Rule "1" --> "1" RuleType : has
+  Metric "1" --> "0..*" Measurement : has
+  Measurement "1" --> "1" MeasurementState : has
+  Measurement "1" --> "0..1" Event : produces
+  Event "1" --> "1" EventStatus : has
+  Event "1" --> "0..*" Alert : triggers
+  Alert "1" --> "1" AlertStatus : has
+  EventQueue "1" o-- "0..*" Event : holds
+  ProviderAdapter <.. SimulatedWeatherProvider : implements
+  ProviderAdapter <.. SimulatedStockProvider : implements
+  CollectorWorker ..> ProviderAdapter : fetches through
+  CollectorWorker ..> EventQueue : enqueues
+  CollectorWorker ..> Repository : persists measurements
+  EvaluatorWorker ..> EventQueue : consumes
+  EvaluatorWorker ..> RuleEngine : delegates evaluation
+  EvaluatorWorker ..> Repository : writes alerts and rule state
+  WebServer ..> Repository : reads and writes
+  WebServer ..> Rule : validates
+  Repository ..> EventQueue : manages
+  Repository ..> Measurement : stores
+  Repository ..> Alert : stores
+  RuleEngine ..> Rule : evaluates
+  RuleEngine ..> Measurement : reads
+  Config ..> RuleEngine : configures
+  Config ..> CollectorWorker : configures
+  Config ..> EvaluatorWorker : configures
+  Config ..> WebServer : configures

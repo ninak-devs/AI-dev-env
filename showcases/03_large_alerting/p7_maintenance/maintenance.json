@@ -1,0 +1,62 @@
+{
+  "version": "1.0.1",
+  "records": [
+    {
+      "id": "CR-1",
+      "request": "Bug: when the web server, collector and evaluator start at the same time on a new database, one of them sometimes crashes with \"sqlite3.OperationalError: database is locked\" while creating the schema and switching to WAL mode. In single-container mode the container then stops. Expected: all processes start reliably; schema creation and the WAL switch wait for the lock (busy timeout) and are safe when several processes initialise the same database at the same time.",
+      "status": "closed",
+      "summary": "Concurrent startup of web, collector and evaluator against a fresh shared SQLite database can fail with 'database is locked' during schema creation/WAL switching, causing a process or the single-container run.sh deployment to exit.",
+      "affected_requirements": [
+        "REQ-5.1",
+        "REQ-3.1",
+        "REQ-7.1",
+        "REQ-7.2",
+        "NFR-9"
+      ],
+      "affected_classes": [
+        "_SqliteStore",
+        "Repository",
+        "EventQueue",
+        "CollectorWorker",
+        "EvaluatorWorker",
+        "WebServer"
+      ],
+      "reproduction_steps": [
+        "Use a fresh temporary database path, e.g. export DB_PATH=/tmp/alerts-cr1-$(date +%s).db, and ensure no file exists at that path.",
+        "Set short intervals for faster startup, e.g. export COLLECTION_INTERVAL_SECONDS=1 and FAILURE_RATE=0.",
+        "Start the web server, collector and evaluator simultaneously against the same DB_PATH, either via run.sh or by launching python -m app web, python -m app collector and python -m app evaluator concurrently.",
+        "Repeat the simultaneous startup several times with a new DB_PATH each time to exercise the race.",
+        "Observe process output and exit codes for sqlite3.OperationalError: database is locked during Repository/EventQueue initialisation; in single-container mode observe whether the container stops."
+      ],
+      "expected_behaviour": "All three processes start reliably on a fresh database; schema creation and the WAL switch wait for SQLite locks using a busy timeout and are safe when several processes initialise the same database concurrently.",
+      "actual_behaviour": "Repository._initSchema and EventQueue.__init__ call _SqliteStore.connect, which executes PRAGMA journal_mode=WAL before setting PRAGMA busy_timeout=30000; concurrent processes can hit SQLITE_BUSY and raise sqlite3.OperationalError: database is locked, causing the affected process and potentially the run.sh single-container deployment to exit.",
+      "new_test_files": {
+        "tests/test_cr1_concurrent_startup.py": "import subprocess\nimport sys\nimport time\nfrom pathlib import Path\n\n\ndef test_concurrent_startup_no_database_locked(tmp_path):\n    \"\"\"Six processes initialising the same fresh SQLite database at the same\n    instant must all succeed (no 'database is locked').\n\n    Each child imports app.repository *before* waiting so that import time\n    does not skew the synchronised start, then busy-waits until a shared\n    start time and immediately constructs Repository and EventQueue on the\n    same brand-new database file.\n    \"\"\"\n    project_root = str(Path(__file__).resolve().parent.parent)\n\n    child_code = (\n        \"import sys, time\\n\"\n        f\"sys.path.insert(0, {project_root!r})\\n\"\n        \"from app.repository import Repository, EventQueue\\n\"\n        \"start = float(sys.argv[1])\\n\"\n        \"db = sys.argv[2]\\n\"\n        \"while time.time() < start:\\n\"\n        \"    pass\\n\"\n        \"Repository(db)\\n\"\n        \"EventQueue(db)\\n\"\n    )\n\n    for round_num in range(10):\n        round_dir = tmp_path / f\"round{round_num}\"\n        round_dir.mkdir()\n        db_path = str(round_dir / \"test.db\")\n        start = time.time() + 1.0\n\n        procs = [\n            subprocess.Popen(\n                [sys.executable, \"-c\", child_code, str(start), db_path],\n                stdout=subprocess.PIPE,\n                stderr=subprocess.PIPE,\n            )\n            for _ in range(6)\n        ]\n\n        for proc in procs:\n            out, err = proc.communicate(timeout=30)\n            assert proc.returncode == 0, (\n                f\"round {round_num}: process exited with code \"\n                f\"{proc.returncode}\\nstderr:\\n\"\n                f\"{err.decode(errors='replace')}\"\n            )\n"
+      },
+      "red_confirmed": true,
+      "red_run": "RED as expected: 1 new test(s) fail.\nFAILED ../dev::test_concurrent_startup_no_database_locked - AssertionError: r...",
+      "fix_summary": "Set the SQLite busy timeout before switching to WAL mode and retry schema creation/WAL switching on lock errors so concurrent process startup on a fresh database succeeds.",
+      "changed_files": [
+        "app/repository.py"
+      ],
+      "green_confirmed": true,
+      "green_run": "GREEN: all 6 test files pass, coverage 83%, self-healing attempts 0.",
+      "category": "corrective",
+      "bump": "patch",
+      "rationale": "This fixes a defect where concurrent startup on a fresh SQLite database crashed with 'database is locked'; setting a busy timeout and retrying schema/WAL initialization restores reliable startup. No public API changes, so a backwards-compatible patch bump is appropriate.",
+      "api_changes": [],
+      "version_before": "1.0.0",
+      "version_after": "1.0.1",
+      "aligned_artefacts": [
+        "requirements",
+        "all seven diagrams (P3 refine)",
+        "class diagram (aligned to code: Metric.state, Metric.isStale, MetricState, _SqliteStore.busyTimeout, _SqliteStore.enableWalMode, _SqliteStore.initializeSchema, _SqliteStore.retryOnLock)",
+        "code",
+        "tests",
+        "CHANGELOG.md"
+      ],
+      "changelog_entry": "## [1.0.1] - 2026-12-04\n\n### Corrective (CR-1)\n- Set the SQLite busy timeout before switching to WAL mode and retry schema creation/WAL switching on lock errors so concurrent process startup on a fresh database succeeds.\n- Tests: tests/test_cr1_concurrent_startup.py\n",
+      "commit_message": "fix: set the SQLite busy timeout before switching to WAL mode and ret...\n\nMaintenance CR-1 (corrective, patch): 1.0.0 -> 1.0.1\n\nRequest: Bug: when the web server, collector and evaluator start at the same time on a new database, one of them sometimes crashes with \"sqlite3.OperationalError: database is locked\" while creating the schema and switching to WAL mode. In single-container mode the container then stops. Expected: all processes start reliably; schema creation and the WAL switch wait for the lock (busy timeout) and are safe when several processes initialise the same database at the same time.\nFix: Set the SQLite busy timeout before switching to WAL mode and retry schema creation/WAL switching on lock errors so concurrent process startup on a fresh database succeeds.\nAligned in this commit: requirements, all seven diagrams (P3 refine), class diagram (aligned to code: Metric.state, Metric.isStale, MetricState, _SqliteStore.busyTimeout, _SqliteStore.enableWalMode, _SqliteStore.initializeSchema, _SqliteStore.retryOnLock), code, tests, CHANGELOG.md\nNew tests: tests/test_cr1_concurrent_startup.py\n"
+    }
+  ]
+}

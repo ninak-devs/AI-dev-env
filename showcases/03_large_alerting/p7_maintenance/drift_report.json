@@ -1,0 +1,403 @@
+{
+  "items": [
+    {
+      "kind": "attribute",
+      "direction": "missing_in_uml",
+      "class_name": "Alert",
+      "member": "measurementAt",
+      "severity": "info",
+      "location": "app/models.py:224",
+      "detail": "Attribute not in the conceptual diagram (implementation detail)."
+    },
+    {
+      "kind": "attribute",
+      "direction": "missing_in_uml",
+      "class_name": "Alert",
+      "member": "metricId",
+      "severity": "info",
+      "location": "app/models.py:223",
+      "detail": "Attribute not in the conceptual diagram (implementation detail)."
+    },
+    {
+      "kind": "attribute",
+      "direction": "missing_in_uml",
+      "class_name": "Alert",
+      "member": "ruleId",
+      "severity": "info",
+      "location": "app/models.py:221",
+      "detail": "Attribute not in the conceptual diagram (implementation detail)."
+    },
+    {
+      "kind": "attribute",
+      "direction": "missing_in_uml",
+      "class_name": "Alert",
+      "member": "username",
+      "severity": "info",
+      "location": "app/models.py:222",
+      "detail": "Attribute not in the conceptual diagram (implementation detail)."
+    },
+    {
+      "kind": "class",
+      "direction": "missing_in_uml",
+      "class_name": "AppError",
+      "member": "",
+      "severity": "info",
+      "location": "app/models.py:50",
+      "detail": "Exception class: implementation detail, not modelled."
+    },
+    {
+      "kind": "attribute",
+      "direction": "missing_in_uml",
+      "class_name": "CollectorWorker",
+      "member": "config",
+      "severity": "info",
+      "location": "app/service.py:75",
+      "detail": "Attribute not in the conceptual diagram (implementation detail)."
+    },
+    {
+      "kind": "attribute",
+      "direction": "missing_in_uml",
+      "class_name": "CollectorWorker",
+      "member": "eventQueue",
+      "severity": "info",
+      "location": "app/service.py:79",
+      "detail": "Attribute not in the conceptual diagram (implementation detail)."
+    },
+    {
+      "kind": "attribute",
+      "direction": "missing_in_uml",
+      "class_name": "CollectorWorker",
+      "member": "providers",
+      "severity": "info",
+      "location": "app/service.py:80",
+      "detail": "Attribute not in the conceptual diagram (implementation detail)."
+    },
+    {
+      "kind": "attribute",
+      "direction": "missing_in_uml",
+      "class_name": "CollectorWorker",
+      "member": "repository",
+      "severity": "info",
+      "location": "app/service.py:78",
+      "detail": "Attribute not in the conceptual diagram (implementation detail)."
+    },
+    {
+      "kind": "attribute",
+      "direction": "missing_in_uml",
+      "class_name": "Config",
+      "member": "dbPath",
+      "severity": "info",
+      "location": "app/models.py:429",
+      "detail": "Attribute not in the conceptual diagram (implementation detail)."
+    },
+    {
+      "kind": "attribute",
+      "direction": "missing_in_uml",
+      "class_name": "Config",
+      "member": "failureRate",
+      "severity": "info",
+      "location": "app/models.py:431",
+      "detail": "Attribute not in the conceptual diagram (implementation detail)."
+    },
+    {
+      "kind": "attribute",
+      "direction": "missing_in_uml",
+      "class_name": "Config",
+      "member": "port",
+      "severity": "info",
+      "location": "app/models.py:430",
+      "detail": "Attribute not in the conceptual diagram (implementation detail)."
+    },
+    {
+      "kind": "attribute",
+      "direction": "missing_in_uml",
+      "class_name": "EvaluatorWorker",
+      "member": "config",
+      "severity": "info",
+      "location": "app/service.py:196",
+      "detail": "Attribute not in the conceptual diagram (implementation detail)."
+    },
+    {
+      "kind": "attribute",
+      "direction": "missing_in_uml",
+      "class_name": "EvaluatorWorker",
+      "member": "eventQueue",
+      "severity": "info",
+      "location": "app/service.py:198",
+      "detail": "Attribute not in the conceptual diagram (implementation detail)."
+    },
+    {
+      "kind": "attribute",
+      "direction": "missing_in_uml",
+      "class_name": "EvaluatorWorker",
+      "member": "pollInterval",
+      "severity": "info",
+      "location": "app/service.py:200",
+      "detail": "Attribute not in the conceptual diagram (implementation detail)."
+    },
+    {
+      "kind": "attribute",
+      "direction": "missing_in_uml",
+      "class_name": "EvaluatorWorker",
+      "member": "repository",
+      "severity": "info",
+      "location": "app/service.py:197",
+      "detail": "Attribute not in the conceptual diagram (implementation detail)."
+    },
+    {
+      "kind": "attribute",
+      "direction": "missing_in_uml",
+      "class_name": "EvaluatorWorker",
+      "member": "ruleEngine",
+      "severity": "info",
+      "location": "app/service.py:199",
+      "detail": "Attribute not in the conceptual diagram (implementation detail)."
+    },
+    {
+      "kind": "attribute",
+      "direction": "missing_in_uml",
+      "class_name": "Event",
+      "member": "createdAt",
+      "severity": "info",
+      "location": "app/models.py:205",
+      "detail": "Attribute not in the conceptual diagram (implementation detail)."
+    },
+    {
+      "kind": "attribute",
+      "direction": "missing_in_uml",
+      "class_name": "Event",
+      "member": "payload",
+      "severity": "info",
+      "location": "app/models.py:206",
+      "detail": "Attribute not in the conceptual diagram (implementation detail)."
+    },
+    {
+      "kind": "attribute",
+      "direction": "missing_in_uml",
+      "class_name": "Measurement",
+      "member": "metricId",
+      "severity": "info",
+      "location": "app/models.py:191",
+      "detail": "Attribute not in the conceptual diagram (implementation detail)."
+    },
+    {
+      "kind": "class",
+      "direction": "missing_in_uml",
+      "class_name": "NotFoundError",
+      "member": "",
+      "severity": "info",
+      "location": "app/models.py:62",
+      "detail": "Exception class: implementation detail, not modelled."
+    },
+    {
+      "kind": "class",
+      "direction": "missing_in_uml",
+      "class_name": "ProviderError",
+      "member": "",
+      "severity": "info",
+      "location": "app/models.py:58",
+      "detail": "Exception class: implementation detail, not modelled."
+    },
+    {
+      "kind": "attribute",
+      "direction": "missing_in_uml",
+      "class_name": "Rule",
+      "member": "baselineValue",
+      "severity": "info",
+      "location": "app/models.py:129",
+      "detail": "Attribute not in the conceptual diagram (implementation detail)."
+    },
+    {
+      "kind": "attribute",
+      "direction": "missing_in_uml",
+      "class_name": "Rule",
+      "member": "direction",
+      "severity": "info",
+      "location": "app/models.py:128",
+      "detail": "Attribute not in the conceptual diagram (implementation detail)."
+    },
+    {
+      "kind": "attribute",
+      "direction": "missing_in_uml",
+      "class_name": "Rule",
+      "member": "username",
+      "severity": "info",
+      "location": "app/models.py:127",
+      "detail": "Attribute not in the conceptual diagram (implementation detail)."
+    },
+    {
+      "kind": "attribute",
+      "direction": "missing_in_uml",
+      "class_name": "SimulatedStockProvider",
+      "member": "BASE",
+      "severity": "info",
+      "location": "app/models.py:292",
+      "detail": "Attribute not in the conceptual diagram (implementation detail)."
+    },
+    {
+      "kind": "attribute",
+      "direction": "missing_in_uml",
+      "class_name": "SimulatedStockProvider",
+      "member": "KINDS",
+      "severity": "info",
+      "location": "app/models.py:290",
+      "detail": "Attribute not in the conceptual diagram (implementation detail)."
+    },
+    {
+      "kind": "attribute",
+      "direction": "missing_in_uml",
+      "class_name": "SimulatedStockProvider",
+      "member": "STEP",
+      "severity": "info",
+      "location": "app/models.py:293",
+      "detail": "Attribute not in the conceptual diagram (implementation detail)."
+    },
+    {
+      "kind": "attribute",
+      "direction": "missing_in_uml",
+      "class_name": "SimulatedStockProvider",
+      "member": "SYMBOLS",
+      "severity": "info",
+      "location": "app/models.py:289",
+      "detail": "Attribute not in the conceptual diagram (implementation detail)."
+    },
+    {
+      "kind": "attribute",
+      "direction": "missing_in_uml",
+      "class_name": "SimulatedStockProvider",
+      "member": "UNITS",
+      "severity": "info",
+      "location": "app/models.py:291",
+      "detail": "Attribute not in the conceptual diagram (implementation detail)."
+    },
+    {
+      "kind": "attribute",
+      "direction": "missing_in_uml",
+      "class_name": "SimulatedStockProvider",
+      "member": "failureRate",
+      "severity": "info",
+      "location": "app/models.py:296",
+      "detail": "Attribute not in the conceptual diagram (implementation detail)."
+    },
+    {
+      "kind": "attribute",
+      "direction": "missing_in_uml",
+      "class_name": "SimulatedWeatherProvider",
+      "member": "BASE",
+      "severity": "info",
+      "location": "app/models.py:249",
+      "detail": "Attribute not in the conceptual diagram (implementation detail)."
+    },
+    {
+      "kind": "attribute",
+      "direction": "missing_in_uml",
+      "class_name": "SimulatedWeatherProvider",
+      "member": "CITIES",
+      "severity": "info",
+      "location": "app/models.py:246",
+      "detail": "Attribute not in the conceptual diagram (implementation detail)."
+    },
+    {
+      "kind": "attribute",
+      "direction": "missing_in_uml",
+      "class_name": "SimulatedWeatherProvider",
+      "member": "KINDS",
+      "severity": "info",
+      "location": "app/models.py:247",
+      "detail": "Attribute not in the conceptual diagram (implementation detail)."
+    },
+    {
+      "kind": "attribute",
+      "direction": "missing_in_uml",
+      "class_name": "SimulatedWeatherProvider",
+      "member": "STEP",
+      "severity": "info",
+      "location": "app/models.py:250",
+      "detail": "Attribute not in the conceptual diagram (implementation detail)."
+    },
+    {
+      "kind": "attribute",
+      "direction": "missing_in_uml",
+      "class_name": "SimulatedWeatherProvider",
+      "member": "UNITS",
+      "severity": "info",
+      "location": "app/models.py:248",
+      "detail": "Attribute not in the conceptual diagram (implementation detail)."
+    },
+    {
+      "kind": "attribute",
+      "direction": "missing_in_uml",
+      "class_name": "SimulatedWeatherProvider",
+      "member": "failureRate",
+      "severity": "info",
+      "location": "app/models.py:253",
+      "detail": "Attribute not in the conceptual diagram (implementation detail)."
+    },
+    {
+      "kind": "class",
+      "direction": "missing_in_uml",
+      "class_name": "ValidationError",
+      "member": "",
+      "severity": "info",
+      "location": "app/models.py:54",
+      "detail": "Exception class: implementation detail, not modelled."
+    },
+    {
+      "kind": "attribute",
+      "direction": "missing_in_uml",
+      "class_name": "WebServer",
+      "member": "config",
+      "severity": "info",
+      "location": "app/service.py:638",
+      "detail": "Attribute not in the conceptual diagram (implementation detail)."
+    },
+    {
+      "kind": "attribute",
+      "direction": "missing_in_uml",
+      "class_name": "WebServer",
+      "member": "eventQueue",
+      "severity": "info",
+      "location": "app/service.py:641",
+      "detail": "Attribute not in the conceptual diagram (implementation detail)."
+    },
+    {
+      "kind": "attribute",
+      "direction": "missing_in_uml",
+      "class_name": "WebServer",
+      "member": "repository",
+      "severity": "info",
+      "location": "app/service.py:640",
+      "detail": "Attribute not in the conceptual diagram (implementation detail)."
+    }
+  ],
+  "checked_classes": [
+    "Alert",
+    "AlertStatus",
+    "AppError",
+    "CollectorWorker",
+    "Config",
+    "EvaluatorWorker",
+    "Event",
+    "EventQueue",
+    "EventStatus",
+    "Measurement",
+    "MeasurementState",
+    "Metric",
+    "NotFoundError",
+    "ProviderAdapter",
+    "ProviderError",
+    "Repository",
+    "Rule",
+    "RuleEngine",
+    "RuleState",
+    "RuleType",
+    "SimulatedStockProvider",
+    "SimulatedWeatherProvider",
+    "User",
+    "ValidationError",
+    "WebServer",
+    "_RequestHandler",
+    "_SqliteStore",
+    "_ThreadingHTTPServer"
+  ]
+}

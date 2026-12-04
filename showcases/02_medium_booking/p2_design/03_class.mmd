@@ -1,30 +1,68 @@
 classDiagram
-  class Staff {
-    +int id
-    +String email
-    +create(email) Staff
-    +normaliseEmail(email) String
-  }
-  class Room {
-    +int id
-    +String name
-    +int capacity
-    +create(name, capacity) Room
-    +isValidCapacity(capacity) bool
-  }
-  class Booking {
-    +int id
-    +DateTime slotStart
-    +DateTime slotEnd
-    +reserve(room, staff, slotStart) Booking
-    +cancel() void
-    +isHourAligned(slotStart) bool
-  }
-  class BookingStatus {
-    <<enumeration>>
-    Confirmed
-    Cancelled
-  }
-  Staff "1" --> "0..*" Booking : makes
-  Room "1" --> "0..*" Booking : hosts
-  Booking "0..*" --> "1" BookingStatus : has status
+    class Staff {
+        +int id
+        +String email
+        +create()
+        +delete()
+    }
+
+    class Room {
+        +int id
+        +String name
+        +create()
+        +list()
+    }
+
+    class Booking {
+        +int id
+        +datetime slotStart
+        +create()
+        +cancel()
+        +isFuture()
+    }
+
+    class StaffService {
+        +createStaff(email)
+        +deleteStaff(staffId)
+        +getStaff(staffId)
+    }
+
+    class RoomService {
+        +createRoom(name)
+        +listRooms()
+    }
+
+    class BookingService {
+        +createBooking(staffId, roomId, slotStart)
+        +cancelBooking(bookingId)
+        +listBookings(roomId, date)
+        +deleteStaff(staffId)
+    }
+
+    class SlotValidator {
+        +isFullHour(slotStart)
+        +isFuture(slotStart)
+        +isWithin30Days(slotStart)
+    }
+
+    class BookingRepository {
+        +findStaff(staffId)
+        +findRoom(roomId)
+        +insertBooking(staffId, roomId, slotStart)
+        +deleteBooking(bookingId)
+        +listBookings(roomId, date)
+    }
+
+    class SqliteAdapter {
+        +query(sql, params)
+        +execute(sql, params)
+    }
+
+    Booking "0..*" --> "0..1" Staff : reserved by
+    Room "1" --> "0..*" Booking : hosts
+    StaffService "1" --> "0..*" Staff : manages
+    RoomService "1" --> "0..*" Room : manages
+    BookingService "1" --> "0..*" Booking : manages
+    BookingService --> SlotValidator : uses
+    BookingService --> BookingRepository : uses
+    BookingRepository --> SqliteAdapter : uses

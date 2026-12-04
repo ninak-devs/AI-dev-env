@@ -1,0 +1,53 @@
+{
+  "showcase": "03_large_alerting",
+  "reached": "P7_DRIFT",
+  "tests_passed": true,
+  "coverage_percent": 83.0,
+  "failures": [],
+  "healing_log": [],
+  "build_status": "built",
+  "steps": [
+    {
+      "decision": "start",
+      "seconds": 0.0,
+      "phase": "P4_CODE",
+      "status": "AWAITING_REVIEW",
+      "message": "6 files generated. Structural validation passed."
+    },
+    {
+      "decision": "approve",
+      "seconds": 120.0,
+      "phase": "P5_TEST_GENERATION",
+      "status": "AWAITING_REVIEW",
+      "message": "5 test files generated."
+    },
+    {
+      "decision": "approve",
+      "seconds": 1.5,
+      "phase": "P5_TEST_RUN",
+      "status": "AWAITING_REVIEW",
+      "message": "Tests passed. Coverage 83%. Self-healing attempts: 0."
+    },
+    {
+      "decision": "approve",
+      "seconds": 26.6,
+      "phase": "P6_DEPLOYMENT",
+      "status": "AWAITING_REVIEW",
+      "message": "Deployment artefacts: generated."
+    },
+    {
+      "decision": "approve",
+      "seconds": 2.9,
+      "phase": "P6_VERIFICATION",
+      "status": "AWAITING_REVIEW",
+      "message": "Verification: built.\nImage built.\nContainer started.\nContainer passed its health probe.\nTemporary Docker resources removed."
+    },
+    {
+      "decision": "approve",
+      "seconds": 0.0,
+      "phase": "P7_DRIFT",
+      "status": "AWAITING_REVIEW",
+      "message": "Drift detected: 24 difference(s) between class diagram and code.\n- method CollectorWorker.stop (code only, app/service.py:94)\n- method EvaluatorWorker.stop (code only, app/service.py:203)\n- method ProviderAdapter.metricIds (code only, app/models.py:239)\n- method Repository.createUser (code only, app/repository.py:156)\n- method Repository.deleteRule (code only, app/repository.py:371)\n- method Repository.getMeasurement (code only, app/repository.py:252)\n- ... and 18 more\nInfo only: 41 implementation detail(s), e.g. exception classes."
+    }
+  ]
+}

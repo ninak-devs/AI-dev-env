@@ -1,0 +1,136 @@
+{
+  "items": [
+    {
+      "kind": "attribute",
+      "direction": "missing_in_uml",
+      "class_name": "Booking",
+      "member": "room_id",
+      "severity": "info",
+      "location": "app/models.py:74",
+      "detail": "Attribute not in the conceptual diagram (implementation detail)."
+    },
+    {
+      "kind": "attribute",
+      "direction": "missing_in_uml",
+      "class_name": "Booking",
+      "member": "staff_id",
+      "severity": "info",
+      "location": "app/models.py:73",
+      "detail": "Attribute not in the conceptual diagram (implementation detail)."
+    },
+    {
+      "kind": "attribute",
+      "direction": "missing_in_uml",
+      "class_name": "BookingRepository",
+      "member": "adapter",
+      "severity": "info",
+      "location": "app/repository.py:80",
+      "detail": "Attribute not in the conceptual diagram (implementation detail)."
+    },
+    {
+      "kind": "attribute",
+      "direction": "missing_in_uml",
+      "class_name": "BookingService",
+      "member": "MIN_CANCELLATION_NOTICE",
+      "severity": "info",
+      "location": "app/service.py:64",
+      "detail": "Attribute not in the conceptual diagram (implementation detail)."
+    },
+    {
+      "kind": "attribute",
+      "direction": "missing_in_uml",
+      "class_name": "BookingService",
+      "member": "repository",
+      "severity": "info",
+      "location": "app/service.py:69",
+      "detail": "Attribute not in the conceptual diagram (implementation detail)."
+    },
+    {
+      "kind": "attribute",
+      "direction": "missing_in_uml",
+      "class_name": "BookingService",
+      "member": "validator",
+      "severity": "info",
+      "location": "app/service.py:70",
+      "detail": "Attribute not in the conceptual diagram (implementation detail)."
+    },
+    {
+      "kind": "class",
+      "direction": "missing_in_uml",
+      "class_name": "ConflictError",
+      "member": "",
+      "severity": "info",
+      "location": "app/models.py:15",
+      "detail": "Exception class: implementation detail, not modelled."
+    },
+    {
+      "kind": "class",
+      "direction": "missing_in_uml",
+      "class_name": "NotFoundError",
+      "member": "",
+      "severity": "info",
+      "location": "app/models.py:11",
+      "detail": "Exception class: implementation detail, not modelled."
+    },
+    {
+      "kind": "attribute",
+      "direction": "missing_in_uml",
+      "class_name": "RoomService",
+      "member": "repository",
+      "severity": "info",
+      "location": "app/service.py:50",
+      "detail": "Attribute not in the conceptual diagram (implementation detail)."
+    },
+    {
+      "kind": "attribute",
+      "direction": "missing_in_uml",
+      "class_name": "SlotValidator",
+      "member": "MAX_DAYS",
+      "severity": "info",
+      "location": "app/models.py:97",
+      "detail": "Attribute not in the conceptual diagram (implementation detail)."
+    },
+    {
+      "kind": "attribute",
+      "direction": "missing_in_uml",
+      "class_name": "SqliteAdapter",
+      "member": "db_path",
+      "severity": "info",
+      "location": "app/repository.py:38",
+      "detail": "Attribute not in the conceptual diagram (implementation detail)."
+    },
+    {
+      "kind": "attribute",
+      "direction": "missing_in_uml",
+      "class_name": "StaffService",
+      "member": "repository",
+      "severity": "info",
+      "location": "app/service.py:22",
+      "detail": "Attribute not in the conceptual diagram (implementation detail)."
+    },
+    {
+      "kind": "class",
+      "direction": "missing_in_uml",
+      "class_name": "ValidationError",
+      "member": "",
+      "severity": "info",
+      "location": "app/models.py:7",
+      "detail": "Exception class: implementation detail, not modelled."
+    }
+  ],
+  "checked_classes": [
+    "Booking",
+    "BookingRepository",
+    "BookingRequestHandler",
+    "BookingService",
+    "ConflictError",
+    "NotFoundError",
+    "Room",
+    "RoomService",
+    "SlotValidator",
+    "SqliteAdapter",
+    "Staff",
+    "StaffService",
+    "ValidationError"
+  ]
+}

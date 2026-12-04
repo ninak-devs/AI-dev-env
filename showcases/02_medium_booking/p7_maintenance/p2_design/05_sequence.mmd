@@ -1,0 +1,96 @@
+sequenceDiagram
+    actor Staff
+    participant API as JsonApiHandler
+    participant SVC as BookingService
+    participant STF as StaffService
+    participant VAL as SlotValidator
+    participant REPO as BookingRepository
+    participant DB as SqliteAdapter
+
+    Note over Staff,DB: Create booking (POST /bookings; POST /ui/bookings uses the same branches)
+    Staff->>API: POST /bookings {staff_id, room_id, slot_start}
+    API->>SVC: createBooking(staff_id, room_id, slot_start)
+    SVC->>VAL: isFullHour(slot_start)
+    VAL-->>SVC: boolean
+    alt slot_start not on a full hour
+        SVC-->>API: ValidationError
+        API-->>Staff: 400 JSON {error}
+    else full hour
+        SVC->>VAL: isFuture(slot_start) and isWithin30Days(slot_start)
+        VAL-->>SVC: boolean
+        alt outside the allowed window
+            SVC-->>API: ValidationError
+            API-->>Staff: 400 JSON {error}
+        else valid window
+            SVC->>REPO: findStaff(staff_id)
+            REPO->>DB: SELECT id, email FROM staff WHERE id = ?
+            DB-->>REPO: row or none
+            REPO-->>SVC: Staff or none
+            SVC->>REPO: findRoom(room_id)
+            REPO->>DB: SELECT id, name FROM rooms WHERE id = ?
+            DB-->>REPO: row or none
+            REPO-->>SVC: Room or none
+            alt staff or room missing
+                SVC-->>API: NotFoundError
+                API-->>Staff: 404 JSON {error}
+            else both exist
+                SVC->>REPO: insertBooking(staff_id, room_id, slot_start)
+                REPO->>DB: INSERT INTO bookings
+                alt UNIQUE(room_id, slot_start) violated
+                    DB-->>REPO: IntegrityError
+                    REPO-->>SVC: ConflictError
+                    SVC-->>API: ConflictError
+                    API-->>Staff: 409 JSON {error}
+                else insert succeeded
+                    DB-->>REPO: booking row
+                    REPO-->>SVC: Booking
+                    SVC-->>API: Booking
+                    API-->>Staff: 201 JSON {id, staff_id, room_id, slot_start}
+                end
+            end
+        end
+    end
+
+    Note over Staff,DB: Cancel booking with two-hour minimum notice (REQ-4.1)
+    Staff->>API: DELETE /bookings/{id}
+    API->>SVC: cancelBooking(booking_id)
+    SVC->>REPO: getBooking(booking_id)
+    REPO->>DB: SELECT id, room_id, slot_start FROM bookings WHERE id = ?
+    DB-->>REPO: row or none
+    REPO-->>SVC: Booking or none
+    alt booking not found
+        SVC-->>API: NotFoundError
+        API-->>Staff: 404 JSON {error}
+    else booking exists
+        SVC->>SVC: slot_start >= now + 2 hours?
+        alt slot_start < now + 2 hours
+            SVC-->>API: ConflictError
+            API-->>Staff: 409 JSON {error}, booking kept
+        else at least 2 hours notice
+            SVC->>REPO: deleteBooking(booking_id)
+            REPO->>DB: DELETE FROM bookings WHERE id = ?
+            DB-->>REPO: rowcount 1
+            REPO-->>SVC: ok
+            SVC-->>API: ok
+            API-->>Staff: 204 No Content
+        end
+    end
+
+    Note over Staff,DB: Delete staff only when no future bookings (REQ-1.2)
+    Staff->>API: DELETE /staff/{id}
+    API->>STF: deleteStaff(staff_id)
+    STF->>REPO: hasFutureBookings(staff_id, now)
+    REPO->>DB: SELECT 1 FROM bookings WHERE staff_id = ? AND slot_start > ?
+    DB-->>REPO: row or none
+    REPO-->>STF: boolean
+    alt future booking exists
+        STF-->>API: ConflictError
+        API-->>Staff: 409 JSON {error}
+    else no future booking
+        STF->>REPO: deleteStaff(staff_id)
+        REPO->>DB: DELETE FROM staff WHERE id = ?; UPDATE bookings SET staff_id = NULL WHERE staff_id = ?
+        DB-->>REPO: ok
+        REPO-->>STF: ok
+        STF-->>API: ok
+        API-->>Staff: 204 No Content
+    end
