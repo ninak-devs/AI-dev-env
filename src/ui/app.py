@@ -4,6 +4,7 @@ Run with:  streamlit run src/ui/app.py
 """
 from __future__ import annotations
 
+import hashlib
 import json
 from pathlib import Path
 
@@ -55,13 +56,114 @@ def get_llm() -> LLMClient:
     return LLMClient(use_cache=st.session_state.use_cache)
 
 
+def requirements_fingerprint(doc: RequirementsDocument | None) -> str:
+    """Identity of the requirements' content; approval is not content."""
+    if doc is None:
+        return ""
+    payload = doc.model_dump_json(exclude={"is_approved"})
+    return hashlib.sha256(payload.encode("utf-8")).hexdigest()
+
+
+def _set_req_doc(doc: RequirementsDocument | None) -> None:
+    """Replace the requirements and give the edit form fresh widgets.
+
+    Streamlit keeps a widget's value under its key, so without a new key an
+    edit box would keep showing the text of the previous document.
+    """
+    st.session_state.req_doc = doc
+    st.session_state.req_rev = st.session_state.get("req_rev", 0) + 1
+
+
+def _set_design(design: UMLDiagrams | None) -> None:
+    """Store a design together with the requirements it was derived from."""
+    st.session_state.design = design
+    st.session_state.design_req_fp = (
+        requirements_fingerprint(st.session_state.get("req_doc")) if design else ""
+    )
+
+
+def design_is_outdated() -> bool:
+    """True when the requirements changed after the current design was made."""
+    design, doc = st.session_state.get("design"), st.session_state.get("req_doc")
+    known = st.session_state.get("design_req_fp", "")
+    if design is None or doc is None or not known:
+        return False  # no design, or its origin is unknown: nothing to compare
+    return known != requirements_fingerprint(doc)
+
+
+def _lines(text: str) -> list[str]:
+    return [line.strip() for line in (text or "").splitlines() if line.strip()]
+
+
+def _requirements_editor(doc: RequirementsDocument) -> None:
+    """Edit every requirement field; saving a change withdraws approval."""
+    rev = st.session_state.get("req_rev", 0)
+    with st.form(f"req_edit_{rev}"):
+        st.markdown("#### User requirements")
+        urs = st.text_area(
+            "One per line", value="\n".join(doc.user_requirements),
+            key=f"req_{rev}_urs", height=110,
+        )
+        st.markdown("#### System requirements")
+        edited = {}
+        for sr in doc.system_requirements:
+            with st.expander(f"{sr.id} - {sr.title} ({sr.user_requirement_ref})"):
+                edited[sr.id] = (
+                    st.text_input("Title", value=sr.title, key=f"req_{rev}_t_{sr.id}"),
+                    st.text_area("Specification", value=sr.specification,
+                                 key=f"req_{rev}_s_{sr.id}", height=90),
+                    st.text_area("Acceptance criteria, one per line",
+                                 value="\n".join(sr.acceptance_criteria),
+                                 key=f"req_{rev}_a_{sr.id}", height=90),
+                )
+        st.markdown("#### Non-functional requirements")
+        nfrs = {
+            nfr.id: st.text_input(f"{nfr.id} [{nfr.category}]", value=nfr.constraint,
+                                  key=f"req_{rev}_n_{nfr.id}")
+            for nfr in doc.non_functional_requirements
+        }
+        if not doc.non_functional_requirements:
+            st.info("None yet.")
+        saved = st.form_submit_button("Save edits")
+
+    if not saved:
+        return
+    empty = [rid for rid, (title, spec, _) in edited.items() if not title.strip() or not spec.strip()]
+    if empty:
+        st.error("Title and specification must not be empty: " + ", ".join(empty))
+        return
+    new = doc.model_copy(deep=True)
+    new.user_requirements = _lines(urs)
+    for sr in new.system_requirements:
+        title, spec, criteria = edited[sr.id]
+        sr.title, sr.specification = title.strip(), spec.strip()
+        sr.acceptance_criteria = _lines(criteria)
+    for nfr in new.non_functional_requirements:
+        nfr.constraint = nfrs[nfr.id].strip() or nfr.constraint
+    if requirements_fingerprint(new) == requirements_fingerprint(doc):
+        st.info("Nothing changed.")
+        return
+    was_approved = doc.is_approved
+    new.is_approved = False
+    _set_req_doc(new)
+    st.session_state.req_flash = (
+        "Edits saved. The requirements were approved before, so the approval was "
+        "withdrawn: review and approve them again." if was_approved else "Edits saved."
+    )
+    st.rerun()
+
+
 def render_requirements(doc: RequirementsDocument, editable: bool = False) -> None:
-    """Show the structured requirements; optionally edit the specification."""
+    """Show the structured requirements; in the P1 tab, edit every field."""
     st.caption(f"Raw prompt: {doc.raw_prompt}")
 
     open_questions = doc.unanswered_questions()
     if open_questions:
         st.warning(f"{len(open_questions)} clarification question(s) still open.")
+
+    if editable:
+        _requirements_editor(doc)
+        return
 
     st.markdown("#### User requirements")
     if not doc.user_requirements:
@@ -72,15 +174,7 @@ def render_requirements(doc: RequirementsDocument, editable: bool = False) -> No
     st.markdown("#### System requirements")
     for sr in doc.system_requirements:
         with st.expander(f"{sr.id} - {sr.title} ({sr.user_requirement_ref})"):
-            if editable:
-                sr.specification = st.text_area(
-                    "Specification",
-                    value=sr.specification,
-                    key=f"spec_{sr.id}",
-                    height=90,
-                )
-            else:
-                st.write(sr.specification)
+            st.write(sr.specification)
             if sr.acceptance_criteria:
                 st.markdown("**Acceptance criteria**")
                 for criterion in sr.acceptance_criteria:
@@ -254,6 +348,8 @@ def _init_state() -> None:
     st.session_state.setdefault("req_doc", None)
     st.session_state.setdefault("design", None)
     st.session_state.setdefault("pending_load", None)
+    st.session_state.setdefault("req_rev", 0)
+    st.session_state.setdefault("design_req_fp", "")
     st.session_state.setdefault("code", None)
     st.session_state.setdefault("tests", None)
     st.session_state.setdefault("deployment", None)
@@ -270,8 +366,8 @@ def _apply_pending_load() -> None:
         st.sidebar.error(f"Could not load '{name}': {exc}")
         st.session_state.pending_load = None
         return
-    st.session_state.req_doc = req
-    st.session_state.design = design
+    _set_req_doc(req)
+    _set_design(design)  # a saved design is taken to match its saved requirements
     st.session_state.project_name = name
     st.session_state.pending_load = None
 
@@ -292,13 +388,16 @@ def _p1_tab() -> None:
                 return
             try:
                 with st.spinner("Analysing..."):
-                    st.session_state.req_doc = RequirementsAgent(get_llm()).analyze_initial_prompt(prompt)
+                    _set_req_doc(RequirementsAgent(get_llm()).analyze_initial_prompt(prompt))
                 st.rerun()
             except LLMError as exc:
                 st.error(f"LLM error: {exc}")
         return
 
     st.caption(f"Project: {st.session_state.get('project_name', 'new project')}")
+    flash = st.session_state.pop("req_flash", None)
+    if flash:
+        st.info(flash)
 
     open_questions = doc.unanswered_questions()
     if open_questions:
@@ -317,7 +416,7 @@ def _p1_tab() -> None:
             else:
                 try:
                     with st.spinner("Folding answers into the document..."):
-                        st.session_state.req_doc = RequirementsAgent(get_llm()).incorporate_answers(doc, answers)
+                        _set_req_doc(RequirementsAgent(get_llm()).incorporate_answers(doc, answers))
                     st.rerun()
                 except LLMError as exc:
                     st.error(f"LLM error: {exc}")
@@ -331,7 +430,7 @@ def _p1_tab() -> None:
     if st.button("Apply feedback") and feedback.strip():
         try:
             with st.spinner("Refining requirements..."):
-                st.session_state.req_doc = RequirementsAgent(get_llm()).refine_requirements(doc, feedback)
+                _set_req_doc(RequirementsAgent(get_llm()).refine_requirements(doc, feedback))
             st.rerun()
         except LLMError as exc:
             st.error(f"LLM error: {exc}")
@@ -369,11 +468,24 @@ def _p2_tab() -> None:
         if st.button("Generate design", type="primary"):
             try:
                 with st.spinner("Generating seven diagrams... this can take a minute."):
-                    st.session_state.design = DesignAgent(get_llm()).generate_initial_design(doc)
+                    _set_design(DesignAgent(get_llm()).generate_initial_design(doc))
                 st.rerun()
             except LLMError as exc:
                 st.error(f"LLM error: {exc}")
         return
+
+    if design_is_outdated():
+        st.warning(
+            "The requirements changed after this design was made, so it may no "
+            "longer match them. Regenerate it, or apply the change in the P3 tab."
+        )
+        if st.button("Regenerate design from the current requirements"):
+            try:
+                with st.spinner("Generating seven diagrams... this can take a minute."):
+                    _set_design(DesignAgent(get_llm()).generate_initial_design(doc))
+                st.rerun()
+            except LLMError as exc:
+                st.error(f"LLM error: {exc}")
 
     render_design(design)
     st.divider()
@@ -384,9 +496,9 @@ def _apply_design_alternative(change_request: str) -> None:
     """Send an alternative from the design discussion through P3 refinement."""
     try:
         with st.spinner("Applying the alternative across all diagrams..."):
-            st.session_state.design = DesignAgent(get_llm()).refine_design(
+            _set_design(DesignAgent(get_llm()).refine_design(
                 st.session_state.design, st.session_state.req_doc, change_request
-            )
+            ))
     except LLMError as exc:
         st.error(f"LLM error: {exc}")
         return
@@ -401,6 +513,12 @@ def _p3_tab() -> None:
     if design is None:
         st.info("Generate a design in the P2 tab first.")
         return
+    if design_is_outdated():
+        st.warning(
+            "The requirements changed after this design was made. A refinement "
+            "below uses the current requirements and brings the design up to date; "
+            "or regenerate it in the P2 tab."
+        )
 
     st.subheader("Change request")
     feedback = st.text_input(
@@ -410,9 +528,7 @@ def _p3_tab() -> None:
     if st.button("Refine design", disabled=not feedback.strip()):
         try:
             with st.spinner("Refining all diagrams..."):
-                st.session_state.design = DesignAgent(get_llm()).refine_design(
-                    design, doc, feedback
-                )
+                _set_design(DesignAgent(get_llm()).refine_design(design, doc, feedback))
             st.rerun()
         except LLMError as exc:
             st.error(f"LLM error: {exc}")

@@ -332,6 +332,7 @@ P4_P6_APPROVE_DOCKER=1 .venv/bin/python -m pytest -q -rP tests/test_p4_p6_integr
 | `test_p7_maintenance.py` | the full corrective cycle (1.0.0 to 1.0.1), "not reproduced" and "no Docker" gates, API rule overriding the model, commit message |
 | `test_design_qa.py` | P2 design discussion: answers never change the design, invented ids are dropped, follow-up history is capped |
 | `test_inject_bug_check.py` | the injected-bug mutations still apply to the committed showcase code |
+| `test_p1_editing_ui.py` | every requirement field is editable in P1; an edit withdraws approval; a design made from older requirements is flagged; edit boxes reset when the document is replaced |
 
 ### Do the generated tests catch bugs? (C7)
 

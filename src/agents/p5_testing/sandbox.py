@@ -364,9 +364,12 @@ class SandboxRunner:
         command.append(SANDBOX_IMAGE)
 
         # Explicit pytest invocation; disable the cache plugin because the
-        # workspace is read-only and caching would attempt a write.
+        # workspace is read-only and caching would attempt a write. "-c
+        # /dev/null" ignores any config file in the generated code, but it also
+        # makes /dev the rootdir, so node ids came out as "../dev::test_x"
+        # without their file. --rootdir restores "tests/test_x.py::test_x".
         command += ["python", "-m", "pytest", "-q", "--no-header", "-c", "/dev/null",
-                    "-p", "no:cacheprovider"]
+                    "--rootdir", "/workspace", "-p", "no:cacheprovider"]
         if with_coverage:
             command += ["--cov=.", "--cov-branch", "--cov-report=term", "--cov-config=/dev/null"]
 

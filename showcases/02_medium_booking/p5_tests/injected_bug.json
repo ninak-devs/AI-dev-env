@@ -5,24 +5,24 @@
   "description": "The `UNIQUE (room_id, slot_start)` constraint is dropped from the bookings table, so the same room can be booked twice for one slot.",
   "file": "p4_code/app/repository.py",
   "diff": "--- p4_code/app/repository.py (committed)\n+++ p4_code/app/repository.py (bug injected)\n@@ -24,6 +24,5 @@\n     staff_id INTEGER REFERENCES staff(id) ON DELETE SET NULL,\n     room_id INTEGER NOT NULL REFERENCES rooms(id),\n-    slot_start TEXT NOT NULL,\n-    UNIQUE (room_id, slot_start)\n+    slot_start TEXT NOT NULL\n );\n \"\"\"\n",
-  "run_at": "2026-12-05T14:17:23+00:00",
+  "run_at": "2026-12-05T15:03:06+00:00",
   "with_bug": {
     "passed": false,
-    "summary": "5 failed, 68 passed in 46.36s",
+    "summary": "5 failed, 68 passed in 45.00s",
     "failing_tests": [
-      "tests/test_bookings.py::test_double_booking_sequential_conflict - assert 201 == 409",
-      "tests/test_bookings.py::test_double_booking_concurrent_conflict - assert [201, 201] ==...",
+      "tests/test_bookings.py::test_double_booking_sequential_conflict - asse...",
+      "tests/test_bookings.py::test_double_booking_concurrent_conflict - asse...",
       "tests/test_errors.py::test_conflict_error_is_json - assert 201 == 409",
-      "tests/test_persistence.py::test_duplicate_after_restart_still_conflicts - assert 201 == 409",
-      "tests/test_ui_bookings.py::test_ui_booking_conflict_returns_html_409 - assert 303 == 409"
+      "tests/test_persistence.py::test_duplicate_after_restart_still_conflicts",
+      "tests/test_ui_bookings.py::test_ui_booking_conflict_returns_html_409"
     ],
-    "seconds": 46.7
+    "seconds": 47.1
   },
   "after_fix": {
     "passed": true,
-    "summary": "73 passed in 46.12s",
+    "summary": "73 passed in 45.80s",
     "coverage_percent": 92.0,
-    "seconds": 48.2
+    "seconds": 48.1
   },
   "bug_caught": true,
   "fix_verified": true

@@ -162,11 +162,11 @@ def new_test_failures(
 ) -> List[str]:
     """pytest failure lines that belong to the newly written tests.
 
-    Matched by file path or by test function name. The name is needed because
-    pytest inside the sandbox reports node ids relative to its rootdir (seen in
-    the first live run: ``FAILED ../dev::test_list_warns_about_overdue_tasks``),
-    so the path does not always appear. Names that also exist in the old suite
-    are ambiguous and only match together with the path.
+    Matched by file path or by test function name. The sandbox now reports full
+    node ids (``tests/test_x.py::test_y``), but runs before that fix reported
+    them relative to /dev (``FAILED ../dev::test_list_warns_about_overdue_tasks``),
+    so the name match is kept for those logs. Names that also exist in the old
+    suite are ambiguous and only match together with the path.
     """
     names = _test_function_names(new_tests) - _test_function_names(old_tests or {})
     patterns = [*new_tests] + [f"::{name}" for name in names]

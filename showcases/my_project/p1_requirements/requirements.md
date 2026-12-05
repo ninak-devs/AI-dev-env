@@ -242,4 +242,4 @@ Acceptance criteria:
 - **Q5** [Privacy] May saved locations, trip plans or todo texts be transmitted to any external service, and if so which data and for what purpose?
   - Answer: _unanswered_
 
-_Status: approved; ambiguous: False_
+_Status: approved; ambiguous: True_

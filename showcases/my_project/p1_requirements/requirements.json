@@ -1,6 +1,6 @@
 {
   "raw_prompt": "I want to build an app, that helps me plan my exchange semester. It should have an todo list where the user can write what you need to do, then there should be a function where you can select any country and then you see a map of that country and there you can select and save locations you want to go and then you can plan day and weekend trips from there",
-  "is_ambiguous": false,
+  "is_ambiguous": true,
   "clarification_questions": [
     {
       "id": "Q1",
