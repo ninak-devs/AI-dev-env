@@ -1,16 +1,22 @@
-# Restore a showcase to its committed state between demo runs.
-#
-# The P7 demo edits code by hand and the maintenance cycle writes new
-# artefacts, so run this before each rehearsal and between demo parts:
+# Restore a showcase between demo runs.
 #
 #   powershell -ExecutionPolicy Bypass -File scripts\demo_reset.ps1
-#   powershell -ExecutionPolicy Bypass -File scripts\demo_reset.ps1 02_medium_booking
+#       showcase 1 back to its committed state (after the demo)
+#   powershell -ExecutionPolicy Bypass -File scripts\demo_reset.ps1 -Before
+#       showcase 1 rewound to just before its committed maintenance change,
+#       so the live demo can replay that change (red -> green) (before the demo)
+#   ... demo_reset.ps1 02_medium_booking [-Before]
 #
-# Only the chosen showcase folder is touched. Untracked files in it (generated
-# during the demo) are listed and then deleted. .llm_cache/ is NOT cleared, so
-# a rehearsed demo stays free and fast.
+# Only the chosen showcase folder is touched. Files generated during the demo
+# (untracked) are listed and then deleted. Nothing is committed, and
+# .llm_cache/ is NOT cleared, so a rehearsed demo stays free and fast.
+# A rewind only changes the working tree: run this script without -Before
+# afterwards, and never commit while the showcase is rewound.
 
-param([string]$Showcase = "01_small_task_tracker")
+param(
+    [string]$Showcase = "01_small_task_tracker",
+    [switch]$Before
+)
 
 $ErrorActionPreference = "Stop"
 Set-Location (Split-Path -Parent $PSScriptRoot)
@@ -18,6 +24,7 @@ Set-Location (Split-Path -Parent $PSScriptRoot)
 $path = "showcases/$Showcase"
 if (-not (Test-Path $path)) { throw "No such showcase: $path" }
 
+# 1. Back to the committed state (also undoes an earlier rewind).
 git restore --source=HEAD --staged --worktree -- $path
 $untracked = git clean -nd -- $path
 if ($untracked) {
@@ -25,7 +32,19 @@ if ($untracked) {
     $untracked | ForEach-Object { Write-Host "  $_" }
     git clean -fd -- $path | Out-Null
 }
-Write-Host "$path restored to the committed state."
+
+if ($Before) {
+    # 2. The commit that added this showcase's maintenance history.
+    $marker = "$path/p7_maintenance/maintenance.json"
+    $added = git log --diff-filter=A --format=%h -1 -- $marker
+    if (-not $added) { throw "$Showcase has no committed maintenance change to rewind." }
+    # Worktree only (no-overlay): files that did not exist yet are removed.
+    git restore --source="$added^" --worktree -- $path
+    Write-Host "$path rewound to the state before $added (its maintenance change)."
+    Write-Host "Run the demo, then: scripts\demo_reset.ps1 $Showcase"
+} else {
+    Write-Host "$path restored to the committed state."
+}
 
 # Pre-flight for the next run.
 docker info --format "{{.ServerVersion}}" 2>$null | Out-Null

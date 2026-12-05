@@ -4,8 +4,19 @@ Beide Abläufe wurden am 2026-12-01 auf einer Kopie von Showcase 1 mit DeepSeek 
 geprüft. Die LLM-Antworten liegen danach in `.llm_cache/` (lokal, nicht im Repo). Mit **exakt**
 denselben Eingaben laufen sie in der Demo sofort und ohne Kosten.
 
-Vorbereitung: Docker Desktop starten, `.venv/bin/python -m streamlit run src/ui/app.py`,
-Sidebar "Use LLM Cache" an, Showcase `01_small_task_tracker` laden, Tab **Pipeline**.
+**Stand seit 2026-12-05:** Die Wartungsänderung CR-1 (Overdue warning) ist im Repo committet
+(Showcase 1 = Version 1.1.0). Für die Demo wird Showcase 1 deshalb **vor** jedem Teil auf den
+Stand davor (1.0.0) zurückgesetzt und danach wiederhergestellt (Option A, siehe
+`scripts/demo_reset.ps1`). Teil 2 wurde am 2026-12-05 auf diesem Laptop aus dem Cache
+nachgespielt: alle Schritte in ca. 18 s, ohne LLM-Kosten.
+
+Vorbereitung:
+
+1. Docker Desktop starten.
+2. `powershell -ExecutionPolicy Bypass -File scripts\demo_reset.ps1 -Before`
+   (Showcase 1 auf 1.0.0 zurücksetzen; **vor** dem Laden in der UI).
+3. `.venv\Scripts\python.exe -m streamlit run src/ui/app.py`, Sidebar "Use LLM Cache" an,
+   Showcase `01_small_task_tracker` laden, Tab **Pipeline**.
 
 ## Teil 1: Drift-Erkennung (ca. 2 Min.)
 
@@ -15,8 +26,9 @@ Sidebar "Use LLM Cache" an, Showcase `01_small_task_tracker` laden, Tab **Pipeli
 3. **Reload code from disk**: 3 Abweichungen mit Datei und Zeile.
 4. **Update code from diagram**: DeepSeek benennt zurück, `TaskService` bleibt.
 5. **Update diagram from code**: `TaskService` kommt ins Klassendiagramm, kein Drift mehr.
-6. Achtung: Danach `git checkout showcases/01_small_task_tracker` ausführen, damit der Showcase
-   für Teil 2 wieder im Ausgangszustand ist.
+6. Achtung: Danach `scripts\demo_reset.ps1 -Before` ausführen (**nicht** `git checkout`, das
+   stellt inzwischen 1.1.0 her und Teil 2 hätte keine roten Tests), dann **Start a new pipeline
+   run** und Showcase 1 neu laden.
 
 ## Teil 2: Wartungsablauf, additive (ca. 3 Min.)
 
@@ -29,11 +41,12 @@ Overdue warning: tasks already have a due date. When the user runs `list` or `se
 
 3. Fünfmal **Approve & continue** und jeweils kurz zeigen:
    Reproduce (Analyse) → Failing test (**8 rote Tests**) → Fix (**grün**, nur `app/cli.py`) →
-   Classify (**additive, minor, 1.0.0 → 1.1.0**) → Align (neues `REQ-6.1`, Diagramme).
+   Classify (**additive, minor, 1.0.0 → 1.1.0**) → Align (neue `REQ-1.6` und `REQ-3.5`, Diagramme).
 4. Im Viewer "Maintenance" die fertige **Commit-Nachricht** zeigen. Danach Container-Verifikation
    und Drift-Check freigeben.
-5. Nach der Demo die erzeugten Dateien im Showcase prüfen und selbst committen
-   (oder mit `git checkout` / `git clean` verwerfen).
+5. Nach der Demo: `scripts\demo_reset.ps1` (ohne `-Before`) stellt den committeten Stand 1.1.0
+   wieder her. **Nichts committen**, solange Showcase 1 zurückgesetzt ist: CR-1 ist bereits im
+   Repo (`showcases/01_small_task_tracker/p7_maintenance/`).
 
 ## Fall a (corrective) als automatischer Test
 

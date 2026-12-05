@@ -230,6 +230,9 @@ the sandbox from wheels downloaded on the host:
 
 Between demo runs, `scripts\demo_reset.ps1 [showcase]` restores a showcase to
 its committed state and checks that Docker and the sandbox image are ready.
+With `-Before` it rewinds the showcase to just before its committed maintenance
+change, so the live demo can replay that change from red to green (see
+`docs/demo_p7.md`); run it again without `-Before` afterwards.
 
 ---
 
