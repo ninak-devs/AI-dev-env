@@ -1,0 +1,27 @@
+{
+  "showcase": "03_large_alerting",
+  "bug_id": "BUG-1",
+  "requirement": "REQ-2.3 Rule evaluation semantics (trigger on a false-to-true transition)",
+  "description": "The `Armed` guard in `Evaluator.evaluateRules` is removed, so an already triggered rule fires a new alert on every measurement.",
+  "file": "p4_code/app/service.py",
+  "diff": "--- p4_code/app/service.py (committed)\n+++ p4_code/app/service.py (bug injected)\n@@ -252,6 +252,4 @@\n             return\n         for rule in self.repository.listRulesForMetric(measurement.metricId):\n-            if rule.state is not RuleState.Armed:\n-                continue\n             self._attachBaseline(rule, measurement)\n             if not self.ruleEngine.evaluate(rule, measurement):\n",
+  "run_at": "2026-12-05T14:18:33+00:00",
+  "with_bug": {
+    "passed": false,
+    "summary": "3 failed, 53 passed in 31.13s",
+    "failing_tests": [
+      "tests/test_service.py::test_evaluator_threshold_crossing - AssertionError: assert 2 == 1",
+      "tests/test_service.py::test_evaluator_percent_change - AssertionError: assert 2 == 1",
+      "tests/test_service.py::test_evaluator_idempotent - AssertionError: assert 2 == 1"
+    ],
+    "seconds": 32.1
+  },
+  "after_fix": {
+    "passed": true,
+    "summary": "56 passed in 36.03s",
+    "coverage_percent": 83.0,
+    "seconds": 37.2
+  },
+  "bug_caught": true,
+  "fix_verified": true
+}

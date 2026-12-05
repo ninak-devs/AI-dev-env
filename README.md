@@ -327,6 +327,35 @@ P4_P6_APPROVE_DOCKER=1 .venv/bin/python -m pytest -q -rP tests/test_p4_p6_integr
 | `test_pipeline_ui.py` | the pipeline view drives the graph (AppTest), pipeline is the first tab |
 | `test_p7_drift.py` | drift in both directions, exceptions as info, `align_uml` round trip, the UI demo scenario |
 | `test_p7_maintenance.py` | the full corrective cycle (1.0.0 to 1.0.1), "not reproduced" and "no Docker" gates, API rule overriding the model, commit message |
+| `test_design_qa.py` | P2 design discussion: answers never change the design, invented ids are dropped, follow-up history is capped |
+| `test_inject_bug_check.py` | the injected-bug mutations still apply to the committed showcase code |
+
+### Do the generated tests catch bugs? (C7)
+
+`scripts/inject_bug_check.py` injects one bug per showcase, each violating a
+specific requirement, into an in-memory copy of the committed code (no file in
+`p4_code/` is modified). It then runs the showcase's own generated suite in the
+P5 sandbox, first against the buggy copy and then against the original code.
+No LLM is involved, so the run is free and reproducible (needs Docker):
+
+```bash
+.venv/bin/python scripts/inject_bug_check.py            # all showcases, ~3 minutes
+.venv/bin/python scripts/inject_bug_check.py 01_small_task_tracker   # ~5 seconds, good for the demo
+```
+
+| Showcase | Injected bug | Requirement | With bug | After fix |
+| :--- | :--- | :--- | :--- | :--- |
+| `01_small_task_tracker` | `markDone()` leaves the task open | REQ-1.4 | 4 failed, 54 passed | 58 passed |
+| `02_medium_booking` | `UNIQUE (room_id, slot_start)` dropped | REQ-3.2 | 5 failed, 68 passed | 73 passed |
+| `03_large_alerting` | `Armed` guard removed, rule re-fires | REQ-2.3 | 3 failed, 53 passed | 56 passed |
+
+The evidence, including the diff and the names of the failing tests, is in
+`showcases/<name>/p5_tests/injected_bug.md` (and `.json`).
+
+A finding from choosing the bugs: making the task-tracker search case-sensitive
+is *not* a useful mutation, because SQLite's `LIKE` is already case-insensitive
+for ASCII, so the bug cannot change behaviour. A mutation is only evidence if
+it breaks a requirement.
 
 ---
 
