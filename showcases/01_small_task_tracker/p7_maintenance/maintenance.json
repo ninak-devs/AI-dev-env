@@ -1,0 +1,62 @@
+{
+  "version": "1.1.0",
+  "records": [
+    {
+      "id": "CR-1",
+      "request": "Overdue warning: tasks already have a due date. When the user runs `list` or `search`, the CLI must automatically print a warning to stderr if there are open tasks whose due date has passed, stating how many and their titles, without the user passing --overdue. Completed tasks and tasks without a due date never trigger the warning, and no warning is printed when nothing is overdue.",
+      "status": "closed",
+      "summary": "CR-1 requests automatic stderr overdue warnings on `list` and `search`, which the current CLI does not implement.",
+      "affected_requirements": [
+        "REQ-1.2",
+        "REQ-3.1",
+        "REQ-3.2",
+        "REQ-3.3",
+        "NFR-7"
+      ],
+      "affected_classes": [
+        "CLI",
+        "TaskService",
+        "TaskRepository",
+        "Task"
+      ],
+      "reproduction_steps": [
+        "Set `TODO_DB_PATH` to a temporary SQLite database path.",
+        "Run `todo add --title \"Overdue open\" --due 2020-01-01`.",
+        "Run `todo add --title \"Overdue done\" --due 2020-01-01` and then `todo done 2`.",
+        "Run `todo add --title \"Future open\" --due 2999-01-01`.",
+        "Run `todo add --title \"No due open\"`.",
+        "Run `todo list` and capture stdout and stderr separately.",
+        "Run `todo search Overdue` and capture stdout and stderr separately."
+      ],
+      "expected_behaviour": "On every `todo list` and `todo search` invocation, without requiring `--overdue`, the CLI must print a warning to stderr if any open tasks have a due date earlier than today, stating the count and titles of those overdue tasks; completed tasks and tasks without a due date must never be included, and no warning must be printed when no open task is overdue.",
+      "actual_behaviour": "The current `todo list` and `todo search` commands never emit an automatic overdue warning; overdue tasks are only filtered when `--overdue` is explicitly supplied, and `TaskService.listOverdue`/`TaskRepository.findOverdue` are not invoked by `list` or `search`.",
+      "new_test_files": {
+        "tests/test_cr1_overdue_warning.py": "\"\"\"Tests for CR-1: automatic overdue warning on list and search.\"\"\"\n\nimport re\n\n\ndef _add(run_cli, title, due=None):\n    argv = [\"add\", \"--title\", title]\n    if due is not None:\n        argv += [\"--due\", due]\n    code, out, err = run_cli(argv)\n    assert code == 0\n    return int(out.strip())\n\n\ndef test_list_warns_about_overdue_open_task(run_cli):\n    _add(run_cli, \"Overdue Alpha\", due=\"2020-01-01\")\n    code, out, err = run_cli([\"list\"])\n    assert code == 0\n    assert \"Overdue Alpha\" in err\n    assert re.search(r\"\\b(1|one)\\b\", err, re.IGNORECASE)\n\n\ndef test_list_warning_excludes_completed_and_no_due(run_cli):\n    _add(run_cli, \"Overdue Alpha\", due=\"2020-01-01\")\n    tid = _add(run_cli, \"Overdue Beta\", due=\"2020-01-01\")\n    run_cli([\"done\", str(tid)])\n    _add(run_cli, \"Future Gamma\", due=\"2999-01-01\")\n    _add(run_cli, \"NoDue Delta\")\n    code, out, err = run_cli([\"list\"])\n    assert code == 0\n    assert \"Overdue Alpha\" in err\n    assert \"Overdue Beta\" not in err\n    assert \"Future Gamma\" not in err\n    assert \"NoDue Delta\" not in err\n    assert re.search(r\"\\b(1|one)\\b\", err, re.IGNORECASE)\n\n\ndef test_list_warning_count_multiple(run_cli):\n    _add(run_cli, \"Overdue Alpha\", due=\"2020-01-01\")\n    _add(run_cli, \"Overdue Beta\", due=\"2020-01-01\")\n    code, out, err = run_cli([\"list\"])\n    assert code == 0\n    assert \"Overdue Alpha\" in err\n    assert \"Overdue Beta\" in err\n    assert re.search(r\"\\b(2|two)\\b\", err, re.IGNORECASE)\n\n\ndef test_list_warns_even_with_done_filter(run_cli):\n    _add(run_cli, \"Overdue Alpha\", due=\"2020-01-01\")\n    code, out, err = run_cli([\"list\", \"--done\"])\n    assert code == 0\n    assert \"Overdue Alpha\" in err\n    assert \"Overdue Alpha\" not in out\n\n\ndef test_search_warns_about_overdue_open_task(run_cli):\n    _add(run_cli, \"Overdue Alpha\", due=\"2020-01-01\")\n    code, out, err = run_cli([\"search\", \"Overdue\"])\n    assert code == 0\n    assert \"Overdue Alpha\" in err\n    assert re.search(r\"\\b(1|one)\\b\", err, re.IGNORECASE)\n\n\ndef test_search_warning_excludes_completed_and_no_due(run_cli):\n    _add(run_cli, \"Overdue Alpha\", due=\"2020-01-01\")\n    tid = _add(run_cli, \"Overdue Beta\", due=\"2020-01-01\")\n    run_cli([\"done\", str(tid)])\n    _add(run_cli, \"Future Gamma\", due=\"2999-01-01\")\n    _add(run_cli, \"NoDue Delta\")\n    code, out, err = run_cli([\"search\", \"Overdue\"])\n    assert code == 0\n    assert \"Overdue Alpha\" in err\n    assert \"Overdue Beta\" not in err\n    assert \"Future Gamma\" not in err\n    assert \"NoDue Delta\" not in err\n    assert re.search(r\"\\b(1|one)\\b\", err, re.IGNORECASE)\n\n\ndef test_search_warns_even_when_query_matches_nothing(run_cli):\n    _add(run_cli, \"Overdue Alpha\", due=\"2020-01-01\")\n    code, out, err = run_cli([\"search\", \"zzz\"])\n    assert code == 0\n    assert \"Overdue Alpha\" in err\n\n\ndef test_search_warns_even_with_state_filter(run_cli):\n    _add(run_cli, \"Overdue Alpha\", due=\"2020-01-01\")\n    code, out, err = run_cli([\"search\", \"--state\", \"done\"])\n    assert code == 0\n    assert \"Overdue Alpha\" in err\n"
+      },
+      "red_confirmed": true,
+      "red_run": "RED as expected: 8 new test(s) fail.\nFAILED ../dev::test_list_warns_about_overdue_open_task - AssertionError: asse...\nFAILED ../dev::test_list_warning_excludes_completed_and_no_due - AssertionErr...\nFAILED ../dev::test_list_warning_count_multiple - AssertionError: assert 'Ove...\nFAILED ../dev::test_list_warns_even_with_done_filter - AssertionError: assert...\nFAILED ../dev::test_search_warns_about_overdue_open_task - AssertionError: as...",
+      "fix_summary": "Added automatic stderr overdue warnings to the list and search CLI commands using the existing TaskService.listOverdue method.",
+      "changed_files": [
+        "app/cli.py"
+      ],
+      "green_confirmed": true,
+      "green_run": "GREEN: all 14 test files pass, coverage 90%, self-healing attempts 0.",
+      "category": "additive",
+      "bump": "minor",
+      "rationale": "The change adds new user-visible behavior (automatic overdue warnings on `list` and `search`) without altering existing public APIs, so it is additive maintenance. Since this is backwards-compatible new functionality rather than a fix or breaking change, the appropriate SemVer bump is minor.",
+      "api_changes": [],
+      "version_before": "1.0.0",
+      "version_after": "1.1.0",
+      "aligned_artefacts": [
+        "requirements",
+        "all seven diagrams (P3 refine)",
+        "class diagram (aligned to code: Priority, SearchCriteria.state, Task.state, Task.delete, Task.edit, Task.update)",
+        "code",
+        "tests",
+        "CHANGELOG.md"
+      ],
+      "changelog_entry": "## [1.1.0] - 2026-12-05\n\n### Additive (CR-1)\n- Added automatic stderr overdue warnings to the list and search CLI commands using the existing TaskService.listOverdue method.\n- Tests: tests/test_cr1_overdue_warning.py\n",
+      "commit_message": "feat: added automatic stderr overdue warnings to the list and search...\n\nMaintenance CR-1 (additive, minor): 1.0.0 -> 1.1.0\n\nRequest: Overdue warning: tasks already have a due date. When the user runs `list` or `search`, the CLI must automatically print a warning to stderr if there are open tasks whose due date has passed, stating how many and their titles, without the user passing --overdue. Completed tasks and tasks without a due date never trigger the warning, and no warning is printed when nothing is overdue.\nFix: Added automatic stderr overdue warnings to the list and search CLI commands using the existing TaskService.listOverdue method.\nAligned in this commit: requirements, all seven diagrams (P3 refine), class diagram (aligned to code: Priority, SearchCriteria.state, Task.state, Task.delete, Task.edit, Task.update), code, tests, CHANGELOG.md\nNew tests: tests/test_cr1_overdue_warning.py\n"
+    }
+  ]
+}

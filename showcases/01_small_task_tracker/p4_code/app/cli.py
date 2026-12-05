@@ -87,6 +87,16 @@ def _print_tasks(tasks, empty_message: str) -> None:
         print(f"{task.id}\t{task.status.value}\t{task.title}\t[{tags}]")
 
 
+def _warn_overdue(service: TaskService) -> None:
+    overdue = service.listOverdue()
+    if not overdue:
+        return
+    count = len(overdue)
+    noun = "task" if count == 1 else "tasks"
+    titles = ", ".join(task.title for task in overdue)
+    print(f"Warning: {count} overdue {noun}: {titles}", file=sys.stderr)
+
+
 def dispatch(args: argparse.Namespace, service: TaskService) -> int:
     if args.command == "add":
         task = service.createTask(
@@ -105,6 +115,7 @@ def dispatch(args: argparse.Namespace, service: TaskService) -> int:
         if args.overdue:
             criteria.overdueOnly = True
         _print_tasks(service.listTasks(criteria), "No tasks found.")
+        _warn_overdue(service)
         return EXIT_OK
 
     if args.command == "update":
@@ -142,6 +153,7 @@ def dispatch(args: argparse.Namespace, service: TaskService) -> int:
             tags=list(args.tags),
         )
         _print_tasks(service.search(criteria), "No matching tasks found.")
+        _warn_overdue(service)
         return EXIT_OK
 
     raise ValidationError(f"unknown command {args.command!r}")

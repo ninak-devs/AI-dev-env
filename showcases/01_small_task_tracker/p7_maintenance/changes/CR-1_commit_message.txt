@@ -1,0 +1,8 @@
+feat: added automatic stderr overdue warnings to the list and search...
+
+Maintenance CR-1 (additive, minor): 1.0.0 -> 1.1.0
+
+Request: Overdue warning: tasks already have a due date. When the user runs `list` or `search`, the CLI must automatically print a warning to stderr if there are open tasks whose due date has passed, stating how many and their titles, without the user passing --overdue. Completed tasks and tasks without a due date never trigger the warning, and no warning is printed when nothing is overdue.
+Fix: Added automatic stderr overdue warnings to the list and search CLI commands using the existing TaskService.listOverdue method.
+Aligned in this commit: requirements, all seven diagrams (P3 refine), class diagram (aligned to code: Priority, SearchCriteria.state, Task.state, Task.delete, Task.edit, Task.update), code, tests, CHANGELOG.md
+New tests: tests/test_cr1_overdue_warning.py

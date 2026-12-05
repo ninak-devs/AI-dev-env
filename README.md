@@ -345,7 +345,7 @@ No LLM is involved, so the run is free and reproducible (needs Docker):
 
 | Showcase | Injected bug | Requirement | With bug | After fix |
 | :--- | :--- | :--- | :--- | :--- |
-| `01_small_task_tracker` | `markDone()` leaves the task open | REQ-1.4 | 4 failed, 54 passed | 58 passed |
+| `01_small_task_tracker` | `markDone()` leaves the task open | REQ-1.4 | 6 failed, 60 passed | 66 passed |
 | `02_medium_booking` | `UNIQUE (room_id, slot_start)` dropped | REQ-3.2 | 5 failed, 68 passed | 73 passed |
 | `03_large_alerting` | `Armed` guard removed, rule re-fires | REQ-2.3 | 3 failed, 53 passed | 56 passed |
 

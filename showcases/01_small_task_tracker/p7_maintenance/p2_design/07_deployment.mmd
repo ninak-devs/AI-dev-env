@@ -1,0 +1,13 @@
+flowchart TB
+  subgraph Laptop["<<device>>\nUser Laptop (Linux / macOS / Windows)"]
+    subgraph Shell["<<executionEnvironment>>\nUser Shell (TTY)"]
+      ART1["<<artifact>>\ntodo-cli executable"]
+    end
+    subgraph FS["<<executionEnvironment>>\nLocal File System (POSIX mode 0600)"]
+      ART2["<<artifact>>\ntodo.db (SQLite database file, incl. due_date column)"]
+    end
+  end
+  NET["<<device>>\nNo Remote Node\n(no server, no cloud, no AI service, no scheduler)"]
+  Shell -->|"CLI invocation: argv, stdout, stderr (incl. overdue warning), exit code (no PII leaves the device)"| ART1
+  ART1 -->|"SQLite file I/O: parameterised SQL rows (title, tags, state, due_date, created_at, completed_at)"| ART2
+  ART1 -.->|"none: no protocol, no data crosses the device boundary"| NET

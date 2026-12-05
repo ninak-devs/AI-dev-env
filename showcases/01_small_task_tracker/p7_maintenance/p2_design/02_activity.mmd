@@ -1,0 +1,43 @@
+flowchart TD
+  subgraph UserLane["User"]
+    S([Start]) --> C1["Enter subcommand and options\n(add | list | update | done | reopen | delete | search)"]
+    C1 --> C2["Submit command"]
+  end
+  subgraph SystemLane["CLI / System"]
+    C2 --> V1{"Input valid?\n(title 1-200 chars, each tag 1-50 chars,\nid numeric, due date YYYY-MM-DD or absent,\n--due not combined with --clear-due)"}
+    V1 -->|no| ERR["Print single-line error to stderr\nnaming the offending argument"]
+    ERR --> E2([End: exit code 2, database unchanged])
+    V1 -->|yes| NEED{"Operation needs an existing id?\n(update | done | reopen | delete)"}
+    NEED -->|yes| D1{"Task id exists?"}
+    D1 -->|no| ERR2["Print 'task <id> not found' to stderr"]
+    ERR2 --> E3([End: exit code 2, database unchanged])
+    D1 -->|yes| OP{"Which operation?"}
+    NEED -->|no| OP
+    OP -->|"add / update / done / reopen / delete"| W["Execute parameterised SQL write\n(due_date stored as YYYY-MM-DD or NULL)"]
+    OP -->|"list / search"| Q["Build parameterised query\ntitle substring AND every --tag AND optional --state"]
+    OV["Build parameterised overdue query\ndue_date IS NOT NULL AND due_date < today AND state = 'open'"]
+  end
+  subgraph DBLane["SQLite Database"]
+    W --> DBW[("Insert / update / delete row")]
+    Q --> DBR[("Read matching rows")]
+    OV --> DBO[("Read overdue rows")]
+  end
+  DBW --> SFW{"Storage error?"}
+  SFW -->|yes| ERR3["Print single-line error to stderr\nnaming the database path and the reason"]
+  ERR3 --> E8([End: exit code 3, no overdue warning])
+  SFW -->|no| OK["Print result line(s) to stdout\n(id, state, title, tags, due date)"]
+  DBR --> SFR{"Storage error?"}
+  SFR -->|yes| ERR3
+  SFR -->|no| R1{"Any rows matched?"}
+  R1 -->|no| NF["Print 'No tasks found.' (list)\nor 'No matching tasks found.' (search) to stdout"]
+  R1 -->|yes| OK
+  NF --> WARN{"Command is list or search?"}
+  OK --> WARN
+  WARN -->|no| E5([End: exit code 0])
+  WARN -->|yes| OV
+  DBO --> OVE{"Overdue read succeeded?"}
+  OVE -->|no| ERR3
+  OVE -->|yes| OVQ{"Overdue set non-empty?"}
+  OVQ -->|no| E6([End: exit code 0, stderr empty])
+  OVQ -->|yes| OVL["Print exactly one line to stderr:\nWarning: N overdue task(s): title1; title2; ...\nordered by due_date, then created_at"]
+  OVL --> E7([End: exit code 0])

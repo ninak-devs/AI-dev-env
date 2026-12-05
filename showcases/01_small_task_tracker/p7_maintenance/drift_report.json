@@ -1,0 +1,106 @@
+{
+  "items": [
+    {
+      "kind": "class",
+      "direction": "missing_in_uml",
+      "class_name": "NotFoundError",
+      "member": "",
+      "severity": "info",
+      "location": "app/service.py:25",
+      "detail": "Exception class: implementation detail, not modelled."
+    },
+    {
+      "kind": "attribute",
+      "direction": "missing_in_uml",
+      "class_name": "SearchCriteria",
+      "member": "overdueOnly",
+      "severity": "info",
+      "location": "app/models.py:166",
+      "detail": "Attribute not in the conceptual diagram (implementation detail)."
+    },
+    {
+      "kind": "attribute",
+      "direction": "missing_in_uml",
+      "class_name": "SearchCriteria",
+      "member": "priority",
+      "severity": "info",
+      "location": "app/models.py:164",
+      "detail": "Attribute not in the conceptual diagram (implementation detail)."
+    },
+    {
+      "kind": "attribute",
+      "direction": "missing_in_uml",
+      "class_name": "SearchCriteria",
+      "member": "status",
+      "severity": "info",
+      "location": "app/models.py:165",
+      "detail": "Attribute not in the conceptual diagram (implementation detail)."
+    },
+    {
+      "kind": "class",
+      "direction": "missing_in_uml",
+      "class_name": "StorageError",
+      "member": "",
+      "severity": "info",
+      "location": "app/repository.py:35",
+      "detail": "Exception class: implementation detail, not modelled."
+    },
+    {
+      "kind": "attribute",
+      "direction": "missing_in_uml",
+      "class_name": "Task",
+      "member": "priority",
+      "severity": "info",
+      "location": "app/models.py:99",
+      "detail": "Attribute not in the conceptual diagram (implementation detail)."
+    },
+    {
+      "kind": "attribute",
+      "direction": "missing_in_uml",
+      "class_name": "Task",
+      "member": "status",
+      "severity": "info",
+      "location": "app/models.py:100",
+      "detail": "Attribute not in the conceptual diagram (implementation detail)."
+    },
+    {
+      "kind": "attribute",
+      "direction": "missing_in_uml",
+      "class_name": "Task",
+      "member": "tags",
+      "severity": "info",
+      "location": "app/models.py:103",
+      "detail": "Attribute not in the conceptual diagram (implementation detail)."
+    },
+    {
+      "kind": "attribute",
+      "direction": "missing_in_uml",
+      "class_name": "TaskRepository",
+      "member": "db_path",
+      "severity": "info",
+      "location": "app/repository.py:41",
+      "detail": "Attribute not in the conceptual diagram (implementation detail)."
+    },
+    {
+      "kind": "class",
+      "direction": "missing_in_uml",
+      "class_name": "ValidationError",
+      "member": "",
+      "severity": "info",
+      "location": "app/service.py:21",
+      "detail": "Exception class: implementation detail, not modelled."
+    }
+  ],
+  "checked_classes": [
+    "NotFoundError",
+    "Priority",
+    "SearchCriteria",
+    "StorageError",
+    "Tag",
+    "Task",
+    "TaskRepository",
+    "TaskService",
+    "TaskStatus",
+    "ValidationError"
+  ]
+}

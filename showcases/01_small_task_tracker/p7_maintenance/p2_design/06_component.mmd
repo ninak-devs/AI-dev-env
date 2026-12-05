@@ -1,0 +1,21 @@
+flowchart LR
+  User(["User"])
+  subgraph App["<<component>>\nTodoCLI Application"]
+    CP["<<component>>\nCommandParser"]
+    VAL["<<component>>\nInputValidator"]
+    SVC["<<component>>\nTaskService"]
+    REPO["<<component>>\nTaskRepository"]
+    FMT["<<component>>\nOutputFormatter"]
+    SCH["<<component>>\nSchemaInitializer"]
+  end
+  ADP["<<component>>\nSQLiteAdapter"]
+  DB[("todo.db\nSQLite file, mode 0600")]
+  User -->|"argv, exit code"| CP
+  CP -.->|"<<use>>"| VAL
+  CP -.->|"<<use>>"| SVC
+  CP -.->|"<<use>>"| FMT
+  SVC -.->|"<<use>>"| REPO
+  REPO -.->|"<<use>>"| ADP
+  SCH -.->|"<<use>>"| ADP
+  ADP -->|"parameterised SQL statements (incl. due_date, overdue predicate)"| DB
+  FMT -->|"stdout task lines; stderr overdue warning line"| User

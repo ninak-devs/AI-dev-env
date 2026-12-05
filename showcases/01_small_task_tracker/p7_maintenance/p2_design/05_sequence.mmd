@@ -1,0 +1,95 @@
+sequenceDiagram
+  actor User
+  participant CLI as CommandParser
+  participant Val as InputValidator
+  participant Svc as TaskService
+  participant Repo as TaskRepository
+  participant DB as SQLiteDatabase
+
+  Note over User,DB: Flow 1 - create a task (validation strictly before persistence)
+  User->>CLI: todo add --title "Buy milk" --tags shopping,home --due 2030-01-31
+  CLI->>Val: validate(title, tags, dueDate)
+  alt title empty or >200 chars, tag >50 chars, or dueDate not a real YYYY-MM-DD
+    Val-->>CLI: ValidationError
+    CLI-->>User: stderr single-line error naming the argument, exit code 2
+  else input valid
+    Val-->>CLI: ok
+    CLI->>Svc: createTask(title, tags, dueDate)
+    Svc->>Repo: insert(Task)
+    Repo->>DB: INSERT (parameterised, due_date as YYYY-MM-DD text or NULL)
+    DB-->>Repo: newId
+    Repo-->>Svc: Task(id, state=open, dueDate)
+    Svc-->>CLI: Task
+    CLI-->>User: stdout "1", exit code 0
+  end
+
+  Note over User,DB: Flow 2 - list tasks, then the automatic overdue warning
+  User->>CLI: todo list --open
+  CLI->>Val: validate(filters)
+  Val-->>CLI: ok
+  CLI->>Svc: listTasks(criteria)
+  Svc->>Repo: findAll(criteria)
+  Repo->>DB: SELECT ... WHERE state = ? ORDER BY created_at ASC (parameterised)
+  DB-->>Repo: rows
+  Repo-->>Svc: List<Task>
+  Svc-->>CLI: List<Task>
+  CLI-->>User: stdout task lines (or "No tasks found."), exit code 0
+  CLI->>Svc: listOverdue(today)
+  Svc->>Repo: findOverdue(today)
+  Repo->>DB: SELECT ... WHERE due_date IS NOT NULL AND due_date < ? AND state = 'open' (parameterised)
+  DB-->>Repo: rows
+  Repo-->>Svc: List<Task>
+  Svc-->>CLI: List<Task>
+  alt overdue set empty
+    CLI-->>User: nothing written to stderr
+  else one or more overdue tasks
+    CLI-->>User: stderr "Warning: N overdue task(s): title1; title2; ..." ordered by due_date, then created_at
+  end
+
+  Note over User,DB: Flow 3 - search by title and tag, then the same automatic warning
+  User->>CLI: todo search milk --tag shopping --state open
+  CLI->>Val: validate(query, tags, state)
+  Val-->>CLI: ok
+  CLI->>Svc: search(criteria)
+  Svc->>Repo: search(criteria)
+  Repo->>DB: SELECT ... WHERE title LIKE ? AND tag IN (...) AND state = ? (parameterised)
+  DB-->>Repo: rows
+  Repo-->>Svc: List<Task>
+  Svc-->>CLI: List<Task>
+  alt zero rows
+    CLI-->>User: stdout "No matching tasks found.", exit code 0
+  else one or more rows
+    CLI-->>User: stdout one line per task, exit code 0
+  end
+  CLI->>Svc: listOverdue(today)
+  Svc->>Repo: findOverdue(today)
+  Repo->>DB: SELECT ... WHERE due_date IS NOT NULL AND due_date < ? AND state = 'open' (parameterised)
+  DB-->>Repo: rows
+  Repo-->>Svc: List<Task>
+  Svc-->>CLI: List<Task>
+  alt overdue set empty
+    CLI-->>User: nothing written to stderr
+  else one or more overdue tasks
+    CLI-->>User: stderr "Warning: N overdue task(s): title1; title2; ..." ordered by due_date, then created_at
+  end
+
+  Note over User,DB: Flow 4 - delete a task permanently
+  User->>CLI: todo delete 1
+  CLI->>Val: validateId(1)
+  Val-->>CLI: ok
+  CLI->>Svc: deleteTask(1)
+  Svc->>Repo: findById(1)
+  Repo->>DB: SELECT ... WHERE id = ? (parameterised)
+  DB-->>Repo: row
+  alt task not found
+    Repo-->>Svc: null
+    Svc-->>CLI: NotFound
+    CLI-->>User: stderr "task 1 not found", exit code 2
+  else task found
+    Svc->>Repo: deleteById(1)
+    Repo->>DB: DELETE FROM tasks WHERE id = ? (tag rows removed by ON DELETE CASCADE)
+    DB-->>Repo: 1 row removed
+    Repo-->>Svc: ok
+    Svc-->>CLI: ok
+    CLI-->>User: stdout "deleted", exit code 0
+  end

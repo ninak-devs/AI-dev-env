@@ -1,0 +1,60 @@
+classDiagram
+  class Task {
+    +int id
+    +String title
+    +String dueDate
+    +String createdAt
+    +String completedAt
+    +create(title, tags, dueDate) Task
+    +markDone() void
+    +reopen() void
+    +isOverdue(today) bool
+    +delete()
+    +edit(title, priority, tags, dueDate)
+  }
+  class Tag {
+    +String name
+    +normalise() String
+  }
+  class TaskStatus {
+    <<enumeration>>
+    open
+    done
+  }
+  class SearchCriteria {
+    +String query
+    +List~String~ tags
+    +matches(Task) bool
+  }
+  class TaskRepository {
+    +insert(Task) int
+    +update(Task) void
+    +deleteById(int) void
+    +findById(int) Task
+    +findAll(SearchCriteria) List~Task~
+    +search(SearchCriteria) List~Task~
+    +findOverdue(date) List~Task~
+  }
+  class TaskService {
+    +repository
+    +createTask(title, tags, dueDate)
+    +updateTask(task_id, title, tags, dueDate)
+    +markDone(task_id)
+    +reopen(task_id)
+    +deleteTask(task_id)
+    +getTask(task_id)
+    +listTasks(criteria)
+    +search(criteria)
+    +listOverdue(today)
+  }
+  class Priority {
+    <<enumeration>>
+    low
+    medium
+    high
+  }
+  Task "1" --> "0..*" Tag : labelled with
+  Task "0..*" --> "1" TaskStatus : has state
+  TaskRepository "1" --> "0..*" Task : persists
+  SearchCriteria "1" --> "0..*" Task : filters
+  Task ..> SearchCriteria : matched by

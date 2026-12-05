@@ -8,5 +8,5 @@
   "validation_ok": true,
   "build_status": "built",
   "build_log": "Image built.\nContainer started.\nContainer passed its health probe.\nTemporary Docker resources removed.",
-  "verification_digest": "a97062d8639e91c5993308bd0f246a61833ca2b93974c2036be3c795986fd90b"
+  "verification_digest": "6ffe48ad6995a39318186b18604b7e8b88b830735bde0ca905854d339676e5ce"
 }
