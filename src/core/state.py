@@ -93,6 +93,33 @@ class ConsistencyCheckResult(BaseModel):
     improvement_suggestions: List[str] = Field(default_factory=list)
 
 
+class DesignAnswer(BaseModel):
+    """Answer to a developer's question about the design (P2 discussion).
+
+    Answering never changes the design. An alternative is only a proposal: the
+    developer decides whether to send it through the P3 refinement gate.
+    """
+
+    answer: str = Field(description="Direct answer grounded in the diagrams and requirements")
+    referenced_elements: List[str] = Field(
+        default_factory=list,
+        description="Diagram elements the answer is about, e.g. 'Class Diagram: Task'",
+    )
+    related_requirements: List[str] = Field(
+        default_factory=list, description="Requirement ids that motivate the choice, e.g. REQ-1.2"
+    )
+    related_decisions: List[str] = Field(
+        default_factory=list, description="Architectural decision ids, e.g. AD-2"
+    )
+    alternative: Optional[str] = Field(
+        default=None,
+        description="A concrete alternative phrased as a change request, or null",
+    )
+    alternative_tradeoffs: Optional[str] = Field(
+        default=None, description="What the alternative gains and loses, or null"
+    )
+
+
 class UMLDiagrams(BaseModel):
     """The seven Mermaid views plus architecture rationale."""
 

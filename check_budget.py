@@ -1,4 +1,12 @@
 import os
+
+try:  # trust the OS certificate store (antivirus HTTPS scanning, proxies)
+    import truststore
+
+    truststore.inject_into_ssl()
+except ImportError:
+    pass
+
 import requests
 from dotenv import load_dotenv
 

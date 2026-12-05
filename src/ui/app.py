@@ -125,6 +125,78 @@ def render_design(design: UMLDiagrams) -> None:
             st.code(body, language="mermaid")
 
 
+def render_design_qa(
+    design: UMLDiagrams,
+    req_doc: RequirementsDocument | None,
+    key: str,
+    on_alternative=None,
+) -> None:
+    """P2 discussion: ask why a choice was made or for an alternative.
+
+    Answering never changes the design. When ``on_alternative`` is given, a
+    proposed alternative can be handed to it (the caller routes it through the
+    normal P3 refinement and review gate); otherwise it is only shown.
+    """
+    history_key = f"{key}_qa_history"
+    history = st.session_state.setdefault(history_key, [])
+
+    st.markdown("### Ask about the design")
+    st.caption(
+        "Ask why a choice was made, what an element means, or for an alternative. "
+        "Asking never changes the design."
+    )
+    for index, turn in enumerate(history):
+        answer = turn["answer"]
+        with st.chat_message("user"):
+            st.markdown(turn["question"])
+        with st.chat_message("assistant"):
+            st.markdown(answer.answer)
+            refs = [
+                *(f"`{r}`" for r in answer.related_requirements),
+                *(f"`{d}`" for d in answer.related_decisions),
+            ]
+            if refs:
+                st.caption("Based on: " + ", ".join(refs))
+            if answer.referenced_elements:
+                st.caption("Elements: " + "; ".join(answer.referenced_elements))
+            if answer.alternative:
+                st.markdown(f"**Alternative.** {answer.alternative}")
+                if answer.alternative_tradeoffs:
+                    st.markdown(f"**Trade-offs.** {answer.alternative_tradeoffs}")
+                if on_alternative is not None and st.button(
+                    "Use as change request", key=f"{key}_qa_apply_{index}"
+                ):
+                    on_alternative(answer.alternative)
+
+    with st.form(f"{key}_qa_form", clear_on_submit=True):
+        question = st.text_input(
+            "Question",
+            key=f"{key}_qa_question",
+            placeholder="e.g. Why is Booking a separate class from Room? "
+            "What would change without a database?",
+        )
+        ask_col, clear_col = st.columns([1, 1])
+        ask = ask_col.form_submit_button("Ask", type="primary")
+        clear = clear_col.form_submit_button("Clear discussion")
+
+    if clear:
+        st.session_state[history_key] = []
+        st.rerun()
+    if ask:
+        if not question.strip():
+            st.warning("Type a question first.")
+            return
+        past = [(t["question"], t["answer"].answer) for t in history]
+        try:
+            with st.spinner("Looking at the diagrams..."):
+                answer = DesignAgent(get_llm()).explain_design(design, req_doc, question, past)
+        except (LLMError, ValueError) as exc:
+            st.error(f"Could not answer: {exc}")
+            return
+        history.append({"question": question.strip(), "answer": answer})
+        st.rerun()
+
+
 def render_audit(audit) -> None:
     """Show the consistency report, distinguishing issues from suggestions."""
     st.markdown("### Consistency audit")
@@ -304,6 +376,21 @@ def _p2_tab() -> None:
         return
 
     render_design(design)
+    st.divider()
+    render_design_qa(design, doc, key="p2", on_alternative=_apply_design_alternative)
+
+
+def _apply_design_alternative(change_request: str) -> None:
+    """Send an alternative from the design discussion through P3 refinement."""
+    try:
+        with st.spinner("Applying the alternative across all diagrams..."):
+            st.session_state.design = DesignAgent(get_llm()).refine_design(
+                st.session_state.design, st.session_state.req_doc, change_request
+            )
+    except LLMError as exc:
+        st.error(f"LLM error: {exc}")
+        return
+    st.rerun()
 
 
 def _p3_tab() -> None:
@@ -652,6 +739,7 @@ def main() -> None:
             {
                 "requirements": render_requirements,
                 "design": render_design,
+                "design_qa": render_design_qa,
                 "audit": render_audit,
                 "code": _render_code,
                 "tests": _render_tests,

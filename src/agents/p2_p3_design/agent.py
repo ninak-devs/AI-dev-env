@@ -10,19 +10,24 @@ or an unlabelled decision branch is still reported as a problem.
 from __future__ import annotations
 
 import re
-from typing import List
+from typing import List, Tuple
 
 from src.agents.p2_p3_design.prompts import (
     P2_DESIGN_SYSTEM_PROMPT,
+    P2_EXPLAIN_SYSTEM_PROMPT,
     P3_AUDIT_SYSTEM_PROMPT,
     P3_REFINEMENT_SYSTEM_PROMPT,
 )
 from src.core.llm import LLMClient
 from src.core.state import (
     ConsistencyCheckResult,
+    DesignAnswer,
     RequirementsDocument,
     UMLDiagrams,
 )
+
+#: How many earlier question/answer pairs are sent along for follow-ups.
+_EXPLAIN_HISTORY_TURNS = 3
 
 #: field name -> (required mermaid header, human readable label)
 _REQUIRED_HEADERS = {
@@ -156,6 +161,72 @@ class DesignAgent:
         )
         design.is_approved = False
         return self._clean_and_check(design)
+
+    def explain_design(
+        self,
+        design: UMLDiagrams,
+        req_doc: RequirementsDocument | None,
+        question: str,
+        history: List[Tuple[str, str]] | None = None,
+    ) -> DesignAnswer:
+        """Answer a developer's question about the design without changing it.
+
+        ``history`` holds earlier ``(question, answer)`` pairs so follow-ups
+        such as "and what would that cost?" have context. The returned
+        alternative is a proposal only; applying it goes through
+        :meth:`refine_design` and the developer's review gate.
+        """
+        if not question or not question.strip():
+            raise ValueError("The question must not be empty.")
+        if design is None:
+            raise ValueError("There is no design to discuss yet.")
+
+        # The audit is not needed to explain a choice and only costs tokens.
+        design_json = design.model_dump_json(indent=2, exclude={"consistency_check"})
+        req_json = req_doc.model_dump_json(indent=2) if req_doc is not None else "(none)"
+        earlier = ""
+        if history:
+            turns = history[-_EXPLAIN_HISTORY_TURNS:]
+            earlier = "Earlier in this discussion:\n" + "\n".join(
+                f"Q: {q}\nA: {a}" for q, a in turns
+            ) + "\n\n"
+        user_msg = (
+            f"Requirements:\n{req_json}\n\n"
+            f"Current UML Design:\n{design_json}\n\n"
+            f"{earlier}"
+            f"Developer question:\n\"\"\"\n{question.strip()}\n\"\"\""
+        )
+        answer = self.llm.call_structured(
+            system_prompt=P2_EXPLAIN_SYSTEM_PROMPT,
+            user_prompt=user_msg,
+            response_model=DesignAnswer,
+        )
+        return self._ground_answer(answer, design, req_doc)
+
+    @staticmethod
+    def _ground_answer(
+        answer: DesignAnswer,
+        design: UMLDiagrams,
+        req_doc: RequirementsDocument | None,
+    ) -> DesignAnswer:
+        """Drop cited ids that do not exist, so a citation is always real."""
+        if req_doc is not None:
+            known_reqs = {r.id for r in req_doc.system_requirements}
+            known_reqs |= {n.id for n in req_doc.non_functional_requirements}
+            # User requirements are plain strings such as "UR-1: ...".
+            known_reqs |= {ur.split(":", 1)[0].strip() for ur in req_doc.user_requirements}
+            answer.related_requirements = [
+                rid for rid in dict.fromkeys(answer.related_requirements) if rid in known_reqs
+            ]
+        known_ads = {ad.id for ad in design.architectural_decisions}
+        answer.related_decisions = [
+            ad for ad in dict.fromkeys(answer.related_decisions) if ad in known_ads
+        ]
+        if answer.alternative is not None and not answer.alternative.strip():
+            answer.alternative = None
+        if answer.alternative is None:
+            answer.alternative_tradeoffs = None
+        return answer
 
     # -- P3 ----------------------------------------------------------------
     def refine_design(

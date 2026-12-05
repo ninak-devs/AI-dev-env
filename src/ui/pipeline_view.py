@@ -329,6 +329,12 @@ def _render_controls(orch: Orchestrator, thread: str, state: ProjectState) -> No
                     st.warning("Answer at least one question.")
 
     failed = pending is not None and pending.status == "FAILED"
+    # An alternative chosen in the design discussion lands in the feedback
+    # field; the developer still has to press "Request change" to apply it.
+    prefill = st.session_state.pop("pl_feedback_prefill", None)
+    if prefill:
+        st.session_state["pl_feedback"] = prefill
+        st.info("The alternative is in the feedback field. Review it, then press Request change.")
     with st.form("pl_review", clear_on_submit=True):
         feedback = st.text_area("Feedback / change request", key="pl_feedback", height=90)
         blocker = approval_blocker(state)
@@ -444,6 +450,12 @@ def _render_editor(orch: Orchestrator, thread: str, state: ProjectState) -> None
         st.rerun()
 
 
+def _prefill_feedback(change_request: str) -> None:
+    """Hand an alternative from the design discussion to the review form."""
+    st.session_state["pl_feedback_prefill"] = change_request
+    st.rerun()
+
+
 def _reset_button() -> None:
     st.divider()
     if st.button("Start a new pipeline run", key="pl_reset"):
@@ -528,6 +540,17 @@ def _render_viewer(state: ProjectState, renderers: Dict[str, Callable[..., None]
         else:
             renderers["audit"](state.design.consistency_check)
             renderers["design"](state.design)
+            if "design_qa" in renderers:
+                st.divider()
+                at_design_gate = (
+                    state.current_phase in (P2, P3) and state.pending_review is not None
+                )
+                renderers["design_qa"](
+                    state.design,
+                    state.requirements,
+                    key=f"pl_{st.session_state.pl_thread_id}",
+                    on_alternative=_prefill_feedback if at_design_gate else None,
+                )
     elif view == "Code":
         if state.code.files:
             renderers["code"](state.code)

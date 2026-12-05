@@ -215,6 +215,22 @@ docker build --tag ai-dev-env-sandbox:1.0 docker/sandbox
 Without Docker the pipeline still runs; test runs and container verification
 are skipped and marked as such.
 
+**Antivirus HTTPS scanning (e.g. AVG Web Shield) or a corporate proxy.** These
+re-sign TLS traffic with a root that only Windows trusts. The LLM client uses
+`truststore` to verify against the OS store, so LLM calls work. Inside Docker
+builds, however, `pip install` fails with `CERTIFICATE_VERIFY_FAILED`. Either
+exclude `pypi.org` and `files.pythonhosted.org` from HTTPS scanning, or build
+the sandbox from wheels downloaded on the host:
+
+```powershell
+.\.venv\Scripts\python.exe -m pip download --only-binary=:all: --platform manylinux2014_x86_64 --platform any --python-version 3.12 -d docker/sandbox/wheels pytest==8.3.3 pytest-cov==5.0.0
+# then in docker/sandbox/Dockerfile: COPY wheels /tmp/wheels and
+# pip install --no-index --find-links /tmp/wheels pytest==8.3.3 pytest-cov==5.0.0
+```
+
+Between demo runs, `scripts\demo_reset.ps1 [showcase]` restores a showcase to
+its committed state and checks that Docker and the sandbox image are ready.
+
 ---
 
 ## How to run the app
@@ -391,6 +407,16 @@ requirements, plus architectural decisions (`AD-1 ... AD-n`):
 The diagram rules from the lecture case studies (*VeloCity*, *Lakeside*,
 *Piz Alva*) are encoded directly in the system prompts
 (`src/agents/p2_p3_design/prompts.py`).
+
+**Discussing the design (`DesignAgent.explain_design`).** Under the diagrams
+(P2 tab and the pipeline's Design view) the developer can ask *why* a choice
+was made or ask for an alternative. Asking never changes the design. Each
+answer cites the diagram elements, requirement ids and `AD-n` decisions behind
+it, and says so when a choice is only a modelling assumption. Cited ids that do
+not exist are removed deterministically. A proposed alternative comes with its
+trade-offs; **Use as change request** sends it through P3 refinement (P2 tab)
+or puts it in the feedback field at a P2/P3 review gate (pipeline), so the
+developer still approves every change.
 
 ### P3 - Design refinement and audit (`DesignAgent`)
 

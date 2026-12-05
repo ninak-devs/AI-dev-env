@@ -23,6 +23,17 @@ from pydantic import BaseModel, ValidationError
 
 load_dotenv()
 
+# Verify TLS against the operating system's certificate store instead of
+# certifi's bundle. Antivirus HTTPS scanning (e.g. AVG Web Shield) and
+# corporate proxies re-sign traffic with a root that only the OS trusts; with
+# certifi every LLM call then fails with CERTIFICATE_VERIFY_FAILED.
+try:
+    import truststore
+
+    truststore.inject_into_ssl()
+except ImportError:  # pragma: no cover - optional, falls back to certifi
+    pass
+
 T = TypeVar("T", bound=BaseModel)
 
 DEFAULT_MODEL = "deepseek/deepseek-v4.1-flash-1017"
