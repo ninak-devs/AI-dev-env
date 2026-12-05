@@ -608,7 +608,7 @@ def _render_drift(state: ProjectState) -> None:
         for item in report.items
     ]
     if rows:
-        st.dataframe(rows, hide_index=True, use_container_width=True)
+        st.dataframe(rows, hide_index=True, width="stretch")
     st.caption(
         f"{len(report.checked_classes)} classes checked. Info items (exceptions, internal "
         f"attributes: {len(info)}) are implementation details and do not count as drift."

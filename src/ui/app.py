@@ -333,7 +333,7 @@ def render_sidebar(showcases) -> None:
         options=["- new project -", *showcases],
         key="showcase_pick",
     )
-    if st.sidebar.button("Load", use_container_width=True) and choice != "- new project -":
+    if st.sidebar.button("Load", width="stretch") and choice != "- new project -":
         st.session_state.pending_load = choice
         st.rerun()
 
