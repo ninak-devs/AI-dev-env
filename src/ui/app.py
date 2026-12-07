@@ -315,9 +315,9 @@ def render_audit(audit) -> None:
 
 
 def render_sidebar(showcases) -> None:
-    """Project picker, cache toggle, and extension notes."""
-    st.sidebar.title("Left Wing Wizard")
-    st.sidebar.caption("P1 Requirements - P2 Design - P3 Refinement")
+    """Project picker, cache toggle, and where to go next."""
+    st.sidebar.title("AI-Dev-Env")
+    st.sidebar.caption("Requirements, design, code, tests, deployment and maintenance")
 
     st.sidebar.checkbox(
         "Use LLM Cache (.llm_cache/)",
@@ -339,8 +339,9 @@ def render_sidebar(showcases) -> None:
 
     st.sidebar.markdown("---")
     st.sidebar.caption(
-        "Right wing (P4-P6) and maintenance (P7) are separate tabs below "
-        "so Person 2 and Person 3 can plug their phases in."
+        "After loading, open the **Pipeline** tab: *Start from showcase at P4* runs code, "
+        "tests and deployment; *Start drift check (P7)* opens drift repair and maintenance. "
+        "The phase tabs show each step in detail."
     )
 
 
@@ -844,8 +845,7 @@ def main() -> None:
             "P1 Requirements",
             "P2 Design",
             "P3 Refinement",
-            "P4-P6 Code (Person 2)",
-            "P7 Maintenance (Person 3)",
+            "P4-P6 Code, Tests, Deployment",
         ]
     )
 
@@ -870,12 +870,7 @@ def main() -> None:
         _p3_tab()
     with tabs[4]:
         _p4_p6_tab()
-    with tabs[5]:
-        st.header("P7 - Maintenance / drift")
-        st.info(
-            "Not implemented yet. Person 3 can implement this tab against "
-            "`ProjectState.drift_detected` and `maintenance_log`."
-        )
+    # P7 (drift and maintenance) lives in the Pipeline tab, where its review gates are.
 
 
 if __name__ == "__main__":
