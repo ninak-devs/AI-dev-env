@@ -25,7 +25,7 @@ from pathlib import Path
 from typing import Any, Callable, Dict, List
 
 import streamlit as st
-from streamlit_mermaid import st_mermaid
+from src.ui.components.diagram import show_mermaid
 
 from src.agents.p7_maintenance.agent import read_code_from_disk
 from src.core.llm import LLMClient
@@ -616,7 +616,7 @@ def _render_drift(state: ProjectState) -> None:
     if state.design is not None and state.design.class_diagram:
         st.markdown("#### Class diagram")
         try:
-            st_mermaid(state.design.class_diagram, height="420px", key="pl_drift_class")
+            show_mermaid(state.design.class_diagram, height="420px", key="pl_drift_class")
         except Exception as exc:
             st.error(f"Could not render the class diagram: {exc}")
         with st.expander("Show Mermaid source"):

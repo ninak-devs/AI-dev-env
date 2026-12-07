@@ -9,7 +9,7 @@ import json
 from pathlib import Path
 
 import streamlit as st
-from streamlit_mermaid import st_mermaid
+from src.ui.components.diagram import TAB_OPEN_KEY, show_mermaid
 
 from src.agents.p1_requirements.agent import RequirementsAgent
 from src.agents.p2_p3_design.agent import DesignAgent
@@ -161,6 +161,15 @@ def render_requirements(doc: RequirementsDocument, editable: bool = False) -> No
     if open_questions:
         st.warning(f"{len(open_questions)} clarification question(s) still open.")
 
+    answered = [q for q in doc.clarification_questions if q not in open_questions]
+    if answered:
+        st.markdown(f"#### Clarifying questions ({len(answered)} asked and answered)")
+        for q in answered:
+            st.markdown(f"- **{q.id} | {q.category}:** {q.question}")
+        with st.expander("Answers given"):
+            for q in answered:
+                st.markdown(f"- **{q.id}:** {q.answer}")
+
     if editable:
         _requirements_editor(doc)
         return
@@ -212,7 +221,7 @@ def render_design(design: UMLDiagrams) -> None:
         # component does not draw while its container is collapsed, which left
         # every diagram but the use-case view showing source code only.
         try:
-            st_mermaid(body, height=DIAGRAM_HEIGHT, key=f"m_{field_name}")
+            show_mermaid(body, height=DIAGRAM_HEIGHT, key=f"m_{field_name}")
         except Exception as exc:
             st.error(f"Could not render this diagram: {exc}")
         with st.expander("Show Mermaid source"):
@@ -839,6 +848,9 @@ def main() -> None:
 
     st.title("AI-Assisted Software Engineering")
 
+    # on_change="rerun" lets each tab report whether it is open. Diagrams are
+    # drawn only in the open tab: drawn in a hidden tab, Mermaid 10.2.4 fails
+    # and every diagram there showed "Syntax error in text".
     tabs = st.tabs(
         [
             "Pipeline",
@@ -846,9 +858,12 @@ def main() -> None:
             "P2 Design",
             "P3 Refinement",
             "P4-P6 Code, Tests, Deployment",
-        ]
+        ],
+        key="main_tabs",
+        on_change="rerun",
     )
 
+    st.session_state[TAB_OPEN_KEY] = tabs[0].open
     with tabs[0]:
         # Main view (LangGraph). The phase tabs below remain as detail views.
         render_pipeline_tab(
@@ -862,14 +877,11 @@ def main() -> None:
                 "deployment": _render_deployment,
             }
         )
-    with tabs[1]:
-        _p1_tab()
-    with tabs[2]:
-        _p2_tab()
-    with tabs[3]:
-        _p3_tab()
-    with tabs[4]:
-        _p4_p6_tab()
+    for tab, render in zip(tabs[1:], (_p1_tab, _p2_tab, _p3_tab, _p4_p6_tab)):
+        st.session_state[TAB_OPEN_KEY] = tab.open
+        with tab:
+            render()
+    st.session_state[TAB_OPEN_KEY] = True
     # P7 (drift and maintenance) lives in the Pipeline tab, where its review gates are.
 
 
