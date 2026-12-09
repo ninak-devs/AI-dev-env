@@ -1,0 +1,27 @@
+{
+  "showcase": "04_sea_battle",
+  "bug_id": "BUG-1",
+  "requirement": "REQ-4.2 No peeking or shooting out of turn",
+  "description": "The turn check in `Game.fire` is removed, so a player can fire again before the opponent has had a turn.",
+  "file": "p4_code/app/models.py",
+  "diff": "--- p4_code/app/models.py (committed)\n+++ p4_code/app/models.py (bug injected)\n@@ -263,6 +263,4 @@\n             raise ConflictError(\"game is not active\")\n         player = self.playerById(playerId)\n-        if self.currentTurnPlayerNumber != player.playerNumber:\n-            raise ConflictError(\"not your turn\")\n         if not isinstance(row, int) or isinstance(row, bool) or \\\n                 not isinstance(col, int) or isinstance(col, bool):\n",
+  "run_at": "2026-12-09T20:42:58+00:00",
+  "with_bug": {
+    "passed": false,
+    "summary": "3 failed, 31 passed in 5.47s",
+    "failing_tests": [
+      "tests/test_api.py::test_out_of_turn_returns_409 - assert 200 == 409",
+      "tests/test_api.py::test_concurrent_fire_only_one_accepted - assert [20...",
+      "tests/test_service.py::test_out_of_turn_fire_conflicts - Failed: DID N..."
+    ],
+    "seconds": 13.1
+  },
+  "after_fix": {
+    "passed": true,
+    "summary": "34 passed in 5.40s",
+    "coverage_percent": 92.0,
+    "seconds": 6.4
+  },
+  "bug_caught": true,
+  "fix_verified": true
+}

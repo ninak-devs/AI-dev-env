@@ -35,10 +35,10 @@ environment and play-tested in the browser:
 
 | Showcase | Scope | Tests | Maintenance change | Limit found |
 | :--- | :--- | :--- | :--- | :--- |
-| `01_small_task_tracker` | CLI + SQLite | green, injected bug caught | overdue warning, additive, 1.0.0 to 1.1.0 | first P6 repair weakened the smoke checks |
-| `02_medium_booking` | web API + HTML page + SQLite, standard library only | 71 tests, 92 % coverage | 2 h cancellation notice, additive, 1.0.0 to 2.0.0 (breaking) | a bugfix regenerates all code; a class the tests import vanished |
-| `03_large_alerting` | collector, evaluator, web server, SQLite event queue, frontend | 55 tests, 83 % coverage | startup race "database is locked", corrective, 1.0.0 to 1.0.1 | 32k token cap; the race was reproduced only with a developer hint |
-| `04_sea_battle` (extra) | two-player browser game: JSON API, polling HTML page, per-player tokens, SQLite transactions | 25 tests, 92 % coverage | CR-1 shot feedback, additive, 1.0.0 to 1.1.0; CR-2 sunk ship on own grid, corrective, 1.1.0 to 1.1.1 | P5 answer cut off once (too long); M2 checks the page's JavaScript only as text, so the CR-1 tests missed a display bug that browser play-testing found |
+| `01_small_task_tracker` | CLI + SQLite | 66 tests, 90 % coverage | overdue warning, additive, 1.0.0 to 1.1.0 | first P6 repair weakened the smoke checks |
+| `02_medium_booking` | web API + HTML page + SQLite, standard library only | 73 tests, 92 % coverage | 2 h cancellation notice, additive, 1.0.0 to 2.0.0 (breaking) | a bugfix regenerates all code; a class the tests import vanished |
+| `03_large_alerting` | collector, evaluator, web server, SQLite event queue, frontend | 56 tests, 83 % coverage | startup race "database is locked", corrective, 1.0.0 to 1.0.1 | 32k token cap; the race was reproduced only with a developer hint |
+| `04_sea_battle` (extra) | two-player browser game: JSON API, polling HTML page, per-player tokens, SQLite transactions | 34 tests, 92 % coverage | CR-1 shot feedback, additive, 1.0.0 to 1.1.0; CR-2 sunk ship on own grid, corrective, 1.1.0 to 1.1.1 | P5 answer cut off once (too long); M2 checks the page's JavaScript only as text, so the CR-1 tests missed a display bug that browser play-testing found |
 
 Showcase 4 (Sea Battle) started from one paragraph (`review_log/prompt.txt`).
 `review_log/` holds every review decision (`cmd_NNN.json`) and the agent's
@@ -47,8 +47,9 @@ one P3 refinement (12 audit issues down to 2), a P5 retry after the answer was
 cut off, and the drift repair. The deployed game was then played over the API
 and in two Chrome windows (`scripts/showcase_runs/s4_play_*.py`). Play-testing
 led to CR-1; the browser test then showed that the loser's own grid marked only
-the last cell of a sunk ship, which CR-2 fixed as a patch. The CR-1 test files
-are named `test_cr1_cr1_*` because of a naming bug fixed afterwards.
+the last cell of a sunk ship, which CR-2 fixed as a patch. The change request
+test files are named `test_cr1_cr1_*` and `test_cr2_cr2_*` because of a naming
+bug that was fixed afterwards.
 
 Showcase 2 uses only the standard library instead of FastAPI because the P5
 sandbox and the P6 verifier run without network and install no packages. The
@@ -394,6 +395,7 @@ No LLM is involved, so the run is free and reproducible (needs Docker):
 | `01_small_task_tracker` | `markDone()` leaves the task open | REQ-1.4 | 6 failed, 60 passed | 66 passed |
 | `02_medium_booking` | `UNIQUE (room_id, slot_start)` dropped | REQ-3.2 | 5 failed, 68 passed | 73 passed |
 | `03_large_alerting` | `Armed` guard removed, rule re-fires | REQ-2.3 | 3 failed, 53 passed | 56 passed |
+| `04_sea_battle` | turn check removed, a player fires twice in a row | REQ-4.2 | 3 failed, 31 passed | 34 passed |
 
 The evidence, including the diff and the names of the failing tests, is in
 `showcases/<name>/p5_tests/injected_bug.md` (and `.json`).
