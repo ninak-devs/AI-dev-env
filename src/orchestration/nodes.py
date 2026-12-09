@@ -784,6 +784,9 @@ class PhaseNodes:
             export_left_wing_artefacts(base, state.requirements, state.design)
         elif phase == P4:
             export_code_artefacts(base, state.code)
+        elif phase == P5_GEN:
+            # Without Docker the run step is skipped; the suite must still reach disk.
+            export_test_artefacts(base, state.tests)
         elif phase == P5_RUN:
             export_test_artefacts(base, state.tests)
             export_code_artefacts(base, state.code)

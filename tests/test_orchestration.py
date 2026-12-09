@@ -232,6 +232,10 @@ def test_full_pipeline_without_docker(tmp_path: Path):
     project = tmp_path / "demo"
     assert (project / "p2_design" / "03_class.mmd").exists()
     assert (project / "p4_code" / "app" / "models.py").exists()
+    # Exported although the test run was skipped (before: never written without Docker).
+    exported = json.loads((project / "p5_tests" / "tests.json").read_text(encoding="utf-8"))
+    assert exported["test_files"] == state.tests.test_files
+    assert exported["execution_skipped"] is True
     assert (project / "p6_deployment").is_dir()
     assert (project / "p7_maintenance" / "drift_report.json").exists()
     saved = json.loads((project / "project_state.json").read_text(encoding="utf-8"))
