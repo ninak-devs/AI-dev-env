@@ -205,3 +205,17 @@ def test_full_app_starts_showcase_at_p4_in_phase_tabs(monkeypatch):
     assert [t.label for t in page.tabs][-4:] == [
         "Requirements", "Design", "Refinement", "Code, Testing & Deployment",
     ]
+
+
+def test_loading_a_showcase_is_confirmed_in_the_sidebar():
+    page = AppTest.from_string("from src.ui.app import main\nmain()\n", default_timeout=60)
+    page.run()
+    assert not page.sidebar.success
+
+    page.session_state["pending_load"] = "04_sea_battle"
+    page.run()
+    assert not page.exception
+    confirmed = [s.value for s in page.sidebar.success]
+    assert len(confirmed) == 1
+    assert confirmed[0].startswith("Loaded **04_sea_battle**:")
+    assert "7 diagrams, code on disk" in confirmed[0]

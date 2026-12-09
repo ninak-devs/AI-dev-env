@@ -409,6 +409,17 @@ def render_sidebar(showcases) -> None:
     if st.sidebar.button("Load", width="stretch") and choice != "- new project -":
         st.session_state.pending_load = choice
         st.rerun()
+    loaded = st.session_state.get("loaded_showcase")
+    if loaded:
+        st.sidebar.success(
+            f"Loaded **{loaded['name']}**: {loaded['requirements']} system requirements, "
+            f"{loaded['diagrams']} diagrams{loaded['code']}."
+        )
+        if st.session_state.get("pl_thread_id"):
+            st.sidebar.caption(
+                "A pipeline run is still open. To run this project, press "
+                "*Start a new pipeline run* in the **Start** tab."
+            )
 
     st.sidebar.markdown("---")
     st.sidebar.caption(
@@ -439,11 +450,23 @@ def _apply_pending_load() -> None:
     except Exception as exc:
         st.sidebar.error(f"Could not load '{name}': {exc}")
         st.session_state.pending_load = None
+        st.session_state.loaded_showcase = None
         return
     _set_req_doc(req)
     _set_design(design)  # a saved design is taken to match its saved requirements
     st.session_state.project_name = name
     st.session_state.pending_load = None
+    diagrams = sum(
+        1 for field in UMLDiagrams.DIAGRAM_FIELDS if design is not None and getattr(design, field)
+    )
+    has_code = (SHOWCASE_DIR / name / "p4_code").is_dir()
+    st.session_state.loaded_showcase = {
+        "name": name,
+        "requirements": len(req.system_requirements),
+        "diagrams": diagrams,
+        "code": ", code on disk" if has_code else "",
+    }
+    st.toast(f"Loaded {name}.")
 
 
 def _p1_tab() -> None:
@@ -909,8 +932,8 @@ def main() -> None:
     st.set_page_config(page_title="AI SE Environment", layout="wide")
     st.markdown(_HIDE_STATUS_WIDGET, unsafe_allow_html=True)
     _init_state()
+    _apply_pending_load()  # before the sidebar, which confirms the load
     render_sidebar(list_showcases())
-    _apply_pending_load()
 
     st.title("AI-Assisted Software Engineering")
 
