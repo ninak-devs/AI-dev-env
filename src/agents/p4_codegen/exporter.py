@@ -5,7 +5,7 @@ Layout produced under ``<output_dir>``::
     p4_code/            <generated source tree> + code.json
     p5_tests/           <pytest suite> + tests.json
     p6_deployment/      Dockerfile, docker-compose.yml, run.sh, healthcheck.sh
-                        .env.example, deployment.json
+                        .env.example, deployment.json, HOW_TO_RUN.md
 
 The generated source tree is written verbatim (paths are validated upstream by
 CodeGenerationAgent), so no path escaping happens here.
@@ -17,6 +17,7 @@ import json
 from pathlib import Path
 
 from src.agents.p4_codegen.paths import safe_relative_path
+from src.agents.p6_deployment.bundle import how_to_run
 from src.core.state import DeploymentArtefacts, GeneratedCode, TestResult
 
 
@@ -74,6 +75,10 @@ def export_deployment_artefacts(
         )
     (base / "deployment.json").write_text(
         deployment.model_dump_json(indent=2), encoding="utf-8"
+    )
+    # Dockerfile and compose need the code beside them: say how to bundle it.
+    (base / "HOW_TO_RUN.md").write_text(
+        how_to_run(Path(output_dir).as_posix()), encoding="utf-8"
     )
 
 

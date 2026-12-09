@@ -275,6 +275,25 @@ yet. See [P4-P6 walkthrough and Docker verification](docs/PERSON2_P4_P6.md).
 The runs of showcases 2 and 3, with every review decision and feedback text
 given at the gates, are in [`scripts/showcase_runs/`](scripts/showcase_runs/README.md).
 
+### Run a generated deployment
+
+The generated Dockerfile needs the code (`p4_code/`) and the deployment files
+(`p6_deployment/`) in one build context. `scripts/package_deployment.py`
+puts them together in `showcases/<name>/dist/` (gitignored):
+
+```bash
+.venv/bin/python scripts/package_deployment.py 02_medium_booking
+cd showcases/02_medium_booking/dist && docker compose up -d --build
+```
+
+`--check` builds and starts every showcase's generated compose file, waits
+until each service is up (and healthy, where a health check is defined) and
+removes everything again:
+
+```bash
+.venv/bin/python scripts/package_deployment.py --check
+```
+
 The left-wing CLI is still available:
 `python -m src.cli_left_wing --project showcases/my_project`
 (full guide: [`docs/cli_left_wing.md`](docs/cli_left_wing.md)).
@@ -529,6 +548,13 @@ visibly rather than quietly.
 ## Known limitations
 
 - P6 verifies a single isolated service. See the [P4-P6 scope](docs/PERSON2_P4_P6.md).
+- The P6 verification runs the generated `run.sh` and `healthcheck.sh` in an
+  image built from a fixed, locked-down Dockerfile; it does not build the
+  generated Dockerfile or start the generated compose file. Showcase 3's
+  compose file passed P6, but its services could not write to the `/data`
+  volume and its workers inherited a web health check (both fixed by hand,
+  see its `CHANGELOG.md`; the first is now a P6 validation rule).
+  `scripts/package_deployment.py --check` covers this gap outside the pipeline.
 - The LangGraph checkpointer is in memory; a Streamlit restart loses running
   pipelines (SQLite checkpointer is an open point).
 - The pipeline view and the older phase tabs do not share state yet.

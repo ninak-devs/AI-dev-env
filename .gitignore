@@ -16,3 +16,5 @@ CLAUDE.md
 debug/
 # Course brief PDF (text is in docs/project_requirements.md)
 docs/Project-Requirements-*.pdf
+# Deployment bundles written by scripts/package_deployment.py
+showcases/*/dist/
