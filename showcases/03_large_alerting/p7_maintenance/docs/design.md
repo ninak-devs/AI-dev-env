@@ -71,7 +71,7 @@
 
 ### Consistency audit
 
-- Consistent: False
+- Consistent: True
 - Checks performed: 7
   - Rule 1 (Guards): compared rule validation, stale-metric suppression, retry exhaustion, missing percent-change baseline, false-to-true crossing, duplicate suppression while still true, and rearm across the Activity, State Machine and Sequence diagrams; all agree.
   - Rule 2 (Participants): every Sequence lifeline maps to a class or component (WebServer, SqliteDatabase, _SqliteStore, ConfigLoader, CollectorWorker, ProviderAdapter, EvaluatorWorker) or to an actor (User, Operator, Simulated Provider); every component is shown inside a deployment container artifact or the single-container artifact.
@@ -80,15 +80,6 @@
   - Rule 5 (Actors): User, Operator, Timer/Scheduler and Simulated Provider appear in Activity lanes and/or Sequence lifelines; the Timer appears as the Scheduler lane and the Provider appears as both an Activity lane and a Sequence actor.
   - Verified CR-1 propagation: busy timeout before schema/WAL and bounded retry on sqlite3.OperationalError lock are present in the Activity initialisation lane, Sequence startup interactions, Class _SqliteStore methods, Component _SqliteStore, Deployment startup note, and AD-7.
   - Checked unhappy paths at each decision point: invalid rule, provider failure with three backoff retries, stale metric, missing baseline, no crossing, still-true no-duplicate, rearm, unhealthy deployment, alert delivery, and concurrent database initialisation lock contention.
-
-Issues:
-- State 'AlertPending' from the State Machine Diagram does not appear in the Class Diagram status enumeration (Rule 4).
-- State 'EventPending' from the State Machine Diagram does not appear in the Class Diagram status enumeration (Rule 4).
-- State 'EventProcessed' from the State Machine Diagram does not appear in the Class Diagram status enumeration (Rule 4).
-- State 'MetricFresh' from the State Machine Diagram does not appear in the Class Diagram status enumeration (Rule 4).
-- State 'MetricStale' from the State Machine Diagram does not appear in the Class Diagram status enumeration (Rule 4).
-- State 'RuleArmed' from the State Machine Diagram does not appear in the Class Diagram status enumeration (Rule 4).
-- State 'RuleTriggered' from the State Machine Diagram does not appear in the Class Diagram status enumeration (Rule 4).
 
 Suggestions:
 - The provider is modelled as an external actor even though the built-in implementation is simulated and makes no network calls; this is a deliberate boundary choice so a real API can be added later without changing rule evaluation.

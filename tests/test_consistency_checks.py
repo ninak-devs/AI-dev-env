@@ -94,6 +94,27 @@ def test_state_not_in_class_diagram_is_flagged():
     assert any("Archived" in issue and "Rule 4" in issue for issue in issues)
 
 
+def test_state_alias_is_checked_by_its_label():
+    """`state "Open" as TaskOpen` names the state Open; TaskOpen is only an id.
+
+    Showcase 3 was reported inconsistent seven times because the check
+    compared ids such as RuleArmed with the enumeration value Armed.
+    """
+    design = _good_design()
+    design.state_machine_diagram = (
+        "stateDiagram-v2\n"
+        '  state "Open" as TaskOpen\n'
+        '  state "Archived" as TaskArchived\n'
+        "  [*] --> TaskOpen\n"
+        "  TaskOpen --> TaskArchived\n"
+    )
+    issues = [i for i in DesignAgent.run_programmatic_consistency_checks(design) if "Rule 4" in i]
+    assert issues == [
+        "State 'Archived' (TaskArchived) from the State Machine Diagram does not "
+        "appear in the Class Diagram status enumeration (Rule 4)."
+    ]
+
+
 def test_unlabelled_activity_branches_are_flagged():
     design = _good_design()
     design.activity_diagram = (

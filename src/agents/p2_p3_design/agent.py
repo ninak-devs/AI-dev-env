@@ -122,6 +122,16 @@ def _covered_entities(class_diagram: str, state_machine: str) -> set:
     return covered
 
 
+def _state_labels(state_machine: str) -> dict:
+    """Map state aliases to their labels: ``state "Armed" as RuleArmed``."""
+    return {
+        alias: label.strip()
+        for label, alias in re.findall(
+            r'^\s*state\s+"([^"]+)"\s+as\s+([A-Za-z_][A-Za-z0-9_]*)', state_machine or "", re.M
+        )
+    }
+
+
 def _declared_entities(state_machine: str) -> set:
     """Read the optional '%% entities: A, B' scope declaration."""
     for line in (state_machine or "").splitlines():
@@ -391,10 +401,15 @@ class DesignAgent:
                 r"([A-Z][A-Za-z0-9_]*)\s*-->\s*([A-Z][A-Za-z0-9_]*)", state_machine
             ):
                 states.update({left, right})
+            # `state "Armed" as RuleArmed`: the alias only makes the id unique
+            # inside the diagram; the label is the state's name.
+            labels = _state_labels(state_machine)
             for state in sorted(states):
-                if state not in class_diagram:
+                label = labels.get(state, state)
+                if label not in class_diagram and state not in class_diagram:
+                    name = f"'{label}'" if label == state else f"'{label}' ({state})"
                     issues.append(
-                        f"State '{state}' from the State Machine Diagram does not "
+                        f"State {name} from the State Machine Diagram does not "
                         "appear in the Class Diagram status enumeration (Rule 4)."
                     )
 

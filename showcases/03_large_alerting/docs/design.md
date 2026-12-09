@@ -82,13 +82,6 @@ Issues:
 - REQ-2.1 and REQ-6.3: rule read, update and delete are not realised by any activity or sequence path; only rule creation (POST /api/rules) and user deletion are shown. The JSON API for metrics and users is also not represented beyond GET /api/alerts, POST /api/rules, DELETE /api/users/{username} and GET /health.
 - REQ-3.1: the evaluator is required to publish alert events, but the activity and sequence diagrams only insert alert rows directly; no alert event is enqueued in the event queue.
 - State Machine vs Activity/Sequence: MeasurementStale -> MeasurementFresh on the same Measurement contradicts the Activity B3/B6 and Sequence INSERT of a new Measurement row per collection. A persisted stale measurement cannot become fresh; the stale flag is cleared on the next measurement/metric.
-- State 'AlertPending' from the State Machine Diagram does not appear in the Class Diagram status enumeration (Rule 4).
-- State 'EventPending' from the State Machine Diagram does not appear in the Class Diagram status enumeration (Rule 4).
-- State 'EventProcessed' from the State Machine Diagram does not appear in the Class Diagram status enumeration (Rule 4).
-- State 'MeasurementFresh' from the State Machine Diagram does not appear in the Class Diagram status enumeration (Rule 4).
-- State 'MeasurementStale' from the State Machine Diagram does not appear in the Class Diagram status enumeration (Rule 4).
-- State 'RuleArmed' from the State Machine Diagram does not appear in the Class Diagram status enumeration (Rule 4).
-- State 'RuleTriggered' from the State Machine Diagram does not appear in the Class Diagram status enumeration (Rule 4).
 
 Suggestions:
 - Add explicit activity/sequence paths for rule read, update and delete, user creation, and GET /api/metrics, GET /api/rules and POST /api/users to cover REQ-2.1 and REQ-6.3 fully.
