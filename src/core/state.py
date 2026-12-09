@@ -277,15 +277,19 @@ class DeploymentArtefacts(BaseModel):
 # P7 - Drift between the class diagram and the code (Person 3)
 # ---------------------------------------------------------------------------
 class DriftItem(BaseModel):
-    """One difference between the UML class diagram and the code."""
+    """One difference between a UML diagram and the code."""
 
-    kind: str = Field(description="class, method, attribute or enum_value")
+    kind: str = Field(
+        description="class, method, attribute or enum_value (class diagram); "
+        "sequence_call, participant or state (sequence and state machine diagrams)"
+    )
     direction: str = Field(description="missing_in_code or missing_in_uml")
     class_name: str
     member: str = ""
     severity: str = Field(
         default="drift",
-        description="drift (counts as drift) or info (implementation detail)",
+        description="drift (counts as drift), warning (other diagrams, for the "
+        "reviewer) or info (implementation detail)",
     )
     location: str = Field(default="", description="e.g. app/service.py:12 or class diagram")
     detail: str = ""
@@ -296,6 +300,11 @@ class DriftReport(BaseModel):
 
     items: List[DriftItem] = Field(default_factory=list)
     checked_classes: List[str] = Field(default_factory=list)
+    diagram_items: List[DriftItem] = Field(
+        default_factory=list,
+        description="Sequence and state machine diagram vs code. Shown to the "
+        "reviewer; not counted as drift and not repaired by align_uml.",
+    )
 
     def drift_items(self) -> List[DriftItem]:
         return [item for item in self.items if item.severity == "drift"]

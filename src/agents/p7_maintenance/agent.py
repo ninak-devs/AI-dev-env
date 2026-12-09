@@ -130,7 +130,12 @@ def read_code_from_disk(project_dir: str | Path) -> Dict[str, str]:
 
 
 def recheck(design: UMLDiagrams | None, code: GeneratedCode) -> DriftReport:
-    return detect_drift(design.class_diagram if design else "", code.files)
+    if design is None:
+        return detect_drift("", code.files)
+    return detect_drift(
+        design.class_diagram or "", code.files,
+        design.sequence_diagram or "", design.state_machine_diagram or "",
+    )
 
 
 __all__: List[str] = [

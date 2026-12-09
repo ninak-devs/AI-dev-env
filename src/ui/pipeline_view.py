@@ -31,6 +31,7 @@ from src.agents.p7_maintenance.agent import read_code_from_disk
 from src.core.llm import LLMClient
 from src.core.state import (
     DeploymentArtefacts,
+    DriftReport,
     GeneratedCode,
     PhaseResult,
     MaintenanceRecord,
@@ -639,6 +640,7 @@ def _render_drift(state: ProjectState) -> None:
         f"{len(report.checked_classes)} classes checked. Info items (exceptions, internal "
         f"attributes: {len(info)}) are implementation details and do not count as drift."
     )
+    _render_other_diagrams(report)
     if state.design is not None and state.design.class_diagram:
         st.markdown("#### Class diagram")
         try:
@@ -647,6 +649,41 @@ def _render_drift(state: ProjectState) -> None:
             st.error(f"Could not render the class diagram: {exc}")
         with st.expander("Show Mermaid source"):
             st.code(state.design.class_diagram, language="mermaid")
+
+
+def _render_other_diagrams(report: DriftReport) -> None:
+    """Sequence and state machine diagram vs code: warnings, not drift."""
+    st.markdown("#### Sequence and state machine diagrams")
+    warnings = [i for i in report.diagram_items if i.severity == "warning"]
+    if warnings:
+        st.warning(
+            f"{len(warnings)} warning(s): these diagrams name methods or states the code "
+            "does not have. Fix the code, or update the diagrams with a change request "
+            "(Maintenance: its 'Align design' step refines all seven diagrams)."
+        )
+    else:
+        st.success("Every call in the sequence diagram and every state is found in the code.")
+    if report.diagram_items:
+        st.dataframe(
+            [
+                {
+                    "severity": item.severity,
+                    "element": item.kind,
+                    "name": f"{item.class_name}.{item.member}()" if item.member else item.class_name,
+                    "location": item.location,
+                    "detail": item.detail,
+                }
+                for item in report.diagram_items
+            ],
+            hide_index=True,
+            width="stretch",
+        )
+    st.caption(
+        "Checked by name: calls in the sequence diagram against the methods of the "
+        "class, states against enum values and names in the code. Warnings do not count "
+        "as drift, since 'Update diagram from code' repairs only the class diagram. "
+        "The activity diagram is prose and is not checked."
+    )
 
 
 def _render_maintenance(state: ProjectState) -> None:

@@ -17,6 +17,21 @@ enum value         drift                            drift
 Private names (leading underscore) and dunder methods are implementation
 details and never compared against the diagram.
 
+The sequence and state machine diagrams are checked as well, by name
+(``check_other_diagrams``). Their findings are *warnings* for the reviewer in
+``DriftReport.diagram_items``: they do not count as drift, because
+``align_uml`` repairs only the class diagram.
+
+- Sequence diagram: every call ``A->>B: name(...)`` must exist as a method
+  of B's class in the code (``createGame`` and ``create_game`` are the same
+  name). Return arrows (``-->>``) and messages without a call are skipped.
+  A participant that is neither a class in the code nor in the class diagram
+  is reported as *info*: it may be a component or a renamed class.
+- State machine: every state must appear in the code as an enum member or
+  value, a string or a name; ``AlertPending`` also matches ``Pending`` of an
+  enum whose name starts with ``Alert``.
+- The activity diagram describes a process in prose and is not checked.
+
 ``align_uml`` repairs the diagram from the code (diagram follows code). The
 opposite direction needs an LLM and lives in ``agent.py``.
 """
@@ -25,6 +40,7 @@ from __future__ import annotations
 
 import ast
 from dataclasses import dataclass, field
+import re
 from typing import Dict, List, Optional, Set, Tuple
 
 from src.agents.p4_codegen.uml_parser import _parse_member, _parse_relation, parse_class_model
@@ -154,8 +170,17 @@ def _public(name: str) -> bool:
 # ---------------------------------------------------------------------------
 # Comparison
 # ---------------------------------------------------------------------------
-def detect_drift(class_diagram: str, files: Dict[str, str]) -> DriftReport:
-    """Compare the class diagram with the code in both directions."""
+def detect_drift(
+    class_diagram: str,
+    files: Dict[str, str],
+    sequence_diagram: str = "",
+    state_diagram: str = "",
+) -> DriftReport:
+    """Compare the class diagram with the code in both directions.
+
+    The sequence and state machine diagrams, when given, are checked by
+    ``check_other_diagrams`` into ``diagram_items``.
+    """
     model = parse_class_model(class_diagram or "")
     code = collect_code_classes(files)
     items: List[DriftItem] = []
@@ -227,7 +252,160 @@ def detect_drift(class_diagram: str, files: Dict[str, str]) -> DriftReport:
             ))
 
     items.sort(key=lambda i: (i.severity != "drift", i.class_name, i.kind, i.member))
-    return DriftReport(items=items, checked_classes=sorted(uml_names | set(code)))
+    return DriftReport(
+        items=items,
+        checked_classes=sorted(uml_names | set(code)),
+        diagram_items=check_other_diagrams(
+            sequence_diagram, state_diagram, uml_names, files, code
+        ),
+    )
+
+
+# ---------------------------------------------------------------------------
+# Sequence and state machine diagrams
+# ---------------------------------------------------------------------------
+_PARTICIPANT = re.compile(r"^\s*(participant|actor)\s+(\w+)(?:\s+as\s+(.+?))?\s*$")
+# A call: A->>B, A->B, A-xB, A-)B (one dash); returns use two dashes.
+_CALL_ARROW = re.compile(r"^\s*(\w+)\s*-(?:>>|>|x|\))\s*[+-]?\s*(\w+)\s*:\s*(.*)$")
+_CALL_NAME = re.compile(r"^\s*(?:\w+\.)?([A-Za-z_]\w*)\s*\(")
+_TRANSITION = re.compile(r"^\s*(\[\*\]|\w+)\s*-->\s*(\[\*\]|\w+)")
+_STATE_DECL = re.compile(r"^\s*state\s+(?:\"[^\"]*\"\s+as\s+)?(\w+)")
+
+
+def _norm(name: str) -> str:
+    """``createGame``, ``create_game`` and ``CreateGame`` compare equal."""
+    return name.replace("_", "").lower()
+
+
+def _members(name: str, code: Dict[str, CodeClass], seen: Optional[Set[str]] = None) -> Set[str]:
+    """Normalised method, property and attribute names, base classes included."""
+    seen = seen if seen is not None else set()
+    impl = code.get(name)
+    if impl is None or name in seen:
+        return set()
+    seen.add(name)
+    found = {_norm(n) for n in (*impl.methods, *impl.properties, *impl.attributes)}
+    for base in impl.bases:
+        found |= _members(base, code, seen)
+    return found
+
+
+def _code_words(files: Dict[str, str]) -> Set[str]:
+    """Every name, attribute and short string in the code, normalised."""
+    words: Set[str] = set()
+    for path, source in files.items():
+        if not path.endswith(".py"):
+            continue
+        try:
+            tree = ast.parse(source)
+        except SyntaxError:
+            continue
+        for node in ast.walk(tree):
+            if isinstance(node, ast.Name):
+                words.add(_norm(node.id))
+            elif isinstance(node, ast.Attribute):
+                words.add(_norm(node.attr))
+            elif isinstance(node, ast.Constant) and isinstance(node.value, str) \
+                    and len(node.value) <= 40:
+                words.add(_norm(node.value))
+    return words
+
+
+def _check_sequence(diagram: str, uml_names: Set[str], code: Dict[str, CodeClass]) -> List[DriftItem]:
+    items: List[DriftItem] = []
+    lines = (diagram or "").splitlines()
+    names: Dict[str, str] = {}
+    for line in lines:
+        match = _PARTICIPANT.match(line)
+        if not match:
+            continue
+        alias, label = match.group(2), (match.group(3) or match.group(2)).strip()
+        names[alias] = label
+        if match.group(1) == "participant" and label not in code and label not in uml_names:
+            items.append(DriftItem(
+                kind="participant", direction="missing_in_code", class_name=label,
+                severity="info", location="sequence diagram",
+                detail=f"'{label}' is no class in the code or the class diagram: "
+                "a component, or a class that was renamed.",
+            ))
+    reported: Set[Tuple[str, str]] = set()
+    for number, line in enumerate(lines, start=1):
+        match = _CALL_ARROW.match(line)
+        if not match:
+            continue
+        target = names.get(match.group(2), match.group(2))
+        call = _CALL_NAME.match(match.group(3))
+        if not call or target not in code:
+            continue
+        method = call.group(1)
+        if method in code or (target, method) in reported:
+            continue  # a constructor call, or already reported
+        if _norm(method) not in _members(target, code):
+            reported.add((target, method))
+            items.append(DriftItem(
+                kind="sequence_call", direction="missing_in_code", class_name=target,
+                member=method, severity="warning", location=f"sequence diagram, line {number}",
+                detail=f"The sequence diagram calls {target}.{method}(), "
+                "which the code does not have.",
+            ))
+    return items
+
+
+def _check_states(diagram: str, files: Dict[str, str], code: Dict[str, CodeClass]) -> List[DriftItem]:
+    states: List[str] = []
+    for line in (diagram or "").splitlines():
+        if line.strip().startswith("%%"):
+            continue
+        found = _TRANSITION.match(line)
+        names = found.groups() if found else ()
+        declared = _STATE_DECL.match(line)
+        if declared:
+            # "state X {" only groups states; X itself is not a state.
+            names = () if line.rstrip().endswith("{") else (declared.group(1),)
+        for name in names:
+            if name != "[*]" and name not in states:
+                states.append(name)
+    if not states:
+        return []
+    words = _code_words(files)
+    enum_values = [
+        (_norm(impl.name), {_norm(m) for m in impl.enum_members} |
+         {_norm(v) for _l, v in impl.enum_members.values() if v})
+        for impl in code.values() if impl.is_enum
+    ]
+    classes = {_norm(name) for name in code}
+    items: List[DriftItem] = []
+    for state in states:
+        key = _norm(state)
+        if key in words or any(key in values for _e, values in enum_values):
+            continue
+        # AlertPending: an enum value with the class name in front.
+        if any(
+            key.endswith(value) and (key[: -len(value)] in classes or enum.startswith(key[: -len(value)]))
+            for enum, values in enum_values for value in values if value and len(value) < len(key)
+        ):
+            continue
+        items.append(DriftItem(
+            kind="state", direction="missing_in_code", class_name=state,
+            severity="warning", location="state machine diagram",
+            detail=f"State '{state}' is not in the code as an enum value, string or name. "
+            "It may be implicit (e.g. a deleted row) or missing.",
+        ))
+    return items
+
+
+def check_other_diagrams(
+    sequence_diagram: str,
+    state_diagram: str,
+    uml_names: Set[str],
+    files: Dict[str, str],
+    code: Optional[Dict[str, CodeClass]] = None,
+) -> List[DriftItem]:
+    """Sequence and state machine diagram against the code, by name."""
+    code = code if code is not None else collect_code_classes(files)
+    return _check_sequence(sequence_diagram, uml_names, code) + _check_states(
+        state_diagram, files, code
+    )
 
 
 def _compare_enum(name: str, uml_values: List[str], impl: CodeClass) -> List[DriftItem]:
@@ -392,5 +570,16 @@ def format_report(report: DriftReport, limit: int = 6) -> str:
         lines.append(f"- ... and {len(drift) - limit} more")
     if info:
         lines.append(f"Info only: {len(info)} implementation detail(s), e.g. exception classes.")
+    warnings = [i for i in report.diagram_items if i.severity == "warning"]
+    if warnings:
+        lines.append(
+            f"Sequence and state machine diagrams: {len(warnings)} warning(s), "
+            "not counted as drift:"
+        )
+        for item in warnings[:limit]:
+            member = f".{item.member}()" if item.member else ""
+            lines.append(f"- {item.kind} {item.class_name}{member} ({item.location})")
+        if len(warnings) > limit:
+            lines.append(f"- ... and {len(warnings) - limit} more")
     return "\n".join(lines)
 

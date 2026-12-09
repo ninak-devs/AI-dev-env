@@ -146,6 +146,14 @@ flowchart LR
   Python `ast`, in both directions: classes, public methods, attributes and enum
   values. Each item has a location (`app/models.py:141`). Exception classes and
   internal attributes are reported as *info*, not as drift.
+- **Sequence and state machine diagrams** are checked too, by name: every call
+  `A->>B: name(...)` must be a method of B's class (`createGame` matches
+  `create_game`), and every state must appear in the code as an enum value, a
+  string or a name. Findings are *warnings* in their own table: they do not
+  count as drift, because *Update diagram from code* repairs only the class
+  diagram. In the showcases this flags showcase 2's states Requested, Stored and
+  Deleted (see Known limitations); a method renamed in the code shows up as a
+  stale call in the sequence diagram.
 - **Bidirectional repair:** *Update diagram from code* rewrites the class
   diagram deterministically; *Update code from diagram* asks the LLM for the
   smallest change and checks the result again. Code changed in P7 is tested and
@@ -359,7 +367,7 @@ machine first** (`.llm_cache/` is gitignored). Approvals write into
 Offline, no API key, no network, no Docker:
 
 ```bash
-.venv/bin/python -m pytest -q          # 221 tests, 1 opt-in Docker test skipped
+.venv/bin/python -m pytest -q          # 229 tests, 1 opt-in Docker test skipped
 ```
 
 Live Docker fixture of Person 2 (no LLM):
@@ -380,6 +388,8 @@ P4_P6_APPROVE_DOCKER=1 .venv/bin/python -m pytest -q -rP tests/test_p4_p6_integr
 | `test_orchestration.py` | the LangGraph flow: review gates, refine/edit/bugfix cycles, failed phases, blocked approvals, skipped Docker steps, start at any phase |
 | `test_pipeline_ui.py` | the pipeline view drives the graph (AppTest), pipeline is the first tab |
 | `test_p7_drift.py` | drift in both directions, exceptions as info, `align_uml` round trip, the UI demo scenario |
+| `test_p7_other_diagrams.py` | sequence calls and states against the code, warnings not counted as drift, a stale sequence diagram after a rename |
+| `test_trace.py` | requirement to design, code and tests and back, id and name matching, the Traceability tab on a showcase |
 | `test_p7_maintenance.py` | the full corrective cycle (1.0.0 to 1.0.1), "not reproduced" and "no Docker" gates, API rule overriding the model, commit message |
 | `test_design_qa.py` | P2 design discussion: answers never change the design, invented ids are dropped, follow-up history is capped |
 | `test_inject_bug_check.py` | the injected-bug mutations still apply to the committed showcase code |
@@ -570,8 +580,10 @@ visibly rather than quietly.
 - A green verification is only as strong as the generated checks. In showcase 1
   the first P6 repair weakened the smoke checks; a mutation check showed that
   only the strict version catches a broken `search` (see `docs/ai_log.md`).
-- P7 compares only the class diagram with the code. *Update diagram from code*
-  changes only the class diagram; the maintenance cycle refines all seven.
+- P7 compares the class diagram with the code, and checks the sequence and
+  state machine diagrams by name only (warnings). The activity diagram is
+  prose and is not checked. *Update diagram from code* changes only the class
+  diagram; the maintenance cycle refines all seven.
 - The cache is keyed on prompts and schema: changing a prompt or an input
   invalidates the cached answers. Self-healing prompts contain test output with
   random ports, so a replay of P5 is not deterministic. Start a demo of P7 from
@@ -593,10 +605,10 @@ visibly rather than quietly.
 - The LangGraph checkpointer is in memory; a Streamlit restart loses running
   pipelines (SQLite checkpointer is an open point).
 - The pipeline view and the older phase tabs do not share state yet.
-- There is no traceability view from a requirement to the diagrams, code and
-  tests. Generated code carries no requirement ids, and only showcase 1's
-  tests name them (for example `REQ-1.4` in a module docstring); the link from requirement
-  to code runs through the use cases and the class diagram, read by hand.
+- The *Traceability* tab links requirements to code by class and method
+  names, because generated code carries no requirement ids. Only showcase 1's
+  tests name ids (for example `REQ-1.4` in a module docstring); for the others
+  the link to the tests also runs by name.
 - Showcase 2's final design is marked inconsistent (4 issues). Its state
   machine models the booking lifecycle (Requested, Stored, Deleted), but the
   code has no status field: a booking is a row that exists or is deleted.
