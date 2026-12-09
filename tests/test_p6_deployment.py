@@ -415,3 +415,52 @@ def test_named_volume_needs_a_prepared_directory():
     # An ENV line that only mentions the path does not create the directory.
     artefacts.dockerfile = _GOOD_DOCKERFILE + "ENV DB_PATH=/data/app.db\n"
     assert [i for i in agent.validate(artefacts) if "volume" in i]
+
+
+# The generated run.sh that failed live with "No module named 'app'".
+_CD_AWAY_RUN = (
+    "#!/bin/sh\nset -eu\n\n"
+    'VERIFY_DIR="$(mktemp -d /tmp/notes-verify.XXXXXX)"\n'
+    'cd "$VERIFY_DIR"\n\n'
+    'python -m app.cli add "verification note" >/dev/null\n'
+    "exec sleep infinity\n"
+)
+
+
+@pytest.mark.parametrize(
+    "script, flagged",
+    [
+        (_CD_AWAY_RUN, True),
+        (_CD_AWAY_RUN.replace("set -eu\n", "set -eu\nexport PYTHONPATH=/app\n"), False),
+        ('#!/bin/sh\ncd /app\nexec python -m app.cli\n', False),
+        ('#!/bin/sh\ncd "/app/"\nexec python3 -m app.cli\n', False),
+        ("#!/bin/sh\ncd\npython -m app.cli --help\n", True),  # plain cd goes to $HOME
+        ("#!/bin/sh\n(cd /tmp && python3 -m app.cli --help)\n", True),
+        ("#!/bin/sh\ncd /tmp\nexec sleep infinity\n", False),  # no python -m
+        ("#!/bin/sh\n# cd /tmp\nexec python -m app.cli\n", False),  # comment only
+        ("#!/bin/sh\nPYTHONPATH=/app python -m app.cli & cd /tmp\n", False),
+    ],
+)
+def test_python_module_needs_app_on_path_after_cd(script, flagged):
+    agent = DeploymentAgent(StubClient([]))
+    artefacts = DeploymentArtefacts(**{**_good_payload(), "run_script": script})
+    issues = [i for i in agent.validate(artefacts) if "PYTHONPATH" in i]
+    assert bool(issues) is flagged
+    if flagged:
+        assert issues[0].startswith("The run script changes to ")
+
+    artefacts = DeploymentArtefacts(**{**_good_payload(), "healthcheck_script": script})
+    assert bool([i for i in agent.validate(artefacts) if "PYTHONPATH" in i]) is flagged
+
+
+@pytest.mark.parametrize("showcase", sorted((Path(__file__).resolve().parents[1] / "showcases").glob("0*/p6_deployment")), ids=lambda p: p.parent.name)
+def test_showcase_scripts_pass_the_pythonpath_check(showcase):
+    agent = DeploymentAgent(StubClient([]))
+    artefacts = DeploymentArtefacts(
+        **{
+            **_good_payload(),
+            "run_script": (showcase / "run.sh").read_text(encoding="utf-8"),
+            "healthcheck_script": (showcase / "healthcheck.sh").read_text(encoding="utf-8"),
+        }
+    )
+    assert not [i for i in agent.validate(artefacts) if "PYTHONPATH" in i]

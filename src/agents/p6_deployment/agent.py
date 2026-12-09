@@ -117,6 +117,36 @@ def _unprepared_volume_targets(compose: str, dockerfile: str) -> List[str]:
     return issues
 
 
+#: ``cd <dir>`` in a shell script; the directory is optional (plain ``cd`` goes to $HOME).
+_CD = re.compile(r"""(?<![\w.$/-])cd(?:[ \t]+([^\s;&|)]+))?(?=[ \t]*(?:$|[;&|)\n]))""", re.M)
+_PYTHON_MODULE = re.compile(r"\bpython(?:3(?:\.\d+)?)?\s+-m\s")
+
+
+def _module_runs_outside_app(label: str, script: str) -> List[str]:
+    """``python -m app...`` after the script left /app without PYTHONPATH.
+
+    ``python -m`` finds the ``app`` package only through the current
+    directory or PYTHONPATH. A generated run.sh did ``cd "$(mktemp -d ...)"``
+    for its self-check and then failed with "No module named 'app'". The
+    verification image sets no PYTHONPATH, so the script must set it itself.
+    """
+    code = "\n".join(line for line in script.splitlines() if not line.lstrip().startswith("#"))
+    if not _PYTHON_MODULE.search(code) or re.search(r"\bPYTHONPATH=", code):
+        return []
+    away = [
+        (target or "$HOME").strip("\"'")
+        for target in _CD.findall(code)
+        if (target or "").strip("\"'").rstrip("/") != "/app"
+    ]
+    if not away:
+        return []
+    return [
+        f"The {label} changes to {away[0]} and then runs python -m without "
+        "setting PYTHONPATH, so Python cannot find the app package. Add "
+        "`export PYTHONPATH=/app` before the cd."
+    ]
+
+
 class _DeploymentPayload(BaseModel):
     """Schema the LLM must return for P6."""
 
@@ -398,6 +428,9 @@ class DeploymentAgent:
             if re.search(r'(?im)["\']?\bprivileged["\']?\s*:\s*["\']?(?:true|yes|on)\b', compose):
                 issues.append("docker-compose enables privileged mode.")
             issues += _unprepared_volume_targets(compose, dockerfile)
+
+        issues += _module_runs_outside_app("run script", artefacts.run_script or "")
+        issues += _module_runs_outside_app("healthcheck script", artefacts.healthcheck_script or "")
 
         for label, text in (
             ("Dockerfile", dockerfile),

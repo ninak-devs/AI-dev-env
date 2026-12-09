@@ -34,6 +34,10 @@ HARD RULES
    runs another command (for example a background worker next to a web
    server) must override the health check with one that fits it, or set
    `healthcheck: disable: true`.
+10. Start Python with `python -m app...` from /app. If a script changes to
+   another directory (for example a temporary folder for a self-check), it
+   must first `export PYTHONPATH=/app`; otherwise Python cannot find the app
+   package.
 
 Return ONLY the JSON described by the schema with these keys: 'dockerfile',
 'docker_compose', 'run_script' (a POSIX shell entrypoint), 'healthcheck_script'
