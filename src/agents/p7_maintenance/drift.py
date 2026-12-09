@@ -283,7 +283,7 @@ def _ensure_block(lines: List[str], name: str) -> Tuple[int, int]:
             lines[index:index + 1] = [f"{indent}class {name} {{", f"{indent}}}"]
             return index, index + 1
     first_relation = next(
-        (i for i, l in enumerate(lines) if _parse_relation(l) and not _header_name(l)),
+        (i for i, text in enumerate(lines) if _parse_relation(text) and not _header_name(text)),
         len(lines),
     )
     lines[first_relation:first_relation] = [f"{indent}class {name} {{", f"{indent}}}"]

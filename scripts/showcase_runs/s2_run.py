@@ -7,7 +7,6 @@ stage, so Lena can review before the next one. Completed LLM calls come from
     python s2_run.py <repo> p1|p2|p3|p3fix|export
 """
 
-import json
 import sys
 from pathlib import Path
 

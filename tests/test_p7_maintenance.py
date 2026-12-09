@@ -37,7 +37,7 @@ from src.core.state import (
     UMLDiagrams,
 )
 from src.orchestration.graph import Orchestrator
-from src.orchestration.nodes import DONE, M1, M2, M3, M4, M5, P6_VERIFY, P7
+from src.orchestration.nodes import M1, M2, M3, M4, M5, P6_VERIFY, P7
 from src.ui import pipeline_view
 
 CLASS_DIAGRAM = """classDiagram

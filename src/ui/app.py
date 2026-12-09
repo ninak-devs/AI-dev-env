@@ -5,7 +5,6 @@ Run with:  streamlit run src/ui/app.py
 from __future__ import annotations
 
 import hashlib
-import json
 from html import escape
 from pathlib import Path
 

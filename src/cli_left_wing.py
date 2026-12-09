@@ -149,9 +149,9 @@ def run(project_dir: Path, prompt: str, auto: bool, answer_text: str | None, use
     # ---- export ----------------------------------------------------------
     export_left_wing_artefacts(project_dir, doc, design)
     print(f"\nArtefacts written to {project_dir}/")
-    print(f"  - p1_requirements/requirements.json|.md")
-    print(f"  - p2_design/*.mmd + design.json")
-    print(f"  - docs/design.md (open the Markdown preview to see the diagrams)")
+    print("  - p1_requirements/requirements.json|.md")
+    print("  - p2_design/*.mmd + design.json")
+    print("  - docs/design.md (open the Markdown preview to see the diagrams)")
     print(f"P3 refinements applied: {iterations}")
     return 0
 

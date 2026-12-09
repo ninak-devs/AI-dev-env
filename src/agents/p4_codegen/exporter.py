@@ -13,7 +13,6 @@ CodeGenerationAgent), so no path escaping happens here.
 
 from __future__ import annotations
 
-import json
 from pathlib import Path
 
 from src.agents.p4_codegen.paths import safe_relative_path

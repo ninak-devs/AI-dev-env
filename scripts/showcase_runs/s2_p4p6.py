@@ -20,7 +20,7 @@ os.chdir(REPO)
 from run_pipeline_showcase import load_state  # noqa: E402
 from src.core.llm import LLMClient  # noqa: E402
 from src.orchestration.graph import Orchestrator, approval_blocker  # noqa: E402
-from src.orchestration.nodes import P4, P5_GEN, P5_RUN, P6_VERIFY, P7  # noqa: E402
+from src.orchestration.nodes import P5_RUN, P6_VERIFY, P7  # noqa: E402
 
 NAME = "02_medium_booking"
 TEST_FEEDBACK = (

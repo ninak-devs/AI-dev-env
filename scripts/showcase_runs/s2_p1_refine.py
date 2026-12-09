@@ -6,7 +6,6 @@ sends the developer's answers to Q1-Q5 plus the stdlib feedback as one
 LLM calls are cached in .llm_cache/, so a rerun is free.
 """
 
-import json
 import sys
 from pathlib import Path
 
