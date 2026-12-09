@@ -6,6 +6,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+from html import escape
 from pathlib import Path
 
 import streamlit as st
@@ -16,6 +17,7 @@ from src.agents.p2_p3_design.agent import DesignAgent
 from src.agents.p2_p3_design.exporter import export_left_wing_artefacts
 from src.agents.p4_codegen.agent import CodeGenerationAgent
 from src.agents.p4_codegen.exporter import export_right_wing_artefacts
+from src.agents.p4_codegen.uml_parser import parse_class_model
 from src.agents.p5_testing.agent import TestingAgent
 from src.agents.p5_testing.sandbox import SandboxRunner
 from src.agents.p6_deployment.agent import DeploymentAgent
@@ -160,7 +162,7 @@ def _requirements_editor(doc: RequirementsDocument) -> None:
 
 
 def render_requirements(doc: RequirementsDocument, editable: bool = False) -> None:
-    """Show the structured requirements; in the P1 tab, edit every field."""
+    """Show the structured requirements; in the Requirements tab, edit every field."""
     st.caption(f"Raw prompt: {doc.raw_prompt}")
 
     open_questions = doc.unanswered_questions()
@@ -202,8 +204,50 @@ def render_requirements(doc: RequirementsDocument, editable: bool = False) -> No
         st.markdown(f"- **{nfr.id}** [{nfr.category}] {nfr.constraint}")
 
 
-def render_design(design: UMLDiagrams) -> None:
-    """Render all seven Mermaid views plus the architectural decisions."""
+def _class_diagram_dot(source: str) -> str:
+    """Graphviz version of the class diagram, built from the P4 parser's ClassModel.
+
+    Simplified on purpose: every relation is drawn as a plain arrow
+    (inheritance, composition and dependency look the same) and stereotypes
+    such as <<interface>> are not shown. The Mermaid view stays the reference.
+    """
+    model = parse_class_model(source)
+    if not model.classes:
+        return ""
+    node_ids = {cls.name: f"class_{index}" for index, cls in enumerate(model.classes)}
+    lines = ["digraph UML {", "graph [rankdir=TB];", "node [shape=plain];"]
+    for cls in model.classes:
+        members = [
+            f"{attribute.visibility}{attribute.name}: {attribute.type}"
+            for attribute in cls.attributes
+        ] + [
+            f"{method.visibility}{method.name}({', '.join(method.parameters)})"
+            for method in cls.methods
+        ] + cls.enum_values
+        body = '<BR ALIGN="LEFT"/>'.join(escape(member) for member in members)
+        if body:
+            body = f'<TR><TD ALIGN="LEFT">{body}<BR ALIGN="LEFT"/></TD></TR>'
+        lines.append(
+            f'{node_ids[cls.name]} [label=<<TABLE BORDER="1" CELLBORDER="1" '
+            f'CELLSPACING="0" CELLPADDING="5"><TR><TD BGCOLOR="#edf6ed">'
+            f"<B>{escape(cls.name)}</B></TD></TR>{body}</TABLE>>];"
+        )
+    for relation in model.relations:
+        if relation.source in node_ids and relation.target in node_ids:
+            lines.append(
+                f"{node_ids[relation.source]} -> {node_ids[relation.target]} "
+                f'[label=<{escape(relation.label or " ")}>, '
+                f'taillabel=<{escape(relation.left_multiplicity or " ")}>, '
+                f'headlabel=<{escape(relation.right_multiplicity or " ")}>];'
+            )
+    return "\n".join([*lines, "}"])
+
+
+def render_design(design: UMLDiagrams, *, view: str = "pipeline") -> None:
+    """Show the architectural decisions and one selected diagram.
+
+    ``view`` keeps the widget keys apart where several tabs show the design.
+    """
     st.markdown("### Architecture decisions")
     if not design.architectural_decisions:
         st.info("None documented.")
@@ -217,21 +261,35 @@ def render_design(design: UMLDiagrams) -> None:
     if missing:
         st.error("Missing: " + ", ".join(missing))
 
-    for field_name, label in UMLDiagrams.DIAGRAM_FIELDS.items():
-        body = (getattr(design, field_name) or "").strip()
-        st.markdown(f"#### {label}")
-        if not body:
-            st.warning("_(diagram missing)_")
-            continue
-        # The chart is rendered directly, not inside an expander: the Mermaid
-        # component does not draw while its container is collapsed, which left
-        # every diagram but the use-case view showing source code only.
-        try:
-            show_mermaid(body, height=DIAGRAM_HEIGHT, key=f"m_{field_name}")
-        except Exception as exc:
-            st.error(f"Could not render this diagram: {exc}")
-        with st.expander("Show Mermaid source"):
-            st.code(body, language="mermaid")
+    fields = list(UMLDiagrams.DIAGRAM_FIELDS)
+    field = st.selectbox(
+        "Diagram",
+        fields,
+        index=fields.index("class_diagram"),
+        format_func=UMLDiagrams.DIAGRAM_FIELDS.__getitem__,
+        key=f"diagram_{view}",
+    )
+    body = (getattr(design, field) or "").strip()
+    if not body:
+        st.warning("_(diagram missing)_")
+        return
+    dot = _class_diagram_dot(body) if field == "class_diagram" else ""
+    simplified = bool(dot) and st.toggle(
+        "Simplified view (Graphviz)",
+        key=f"graphviz_{view}",
+        help="Easier to read, but all relations look alike and stereotypes are hidden.",
+    )
+    # Rendered directly, not inside an expander: the Mermaid component does
+    # not draw while its container is collapsed.
+    try:
+        if simplified:
+            st.graphviz_chart(dot)
+        else:
+            show_mermaid(body, height=DIAGRAM_HEIGHT, key=f"m_{view}_{field}")
+    except Exception as exc:
+        st.error(f"Could not render this diagram: {exc}")
+    with st.expander("Show Mermaid source"):
+        st.code(body, language="mermaid")
 
 
 def render_design_qa(
@@ -331,7 +389,7 @@ def render_audit(audit) -> None:
 
 def render_sidebar(showcases) -> None:
     """Project picker, cache toggle, and where to go next."""
-    st.sidebar.title("AI-Dev-Env")
+    st.sidebar.title("Project Workspace")
     st.sidebar.caption("Requirements, design, code, tests, deployment and maintenance")
 
     st.sidebar.checkbox(
@@ -389,7 +447,7 @@ def _apply_pending_load() -> None:
 
 
 def _p1_tab() -> None:
-    st.header("P1 - Requirements")
+    st.header("Requirements")
     doc = st.session_state.req_doc
 
     if doc is None:
@@ -469,7 +527,7 @@ def _p1_tab() -> None:
 
 
 def _p2_tab() -> None:
-    st.header("P2 - Design")
+    st.header("Design")
     doc = st.session_state.req_doc
     design = st.session_state.design
 
@@ -477,7 +535,7 @@ def _p2_tab() -> None:
         st.info("Complete P1 first.")
         return
     if not doc.is_approved:
-        st.warning("Approve the requirements in the P1 tab first.")
+        st.warning("Approve the requirements in the Requirements tab first.")
         return
 
     if design is None:
@@ -493,7 +551,7 @@ def _p2_tab() -> None:
     if design_is_outdated():
         st.warning(
             "The requirements changed after this design was made, so it may no "
-            "longer match them. Regenerate it, or apply the change in the P3 tab."
+            "longer match them. Regenerate it, or apply the change in the Refinement tab."
         )
         if st.button("Regenerate design from the current requirements"):
             try:
@@ -503,7 +561,7 @@ def _p2_tab() -> None:
             except LLMError as exc:
                 st.error(f"LLM error: {exc}")
 
-    render_design(design)
+    render_design(design, view="design")
     st.divider()
     render_design_qa(design, doc, key="p2", on_alternative=_apply_design_alternative)
 
@@ -522,18 +580,18 @@ def _apply_design_alternative(change_request: str) -> None:
 
 
 def _p3_tab() -> None:
-    st.header("P3 - Refinement and consistency")
+    st.header("Refinement and consistency")
     doc = st.session_state.req_doc
     design = st.session_state.design
 
     if design is None:
-        st.info("Generate a design in the P2 tab first.")
+        st.info("Generate a design in the Design tab first.")
         return
     if design_is_outdated():
         st.warning(
             "The requirements changed after this design was made. A refinement "
             "below uses the current requirements and brings the design up to date; "
-            "or regenerate it in the P2 tab."
+            "or regenerate it in the Design tab."
         )
 
     st.subheader("Change request")
@@ -574,7 +632,7 @@ def _p3_tab() -> None:
     st.divider()
     render_audit(st.session_state.design.consistency_check)
     st.divider()
-    render_design(st.session_state.design)
+    render_design(st.session_state.design, view="refinement")
 
 
 def _render_code(code) -> None:
@@ -668,7 +726,7 @@ def _render_deployment(deployment) -> None:
 
 
 def _p4_p6_tab() -> None:
-    st.header("P4-P6 - Code, tests, deployment")
+    st.header("Code, Testing & Deployment")
     doc = st.session_state.req_doc
     design = st.session_state.design
 
@@ -676,10 +734,10 @@ def _p4_p6_tab() -> None:
         st.info("Complete P1 first.")
         return
     if not doc.is_approved:
-        st.warning("Approve the requirements in the P1 tab first.")
+        st.warning("Approve the requirements in the Requirements tab first.")
         return
     if design is None or not (design.class_diagram or "").strip():
-        st.warning("Generate a design (with a class diagram) in the P2 tab first.")
+        st.warning("Generate a design with a class diagram in the Design tab first.")
         return
     inputs = (
         st.session_state.get("project_name"),
@@ -702,7 +760,7 @@ def _p4_p6_tab() -> None:
         return
 
     # ---- P4: code ------------------------------------------------------
-    st.subheader("P4 - UML-driven code generation")
+    st.subheader("UML-driven code generation")
     if st.session_state.code is None:
         st.caption(
             "Generates Python from the parsed ClassModel, then validates paths, "
@@ -726,7 +784,7 @@ def _p4_p6_tab() -> None:
         st.rerun()
     if not code.is_approved:
         if st.session_state.tests is not None:
-            st.subheader("P5 result for this code")
+            st.subheader("Test results for this code")
             _render_tests(st.session_state.tests)
         if st.button("Approve generated code", disabled=not code.validation_ok):
             code.is_approved = True
@@ -736,7 +794,7 @@ def _p4_p6_tab() -> None:
     st.divider()
 
     # ---- P5: tests -----------------------------------------------------
-    st.subheader("P5 - Test generation and self-healing")
+    st.subheader("Test generation and self-healing")
     st.caption("Review the generated tests, then approve a Docker sandbox run and up to two repair attempts.")
     tests = st.session_state.tests
     if tests is None:
@@ -772,7 +830,7 @@ def _p4_p6_tab() -> None:
     st.divider()
 
     # ---- P6: deployment ------------------------------------------------
-    st.subheader("P6 - Deployment artefacts")
+    st.subheader("Deployment artefacts")
     if st.session_state.deployment is None:
         if st.button("Generate deployment artefacts"):
             try:
@@ -862,10 +920,10 @@ def main() -> None:
     tabs = st.tabs(
         [
             "Pipeline",
-            "P1 Requirements",
-            "P2 Design",
-            "P3 Refinement",
-            "P4-P6 Code, Tests, Deployment",
+            "Requirements",
+            "Design",
+            "Refinement",
+            "Code, Testing & Deployment",
         ],
         key="main_tabs",
         on_change="rerun",

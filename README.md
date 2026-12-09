@@ -264,9 +264,14 @@ and *Load a showcase* (pulls a project from `showcases/`).
   P4, or a drift check at P7. Docker execution can be switched off on the start
   screen.
 
-**Tabs P1, P2, P3, P4-P6:** the original per-phase views of Person 1 and
-Person 2, kept as detail views. They do not share state with the pipeline view
+**Tabs Requirements, Design, Refinement, Code, Testing & Deployment:** the
+original per-phase views (P1, P2, P3, P4-P6) of Person 1 and Person 2, kept
+as detail views. They do not share state with the pipeline view
 yet. See [P4-P6 walkthrough and Docker verification](docs/PERSON2_P4_P6.md).
+
+**Diagrams** are shown one at a time with a picker, in every view. The class
+diagram also has a *Simplified view (Graphviz)*: easier to read, but all
+relations look alike and stereotypes are hidden, so Mermaid stays the default.
 
 ### Run a showcase without the UI
 
@@ -466,12 +471,12 @@ The diagram rules from the lecture case studies (*VeloCity*, *Lakeside*,
 (`src/agents/p2_p3_design/prompts.py`).
 
 **Discussing the design (`DesignAgent.explain_design`).** Under the diagrams
-(P2 tab and the pipeline's Design view) the developer can ask *why* a choice
+(Design tab and the pipeline's Design view) the developer can ask *why* a choice
 was made or ask for an alternative. Asking never changes the design. Each
 answer cites the diagram elements, requirement ids and `AD-n` decisions behind
 it, and says so when a choice is only a modelling assumption. Cited ids that do
 not exist are removed deterministically. A proposed alternative comes with its
-trade-offs; **Use as change request** sends it through P3 refinement (P2 tab)
+trade-offs; **Use as change request** sends it through P3 refinement (Design tab)
 or puts it in the feedback field at a P2/P3 review gate (pipeline), so the
 developer still approves every change.
 
