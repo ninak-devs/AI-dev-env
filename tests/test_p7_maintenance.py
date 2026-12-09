@@ -335,10 +335,11 @@ def test_failure_matching_and_commit_message():
 def test_failing_test_paths_are_namespaced_and_filtered():
     stub = StubClient([_FailingTestPayload(test_files={
         "tests/test_search.py": NEW_TEST, "tests/unit/test_more.py": NEW_TEST,
+        "tests/test_cr7_page.py": NEW_TEST,  # already prefixed: not test_cr7_cr7_page.py
         "tests/conftest.py": "x = 1\n", "app/models.py": "hacked = True\n"})])
     record = MaintenanceRecord(id="CR-7", request=REQUEST)
     tests = MaintenanceWorkflow(stub).write_failing_tests(record, {"app/models.py": MODELS}, OLD_TESTS)
-    assert set(tests) == {"tests/test_cr7_search.py", "tests/test_cr7_more.py"}
+    assert set(tests) == {"tests/test_cr7_search.py", "tests/test_cr7_more.py", "tests/test_cr7_page.py"}
 
 
 # ---------------------------------------------------------------------------

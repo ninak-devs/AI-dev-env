@@ -295,6 +295,8 @@ class MaintenanceWorkflow:
                 continue
             # Own module name per change request: never overwrite the frozen suite.
             stem = name[len("test_"):] if name.startswith("test_") else name
+            if stem.startswith(f"{prefix}_"):  # the model often names it test_cr1_... itself
+                stem = stem[len(prefix) + 1:]
             target = f"tests/test_{prefix}_{stem}"
             ast.parse(content)  # a broken test module would never turn red for the right reason
             tests[target] = content
