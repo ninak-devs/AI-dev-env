@@ -1,0 +1,723 @@
+{
+  "files": {
+    "app/__init__.py": "\"\"\"Sea Battle application package.\"\"\"\n\n__all__ = [\"models\", \"repository\", \"service\", \"cli\", \"static_page\"]\n",
+    "app/models.py": "\"\"\"Domain model for the Sea Battle game.\n\nRealises the classes ``Game``, ``Player``, ``Ship`` and ``Shot`` and the\nenumerations ``GameStatus``, ``PlayerStatus``, ``ShipStatus`` and\n``ShotResult`` from the approved class diagram.\n\"\"\"\nfrom __future__ import annotations\n\nimport enum\nimport secrets\nimport string\nimport uuid\nfrom dataclasses import dataclass, field\nfrom datetime import datetime, timezone\nfrom typing import List, Optional, Sequence, Set, Tuple\n\nGRID_SIZE = 10\nFLEET_LENGTHS: Tuple[int, ...] = (5, 4, 3, 3, 2)\nTOTAL_SHIP_CELLS = sum(FLEET_LENGTHS)  # 17\nJOIN_CODE_ALPHABET = string.ascii_uppercase + string.digits\nJOIN_CODE_LENGTH = 6\nTOKEN_BYTES = 32\nORIENTATIONS = (\"horizontal\", \"vertical\")\n\n\n# ---------------------------------------------------------------------------\n# Errors\n# ---------------------------------------------------------------------------\nclass GameError(Exception):\n    \"\"\"Base class for all typed, HTTP-mappable game errors.\"\"\"\n\n    code = \"error\"\n    http_status = 400\n\n    def __init__(self, message: str, code: Optional[str] = None,\n                 http_status: Optional[int] = None) -> None:\n        super().__init__(message)\n        self.message = message\n        if code is not None:\n            self.code = code\n        if http_status is not None:\n            self.http_status = http_status\n\n\nclass ValidationError(GameError):\n    code = \"invalid_request\"\n    http_status = 400\n\n\nclass AuthError(GameError):\n    code = \"unauthorized\"\n    http_status = 401\n\n\nclass ForbiddenError(GameError):\n    code = \"forbidden\"\n    http_status = 403\n\n\nclass NotFoundError(GameError):\n    code = \"not_found\"\n    http_status = 404\n\n\nclass ConflictError(GameError):\n    code = \"conflict\"\n    http_status = 409\n\n\n# ---------------------------------------------------------------------------\n# Helpers\n# ---------------------------------------------------------------------------\ndef utcnow() -> str:\n    \"\"\"Return the current UTC timestamp as an ISO-8601 string.\"\"\"\n    return datetime.now(timezone.utc).isoformat(timespec=\"seconds\")\n\n\ndef generate_join_code() -> str:\n    \"\"\"Return a fresh 6 character ``[A-Z0-9]`` join code.\"\"\"\n    return \"\".join(secrets.choice(JOIN_CODE_ALPHABET) for _ in range(JOIN_CODE_LENGTH))\n\n\ndef generate_token() -> str:\n    \"\"\"Return a fresh, URL-safe player token (>= 32 characters).\"\"\"\n    return secrets.token_urlsafe(TOKEN_BYTES)\n\n\n# ---------------------------------------------------------------------------\n# Enumerations\n# ---------------------------------------------------------------------------\nclass GameStatus(enum.Enum):\n    waiting_for_opponent = \"waiting_for_opponent\"\n    waiting_for_fleets = \"waiting_for_fleets\"\n    active = \"active\"\n    finished = \"finished\"\n\n\nclass PlayerStatus(enum.Enum):\n    joined = \"joined\"\n    fleet_placed = \"fleet_placed\"\n\n\nclass ShipStatus(enum.Enum):\n    afloat = \"afloat\"\n    sunk = \"sunk\"\n\n\nclass ShotResult(enum.Enum):\n    miss = \"miss\"\n    hit = \"hit\"\n    sunk = \"sunk\"\n\n\n# ---------------------------------------------------------------------------\n# Ship\n# ---------------------------------------------------------------------------\n@dataclass\nclass Ship:\n    \"\"\"A single ship of a player's fleet.\"\"\"\n\n    shipId: str\n    length: int\n    startRow: int\n    startCol: int\n    orientation: str\n    status: ShipStatus = ShipStatus.afloat\n    # Internal bookkeeping: cells of this ship that have already been hit.\n    hits: Set[Tuple[int, int]] = field(default_factory=set, repr=False, compare=False)\n\n    def cells(self) -> List[Tuple[int, int]]:\n        \"\"\"Return the grid coordinates occupied by this ship.\"\"\"\n        if self.orientation == \"horizontal\":\n            return [(self.startRow, self.startCol + i) for i in range(self.length)]\n        return [(self.startRow + i, self.startCol) for i in range(self.length)]\n\n    def isSunk(self) -> bool:\n        \"\"\"Return ``True`` when every cell of this ship has been hit.\"\"\"\n        if self.status == ShipStatus.sunk:\n            return True\n        return set(self.cells()) <= self.hits\n\n\n# ---------------------------------------------------------------------------\n# Shot\n# ---------------------------------------------------------------------------\n@dataclass\nclass Shot:\n    \"\"\"A single shot fired by a player at the opponent grid.\"\"\"\n\n    shotId: str\n    targetRow: int\n    targetCol: int\n    result: ShotResult = ShotResult.miss\n    shipLength: Optional[int] = None\n    firedAt: str = \"\"\n    playerId: Optional[str] = None\n\n    def resolve(self, opponentShips: Sequence[Ship]) -> ShotResult:\n        \"\"\"Resolve this shot against the opponent fleet and return the result.\"\"\"\n        target = (self.targetRow, self.targetCol)\n        for ship in opponentShips:\n            if target in ship.cells():\n                ship.hits.add(target)\n                if set(ship.cells()) <= ship.hits:\n                    ship.status = ShipStatus.sunk\n                    self.result = ShotResult.sunk\n                    self.shipLength = ship.length\n                else:\n                    self.result = ShotResult.hit\n                    self.shipLength = None\n                return self.result\n        self.result = ShotResult.miss\n        self.shipLength = None\n        return self.result\n\n\n# ---------------------------------------------------------------------------\n# Player\n# ---------------------------------------------------------------------------\n@dataclass\nclass Player:\n    \"\"\"A participant of a game.\"\"\"\n\n    playerId: str\n    token: str\n    playerNumber: int\n    status: PlayerStatus = PlayerStatus.joined\n    ships: List[Ship] = field(default_factory=list)\n\n    def placeFleet(self, ships: Sequence[Ship]) -> None:\n        \"\"\"Store the complete fleet for this player.\"\"\"\n        self.ships = list(ships)\n        self.status = PlayerStatus.fleet_placed\n\n    def hasFleet(self) -> bool:\n        \"\"\"Return ``True`` when this player has already placed a fleet.\"\"\"\n        return len(self.ships) > 0\n\n\n# ---------------------------------------------------------------------------\n# Game\n# ---------------------------------------------------------------------------\n@dataclass\nclass Game:\n    \"\"\"A two player Sea Battle game.\"\"\"\n\n    gameId: str\n    joinCode: str\n    status: GameStatus = GameStatus.waiting_for_opponent\n    currentTurnPlayerNumber: Optional[int] = None\n    winnerPlayerNumber: Optional[int] = None\n    players: List[Player] = field(default_factory=list)\n    shots: List[Shot] = field(default_factory=list)\n\n    # -- factory ----------------------------------------------------------\n    @classmethod\n    def create(cls) -> \"Game\":\n        \"\"\"Create a brand new game with the creator stored as player 1.\"\"\"\n        game = cls(gameId=uuid.uuid4().hex, joinCode=generate_join_code())\n        game.players.append(\n            Player(playerId=uuid.uuid4().hex, token=generate_token(), playerNumber=1)\n        )\n        return game\n\n    # -- lookups ----------------------------------------------------------\n    def playerById(self, playerId: str) -> Player:\n        for player in self.players:\n            if player.playerId == playerId:\n                return player\n        raise ForbiddenError(\"player does not belong to this game\")\n\n    def playerByNumber(self, playerNumber: int) -> Optional[Player]:\n        for player in self.players:\n            if player.playerNumber == playerNumber:\n                return player\n        return None\n\n    def opponentOf(self, player: Player) -> Player:\n        for other in self.players:\n            if other.playerId != player.playerId:\n                return other\n        raise ConflictError(\"opponent has not joined yet\")\n\n    # -- behaviour --------------------------------------------------------\n    def join(self, joinCode: str) -> Player:\n        \"\"\"Join the second player to this game and return it.\"\"\"\n        if joinCode != self.joinCode:\n            raise NotFoundError(\"unknown join code\")\n        if len(self.players) >= 2:\n            raise ConflictError(\"game already has two players\")\n        player = Player(\n            playerId=uuid.uuid4().hex,\n            token=generate_token(),\n            playerNumber=2,\n        )\n        self.players.append(player)\n        self.status = GameStatus.waiting_for_fleets\n        return player\n\n    def fire(self, playerId: str, row: int, col: int) -> Shot:\n        \"\"\"Fire at the opponent grid and return the resolved shot.\"\"\"\n        if self.status != GameStatus.active:\n            raise ConflictError(\"game is not active\")\n        player = self.playerById(playerId)\n        if self.currentTurnPlayerNumber != player.playerNumber:\n            raise ConflictError(\"not your turn\")\n        if not isinstance(row, int) or isinstance(row, bool) or \\\n                not isinstance(col, int) or isinstance(col, bool):\n            raise ValidationError(\"row and col must be integers\")\n        for shot in self.shots:\n            if shot.playerId == playerId and shot.targetRow == row and shot.targetCol == col:\n                raise ConflictError(\"cell already targeted\")\n        if not (0 <= row < GRID_SIZE and 0 <= col < GRID_SIZE):\n            raise ValidationError(\"target outside the 10x10 grid\")\n\n        opponent = self.opponentOf(player)\n        shot = Shot(\n            shotId=uuid.uuid4().hex,\n            targetRow=row,\n            targetCol=col,\n            firedAt=utcnow(),\n            playerId=playerId,\n        )\n        shot.resolve(opponent.ships)\n        self.shots.append(shot)\n\n        if self._fleetSunk(opponent):\n            self.status = GameStatus.finished\n            self.winnerPlayerNumber = player.playerNumber\n            self.currentTurnPlayerNumber = None\n        else:\n            self.currentTurnPlayerNumber = opponent.playerNumber\n        return shot\n\n    def resign(self, playerId: str) -> None:\n        \"\"\"Resign the game; the other player wins immediately.\"\"\"\n        if len(self.players) < 2:\n            raise ConflictError(\"cannot resign a game with fewer than two players\")\n        if self.status == GameStatus.finished:\n            raise ConflictError(\"game is already finished\")\n        player = self.playerById(playerId)\n        opponent = self.opponentOf(player)\n        self.status = GameStatus.finished\n        self.winnerPlayerNumber = opponent.playerNumber\n        self.currentTurnPlayerNumber = None\n\n    def isFinished(self) -> bool:\n        return self.status == GameStatus.finished\n\n    # -- internals --------------------------------------------------------\n    def _fleetSunk(self, player: Player) -> bool:\n        if not player.ships:\n            return False\n        return all(ship.isSunk() for ship in player.ships)\n",
+    "app/repository.py": "\"\"\"SQLite persistence layer for the Sea Battle domain model.\"\"\"\nfrom __future__ import annotations\n\nimport contextlib\nimport sqlite3\nimport threading\nfrom typing import Iterator, List, Optional\n\nfrom .models import (\n    Game,\n    GameStatus,\n    Player,\n    PlayerStatus,\n    Ship,\n    ShipStatus,\n    Shot,\n    ShotResult,\n)\n\nSCHEMA_STATEMENTS = (\n    \"\"\"\n    CREATE TABLE IF NOT EXISTS games (\n        game_id                    TEXT PRIMARY KEY,\n        join_code                  TEXT NOT NULL UNIQUE,\n        status                     TEXT NOT NULL,\n        current_turn_player_number INTEGER,\n        winner_player_number       INTEGER\n    )\n    \"\"\",\n    \"\"\"\n    CREATE TABLE IF NOT EXISTS players (\n        player_id     TEXT PRIMARY KEY,\n        game_id       TEXT NOT NULL REFERENCES games(game_id),\n        token         TEXT NOT NULL UNIQUE,\n        player_number INTEGER NOT NULL,\n        status        TEXT NOT NULL\n    )\n    \"\"\",\n    \"\"\"\n    CREATE TABLE IF NOT EXISTS ships (\n        ship_id     TEXT PRIMARY KEY,\n        player_id   TEXT NOT NULL REFERENCES players(player_id),\n        length      INTEGER NOT NULL,\n        start_row   INTEGER NOT NULL,\n        start_col   INTEGER NOT NULL,\n        orientation TEXT NOT NULL,\n        status      TEXT NOT NULL\n    )\n    \"\"\",\n    \"\"\"\n    CREATE TABLE IF NOT EXISTS shots (\n        shot_id     TEXT PRIMARY KEY,\n        game_id     TEXT NOT NULL REFERENCES games(game_id),\n        player_id   TEXT NOT NULL REFERENCES players(player_id),\n        target_row  INTEGER NOT NULL,\n        target_col  INTEGER NOT NULL,\n        result      TEXT NOT NULL,\n        ship_length INTEGER,\n        fired_at    TEXT NOT NULL\n    )\n    \"\"\",\n    \"CREATE INDEX IF NOT EXISTS idx_players_game ON players(game_id)\",\n    \"CREATE INDEX IF NOT EXISTS idx_ships_player ON ships(player_id)\",\n    \"CREATE INDEX IF NOT EXISTS idx_shots_game ON shots(game_id)\",\n)\n\n\nclass GameRepository:\n    \"\"\"Stores and reconstructs every game in a local SQLite file.\n\n    A single connection guarded by a re-entrant lock is used so that every\n    mutating action is serialised.  Mutating actions additionally run inside\n    ``BEGIN IMMEDIATE`` transactions (see :meth:`transaction`).\n    \"\"\"\n\n    def __init__(self, db_path: str) -> None:\n        self.db_path = db_path\n        self._lock = threading.RLock()\n        self._conn = sqlite3.connect(\n            db_path, check_same_thread=False, isolation_level=None\n        )\n        self._conn.row_factory = sqlite3.Row\n        self._conn.execute(\"PRAGMA journal_mode=WAL\")\n        self._conn.execute(\"PRAGMA foreign_keys=ON\")\n        self._init_schema()\n\n    # -- connection management -------------------------------------------\n    def _init_schema(self) -> None:\n        with self._lock:\n            for statement in SCHEMA_STATEMENTS:\n                self._conn.execute(statement)\n\n    @contextlib.contextmanager\n    def transaction(self) -> Iterator[sqlite3.Connection]:\n        \"\"\"Run a block inside one serialised ``BEGIN IMMEDIATE`` transaction.\"\"\"\n        with self._lock:\n            self._conn.execute(\"BEGIN IMMEDIATE\")\n            try:\n                yield self._conn\n            except BaseException:\n                self._conn.execute(\"ROLLBACK\")\n                raise\n            else:\n                self._conn.execute(\"COMMIT\")\n\n    @contextlib.contextmanager\n    def read(self) -> Iterator[sqlite3.Connection]:\n        \"\"\"Run a read-only block while holding the connection lock.\"\"\"\n        with self._lock:\n            yield self._conn\n\n    def close(self) -> None:\n        with self._lock:\n            self._conn.close()\n\n    # -- writes -----------------------------------------------------------\n    def insert_game(self, conn: sqlite3.Connection, game: Game) -> None:\n        conn.execute(\n            \"INSERT INTO games (game_id, join_code, status, current_turn_player_number,\"\n            \" winner_player_number) VALUES (?, ?, ?, ?, ?)\",\n            (\n                game.gameId,\n                game.joinCode,\n                game.status.value,\n                game.currentTurnPlayerNumber,\n                game.winnerPlayerNumber,\n            ),\n        )\n\n    def update_game(self, conn: sqlite3.Connection, game: Game) -> None:\n        conn.execute(\n            \"UPDATE games SET status = ?, current_turn_player_number = ?,\"\n            \" winner_player_number = ? WHERE game_id = ?\",\n            (\n                game.status.value,\n                game.currentTurnPlayerNumber,\n                game.winnerPlayerNumber,\n                game.gameId,\n            ),\n        )\n\n    def insert_player(self, conn: sqlite3.Connection, game_id: str, player: Player) -> None:\n        conn.execute(\n            \"INSERT INTO players (player_id, game_id, token, player_number, status)\"\n            \" VALUES (?, ?, ?, ?, ?)\",\n            (\n                player.playerId,\n                game_id,\n                player.token,\n                player.playerNumber,\n                player.status.value,\n            ),\n        )\n\n    def update_player(self, conn: sqlite3.Connection, player: Player) -> None:\n        conn.execute(\n            \"UPDATE players SET status = ? WHERE player_id = ?\",\n            (player.status.value, player.playerId),\n        )\n\n    def insert_ships(self, conn: sqlite3.Connection, player_id: str, ships: List[Ship]) -> None:\n        conn.executemany(\n            \"INSERT INTO ships (ship_id, player_id, length, start_row, start_col,\"\n            \" orientation, status) VALUES (?, ?, ?, ?, ?, ?, ?)\",\n            [\n                (\n                    ship.shipId,\n                    player_id,\n                    ship.length,\n                    ship.startRow,\n                    ship.startCol,\n                    ship.orientation,\n                    ship.status.value,\n                )\n                for ship in ships\n            ],\n        )\n\n    def update_ship(self, conn: sqlite3.Connection, ship: Ship) -> None:\n        conn.execute(\n            \"UPDATE ships SET status = ? WHERE ship_id = ?\",\n            (ship.status.value, ship.shipId),\n        )\n\n    def insert_shot(self, conn: sqlite3.Connection, game_id: str, shot: Shot) -> None:\n        conn.execute(\n            \"INSERT INTO shots (shot_id, game_id, player_id, target_row, target_col,\"\n            \" result, ship_length, fired_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)\",\n            (\n                shot.shotId,\n                game_id,\n                shot.playerId,\n                shot.targetRow,\n                shot.targetCol,\n                shot.result.value,\n                shot.shipLength,\n                shot.firedAt,\n            ),\n        )\n\n    # -- reads ------------------------------------------------------------\n    def join_code_exists(self, conn: sqlite3.Connection, join_code: str) -> bool:\n        row = conn.execute(\n            \"SELECT 1 FROM games WHERE join_code = ?\", (join_code,)\n        ).fetchone()\n        return row is not None\n\n    def find_game_by_join_code(self, conn: sqlite3.Connection, join_code: str) -> Optional[Game]:\n        row = conn.execute(\n            \"SELECT game_id FROM games WHERE join_code = ?\", (join_code,)\n        ).fetchone()\n        if row is None:\n            return None\n        return self.load_game(conn, row[\"game_id\"])\n\n    def load_game(self, conn: sqlite3.Connection, game_id: str) -> Optional[Game]:\n        row = conn.execute(\n            \"SELECT * FROM games WHERE game_id = ?\", (game_id,)\n        ).fetchone()\n        if row is None:\n            return None\n\n        game = Game(\n            gameId=row[\"game_id\"],\n            joinCode=row[\"join_code\"],\n            status=GameStatus(row[\"status\"]),\n            currentTurnPlayerNumber=row[\"current_turn_player_number\"],\n            winnerPlayerNumber=row[\"winner_player_number\"],\n        )\n\n        player_rows = conn.execute(\n            \"SELECT * FROM players WHERE game_id = ? ORDER BY player_number\", (game_id,)\n        ).fetchall()\n        for prow in player_rows:\n            player = Player(\n                playerId=prow[\"player_id\"],\n                token=prow[\"token\"],\n                playerNumber=prow[\"player_number\"],\n                status=PlayerStatus(prow[\"status\"]),\n            )\n            ship_rows = conn.execute(\n                \"SELECT * FROM ships WHERE player_id = ? ORDER BY length DESC\",\n                (player.playerId,),\n            ).fetchall()\n            for srow in ship_rows:\n                player.ships.append(\n                    Ship(\n                        shipId=srow[\"ship_id\"],\n                        length=srow[\"length\"],\n                        startRow=srow[\"start_row\"],\n                        startCol=srow[\"start_col\"],\n                        orientation=srow[\"orientation\"],\n                        status=ShipStatus(srow[\"status\"]),\n                    )\n                )\n            game.players.append(player)\n\n        shot_rows = conn.execute(\n            \"SELECT * FROM shots WHERE game_id = ? ORDER BY fired_at, rowid\", (game_id,)\n        ).fetchall()\n        for srow in shot_rows:\n            game.shots.append(\n                Shot(\n                    shotId=srow[\"shot_id\"],\n                    targetRow=srow[\"target_row\"],\n                    targetCol=srow[\"target_col\"],\n                    result=ShotResult(srow[\"result\"]),\n                    shipLength=srow[\"ship_length\"],\n                    firedAt=srow[\"fired_at\"],\n                    playerId=srow[\"player_id\"],\n                )\n            )\n\n        # Reconstruct per-ship hit bookkeeping from the shot history.\n        for player in game.players:\n            incoming = {\n                (shot.targetRow, shot.targetCol)\n                for shot in game.shots\n                if shot.playerId != player.playerId\n            }\n            for ship in player.ships:\n                ship.hits = {cell for cell in ship.cells() if cell in incoming}\n                if set(ship.cells()) <= ship.hits:\n                    ship.status = ShipStatus.sunk\n\n        return game\n",
+    "app/service.py": "\"\"\"Business logic for the Sea Battle game.\"\"\"\nfrom __future__ import annotations\n\nimport secrets\nimport uuid\nfrom typing import Any, Dict, List, Optional, Sequence\n\nfrom .models import (\n    FLEET_LENGTHS,\n    GRID_SIZE,\n    ORIENTATIONS,\n    ConflictError,\n    Game,\n    GameStatus,\n    NotFoundError,\n    Player,\n    Ship,\n    ValidationError,\n    AuthError,\n)\nfrom .repository import GameRepository\n\n\ndef _as_int(value: Any, field_name: str) -> int:\n    if isinstance(value, bool) or not isinstance(value, int):\n        raise ValidationError(f\"{field_name} must be an integer\")\n    return value\n\n\ndef _pick(item: Dict[str, Any], *names: str) -> Any:\n    for name in names:\n        if name in item:\n            return item[name]\n    return None\n\n\nclass FleetValidator:\n    \"\"\"Validates a complete fleet submission (all-or-nothing).\"\"\"\n\n    @staticmethod\n    def validate(payload: Any) -> List[Ship]:\n        if not isinstance(payload, list):\n            raise ValidationError(\"fleet must be a list of five ships\")\n        if len(payload) != len(FLEET_LENGTHS):\n            raise ValidationError(\"fleet must contain exactly five ships\")\n\n        ships: List[Ship] = []\n        for index, item in enumerate(payload):\n            if not isinstance(item, dict):\n                raise ValidationError(f\"ship {index + 1} must be an object\")\n\n            length = _as_int(_pick(item, \"length\"), f\"ship {index + 1} length\")\n            start_row = _as_int(\n                _pick(item, \"start_row\", \"startRow\"), f\"ship {index + 1} start_row\"\n            )\n            start_col = _as_int(\n                _pick(item, \"start_col\", \"startCol\"), f\"ship {index + 1} start_col\"\n            )\n            orientation = _pick(item, \"orientation\")\n            if orientation not in ORIENTATIONS:\n                raise ValidationError(\n                    f\"ship {index + 1} orientation must be 'horizontal' or 'vertical'\"\n                )\n            if not (0 <= start_row < GRID_SIZE and 0 <= start_col < GRID_SIZE):\n                raise ValidationError(f\"ship {index + 1} start cell is outside the grid\")\n\n            ship = Ship(\n                shipId=uuid.uuid4().hex,\n                length=length,\n                startRow=start_row,\n                startCol=start_col,\n                orientation=orientation,\n            )\n            for row, col in ship.cells():\n                if not (0 <= row < GRID_SIZE and 0 <= col < GRID_SIZE):\n                    raise ValidationError(f\"ship {index + 1} extends outside the grid\")\n            ships.append(ship)\n\n        if sorted(ship.length for ship in ships) != sorted(FLEET_LENGTHS):\n            raise ValidationError(\"fleet must have ship lengths 5, 4, 3, 3 and 2\")\n\n        occupied = set()\n        for ship in ships:\n            for cell in ship.cells():\n                if cell in occupied:\n                    raise ValidationError(\"ships may not overlap\")\n                occupied.add(cell)\n\n        return ships\n\n\nclass TokenAuthenticator:\n    \"\"\"Resolves a player token to the owning player of a game.\"\"\"\n\n    @staticmethod\n    def authenticate(game: Game, token: Optional[str]) -> Player:\n        if not token or not isinstance(token, str):\n            raise AuthError(\"missing player token\")\n        for player in game.players:\n            if secrets.compare_digest(player.token, token):\n                return player\n        raise AuthError(\"invalid player token\")\n\n\nclass BattleResolver:\n    \"\"\"Resolves a shot against the opponent fleet.\"\"\"\n\n    @staticmethod\n    def resolve(shot, opponent_ships: Sequence[Ship]):\n        return shot.resolve(opponent_ships)\n\n\nclass GameService:\n    \"\"\"Application service coordinating validation, transactions and views.\"\"\"\n\n    def __init__(self, repository: GameRepository) -> None:\n        self.repository = repository\n        self.validator = FleetValidator()\n        self.authenticator = TokenAuthenticator()\n        self.resolver = BattleResolver()\n\n    # -- commands ---------------------------------------------------------\n    def create_game(self) -> Dict[str, Any]:\n        with self.repository.transaction() as conn:\n            game = None\n            for _ in range(50):\n                candidate = Game.create()\n                if not self.repository.join_code_exists(conn, candidate.joinCode):\n                    game = candidate\n                    break\n            if game is None:\n                raise ConflictError(\"could not allocate a unique join code\")\n            self.repository.insert_game(conn, game)\n            self.repository.insert_player(conn, game.gameId, game.players[0])\n\n        creator = game.players[0]\n        return {\n            \"game_id\": game.gameId,\n            \"join_code\": game.joinCode,\n            \"player_token\": creator.token,\n            \"player_number\": creator.playerNumber,\n            \"status\": game.status.value,\n        }\n\n    def join_game(self, join_code: str) -> Dict[str, Any]:\n        if not isinstance(join_code, str) or not join_code.strip():\n            raise ValidationError(\"join code is required\")\n        code = join_code.strip().upper()\n\n        with self.repository.transaction() as conn:\n            game = self.repository.find_game_by_join_code(conn, code)\n            if game is None:\n                raise NotFoundError(\"unknown join code\")\n            player = game.join(code)\n            self.repository.insert_player(conn, game.gameId, player)\n            self.repository.update_game(conn, game)\n\n        return {\n            \"game_id\": game.gameId,\n            \"player_token\": player.token,\n            \"player_number\": player.playerNumber,\n            \"status\": game.status.value,\n        }\n\n    def place_fleet(self, game_id: str, token: Optional[str], payload: Any) -> Dict[str, Any]:\n        with self.repository.transaction() as conn:\n            game = self.repository.load_game(conn, game_id)\n            if game is None:\n                raise NotFoundError(\"unknown game\")\n            player = self.authenticator.authenticate(game, token)\n\n            if player.hasFleet():\n                raise ConflictError(\"fleet already placed\")\n            if game.status not in (GameStatus.waiting_for_opponent, GameStatus.waiting_for_fleets):\n                raise ConflictError(\"fleets cannot be placed now\")\n\n            ships = self.validator.validate(payload)\n            player.placeFleet(ships)\n            self.repository.insert_ships(conn, player.playerId, ships)\n            self.repository.update_player(conn, player)\n\n            if len(game.players) == 2 and all(p.hasFleet() for p in game.players):\n                game.status = GameStatus.active\n                game.currentTurnPlayerNumber = 1\n            self.repository.update_game(conn, game)\n\n        return {\n            \"status\": game.status.value,\n            \"current_turn\": game.currentTurnPlayerNumber,\n            \"ships_placed\": len(player.ships),\n        }\n\n    def fire(self, game_id: str, token: Optional[str], row: Any, col: Any) -> Dict[str, Any]:\n        with self.repository.transaction() as conn:\n            game = self.repository.load_game(conn, game_id)\n            if game is None:\n                raise NotFoundError(\"unknown game\")\n            player = self.authenticator.authenticate(game, token)\n\n            shot = game.fire(player.playerId, row, col)\n            self.repository.insert_shot(conn, game.gameId, shot)\n            for participant in game.players:\n                for ship in participant.ships:\n                    self.repository.update_ship(conn, ship)\n            self.repository.update_game(conn, game)\n\n        return {\n            \"row\": shot.targetRow,\n            \"col\": shot.targetCol,\n            \"result\": shot.result.value,\n            \"ship_length\": shot.shipLength,\n            \"status\": game.status.value,\n            \"current_turn\": game.currentTurnPlayerNumber,\n            \"winner\": game.winnerPlayerNumber,\n            \"game_over\": game.status == GameStatus.finished,\n        }\n\n    def resign(self, game_id: str, token: Optional[str]) -> Dict[str, Any]:\n        with self.repository.transaction() as conn:\n            game = self.repository.load_game(conn, game_id)\n            if game is None:\n                raise NotFoundError(\"unknown game\")\n            player = self.authenticator.authenticate(game, token)\n            game.resign(player.playerId)\n            self.repository.update_game(conn, game)\n\n        return {\n            \"status\": game.status.value,\n            \"winner\": game.winnerPlayerNumber,\n        }\n\n    # -- queries ----------------------------------------------------------\n    def state(self, game_id: str, token: Optional[str]) -> Dict[str, Any]:\n        with self.repository.read() as conn:\n            game = self.repository.load_game(conn, game_id)\n            if game is None:\n                raise NotFoundError(\"unknown game\")\n            player = self.authenticator.authenticate(game, token)\n            opponent = None\n            for other in game.players:\n                if other.playerId != player.playerId:\n                    opponent = other\n                    break\n\n            own_shots = [s for s in game.shots if s.playerId == player.playerId]\n            incoming = [s for s in game.shots if s.playerId != player.playerId]\n\n            sunk_enemy_cells: List[List[int]] = []\n            if opponent is not None:\n                for ship in opponent.ships:\n                    if ship.isSunk():\n                        for row, col in ship.cells():\n                            sunk_enemy_cells.append([row, col])\n\n            return {\n                \"game_id\": game.gameId,\n                \"join_code\": game.joinCode,\n                \"status\": game.status.value,\n                \"current_turn\": game.currentTurnPlayerNumber,\n                \"winner\": game.winnerPlayerNumber,\n                \"your_player_number\": player.playerNumber,\n                \"your_turn\": (\n                    game.status == GameStatus.active\n                    and game.currentTurnPlayerNumber == player.playerNumber\n                ),\n                \"players_joined\": len(game.players),\n                \"opponent_has_fleet\": bool(opponent and opponent.hasFleet()),\n                \"your_fleet\": [self._ship_view(ship) for ship in player.ships],\n                \"your_shots\": [self._shot_view(shot) for shot in own_shots],\n                \"opponent_shots\": [\n                    {\n                        \"row\": shot.targetRow,\n                        \"col\": shot.targetCol,\n                        \"result\": shot.result.value,\n                        \"ship_length\": shot.shipLength,\n                    }\n                    for shot in incoming\n                ],\n                \"sunk_enemy_cells\": sunk_enemy_cells,\n            }\n\n    # -- view helpers -----------------------------------------------------\n    @staticmethod\n    def _ship_view(ship: Ship) -> Dict[str, Any]:\n        return {\n            \"ship_id\": ship.shipId,\n            \"length\": ship.length,\n            \"start_row\": ship.startRow,\n            \"start_col\": ship.startCol,\n            \"orientation\": ship.orientation,\n            \"status\": ship.status.value,\n            \"cells\": [[row, col] for row, col in ship.cells()],\n        }\n\n    @staticmethod\n    def _shot_view(shot) -> Dict[str, Any]:\n        return {\n            \"shot_id\": shot.shotId,\n            \"row\": shot.targetRow,\n            \"col\": shot.targetCol,\n            \"result\": shot.result.value,\n            \"ship_length\": shot.shipLength,\n            \"fired_at\": shot.firedAt,\n        }\n",
+    "app/static_page.py": "\"\"\"Embedded single-page HTML client for the Sea Battle server.\n\nThe page is kept as a Python string constant so that the application ships\nwithout any static asset directory (only ``.py`` files are deployed).\n\"\"\"\nfrom __future__ import annotations\n\nINDEX_HTML = \"\"\"<!DOCTYPE html>\n<html lang=\"en\">\n<head>\n<meta charset=\"utf-8\" />\n<meta name=\"viewport\" content=\"width=device-width, initial-scale=1\" />\n<title>Sea Battle</title>\n<style>\n  body { font-family: system-ui, sans-serif; margin: 1rem; background: #0b1c2c; color: #e8f1f8; }\n  h1 { font-size: 1.4rem; margin: 0 0 .5rem 0; }\n  h2 { font-size: 1rem; margin: .2rem 0 .4rem 0; }\n  button { padding: .4rem .8rem; margin: .2rem .2rem .2rem 0; cursor: pointer; border-radius: 4px; border: 1px solid #2a4a66; background: #17405f; color: #e8f1f8; }\n  button:hover { background: #1f557d; }\n  input, select { padding: .25rem; margin: .1rem .3rem .1rem 0; width: 4rem; background: #0f2b42; color: #e8f1f8; border: 1px solid #2a4a66; border-radius: 4px; }\n  .grid { display: grid; grid-template-columns: repeat(10, 28px); grid-template-rows: repeat(10, 28px); gap: 2px; margin: .5rem 0; }\n  .cell { width: 28px; height: 28px; background: #123a5a; border-radius: 3px; }\n  .cell.ship { background: #4c9be8; }\n  .cell.hit { background: #e05a4c; }\n  .cell.miss { background: #6b7c8c; }\n  .cell.sunk { background: #8b1f14; }\n  .cell.clickable:hover { outline: 2px solid #ffd166; }\n  .row { display: flex; align-items: center; gap: .3rem; flex-wrap: wrap; }\n  .panel { border: 1px solid #2a4a66; padding: .6rem; margin: .6rem 0; border-radius: 6px; }\n  .muted { color: #9fb6c9; font-size: .85rem; }\n  .code { font-family: monospace; font-size: 1.1rem; letter-spacing: .15rem; color: #ffd166; }\n</style>\n</head>\n<body>\n<h1>Sea Battle</h1>\n<div id=\"status\" class=\"muted\">Not connected.</div>\n\n<div id=\"lobby\" class=\"panel\">\n  <button id=\"createBtn\">Create game</button>\n  <input id=\"joinCodeInput\" maxlength=\"6\" placeholder=\"CODE\" style=\"width:6rem\" />\n  <button id=\"joinBtn\">Join game</button>\n  <div id=\"lobbyMsg\" class=\"muted\"></div>\n</div>\n\n<div id=\"fleetPanel\" class=\"panel\" hidden>\n  <h2>Place your fleet</h2>\n  <button id=\"randomBtn\">Random fleet</button>\n  <div id=\"manualRows\"></div>\n  <button id=\"submitFleetBtn\">Submit fleet</button>\n  <div id=\"fleetMsg\" class=\"muted\"></div>\n</div>\n\n<div id=\"gamePanel\" hidden>\n  <div class=\"panel\">\n    <h2>Your grid</h2>\n    <div id=\"ownGrid\" class=\"grid\"></div>\n  </div>\n  <div class=\"panel\">\n    <h2>Enemy grid</h2>\n    <div id=\"enemyGrid\" class=\"grid\"></div>\n    <div id=\"shotMsg\" class=\"muted\"></div>\n    <button id=\"resignBtn\">Resign</button>\n  </div>\n</div>\n\n<script>\n(function () {\n  \"use strict\";\n\n  var LENGTHS = [5, 4, 3, 3, 2];\n  var app = { gameId: null, token: null, playerNumber: null, candidateFleet: null, timer: null, last: null };\n\n  function el(id) { return document.getElementById(id); }\n\n  function api(path, options) {\n    options = options || {};\n    var headers = { \"Content-Type\": \"application/json\" };\n    if (app.token) { headers[\"X-Player-Token\"] = app.token; }\n    return fetch(path, {\n      method: options.method || \"GET\",\n      headers: headers,\n      body: options.body\n    }).then(function (res) {\n      return res.json().catch(function () {\n        return { error: \"bad_response\", message: \"invalid JSON from server\" };\n      }).then(function (body) {\n        if (!res.ok) { throw new Error(body.message || body.error || (\"HTTP \" + res.status)); }\n        return body;\n      });\n    });\n  }\n\n  // ---- grids ---------------------------------------------------------\n  function buildGrid(container, onClick) {\n    container.innerHTML = \"\";\n    for (var r = 0; r < 10; r++) {\n      for (var c = 0; c < 10; c++) {\n        var d = document.createElement(\"div\");\n        d.className = \"cell\";\n        d.dataset.row = String(r);\n        d.dataset.col = String(c);\n        if (onClick) {\n          d.classList.add(\"clickable\");\n          (function (row, col) {\n            d.addEventListener(\"click\", function () { onClick(row, col); });\n          })(r, c);\n        }\n        container.appendChild(d);\n      }\n    }\n  }\n\n  function shipCells(ship) {\n    var cells = [];\n    for (var i = 0; i < ship.length; i++) {\n      var r = ship.orientation === \"horizontal\" ? ship.start_row : ship.start_row + i;\n      var c = ship.orientation === \"horizontal\" ? ship.start_col + i : ship.start_col;\n      if (r > 9 || c > 9) { return null; }\n      cells.push(r + \",\" + c);\n    }\n    return cells;\n  }\n\n  function validateFleet(ships) {\n    var occupied = {};\n    for (var i = 0; i < ships.length; i++) {\n      var cells = shipCells(ships[i]);\n      if (!cells) { return \"Ship of length \" + ships[i].length + \" does not fit on the grid\"; }\n      for (var j = 0; j < cells.length; j++) {\n        if (occupied[cells[j]]) { return \"Ships overlap at \" + cells[j]; }\n        occupied[cells[j]] = true;\n      }\n    }\n    return null;\n  }\n\n  // ---- manual entry ---------------------------------------------------\n  function buildManualRows() {\n    var wrap = el(\"manualRows\");\n    wrap.innerHTML = \"\";\n    for (var i = 0; i < LENGTHS.length; i++) {\n      var div = document.createElement(\"div\");\n      div.className = \"row\";\n      div.innerHTML =\n        '<span>Ship ' + (i + 1) + ' (length ' + LENGTHS[i] + ')</span>' +\n        '<input type=\"number\" min=\"0\" max=\"9\" value=\"0\" id=\"r' + i + '\" title=\"start row\" />' +\n        '<input type=\"number\" min=\"0\" max=\"9\" value=\"0\" id=\"c' + i + '\" title=\"start column\" />' +\n        '<select id=\"o' + i + '\">' +\n        '<option value=\"horizontal\">horizontal</option>' +\n        '<option value=\"vertical\">vertical</option>' +\n        '</select>';\n      wrap.appendChild(div);\n    }\n  }\n\n  function readManualFleet() {\n    var ships = [];\n    for (var i = 0; i < LENGTHS.length; i++) {\n      var r = parseInt(el(\"r\" + i).value, 10);\n      var c = parseInt(el(\"c\" + i).value, 10);\n      var o = el(\"o\" + i).value;\n      if (isNaN(r) || isNaN(c) || r < 0 || r > 9 || c < 0 || c > 9) {\n        return { error: \"Ship \" + (i + 1) + \": start cell must be 0..9\" };\n      }\n      ships.push({ length: LENGTHS[i], start_row: r, start_col: c, orientation: o });\n    }\n    var problem = validateFleet(ships);\n    if (problem) { return { error: problem }; }\n    return { ships: ships };\n  }\n\n  // ---- random fleet ---------------------------------------------------\n  function randomFleet() {\n    for (var attempt = 0; attempt < 500; attempt++) {\n      var occupied = {};\n      var ships = [];\n      var ok = true;\n      for (var s = 0; s < LENGTHS.length; s++) {\n        var len = LENGTHS[s];\n        var placed = false;\n        for (var t = 0; t < 300; t++) {\n          var horiz = Math.random() < 0.5;\n          var r = Math.floor(Math.random() * 10);\n          var c = Math.floor(Math.random() * 10);\n          var cells = [];\n          var fits = true;\n          for (var i = 0; i < len; i++) {\n            var rr = horiz ? r : r + i;\n            var cc = horiz ? c + i : c;\n            if (rr > 9 || cc > 9) { fits = false; break; }\n            cells.push(rr + \",\" + cc);\n          }\n          if (!fits) { continue; }\n          var clash = false;\n          for (var k = 0; k < cells.length; k++) {\n            if (occupied[cells[k]]) { clash = true; break; }\n          }\n          if (clash) { continue; }\n          for (var m = 0; m < cells.length; m++) { occupied[cells[m]] = true; }\n          ships.push({ length: len, start_row: r, start_col: c, orientation: horiz ? \"horizontal\" : \"vertical\" });\n          placed = true;\n          break;\n        }\n        if (!placed) { ok = false; break; }\n      }\n      if (ok) { return ships; }\n    }\n    return null;\n  }\n\n  // ---- rendering ------------------------------------------------------\n  function renderOwnGrid() {\n    var cells = el(\"ownGrid\").children;\n    var i;\n    for (i = 0; i < cells.length; i++) { cells[i].className = \"cell\"; }\n\n    var data = app.last;\n    var hasServerFleet = data && data.your_fleet && data.your_fleet.length > 0;\n\n    if (hasServerFleet) {\n      for (i = 0; i < data.your_fleet.length; i++) {\n        var ship = data.your_fleet[i];\n        for (var j = 0; j < ship.cells.length; j++) {\n          var cell = cells[ship.cells[j][0] * 10 + ship.cells[j][1]];\n          if (cell) {\n            cell.classList.add(\"ship\");\n            if (ship.status === \"sunk\") { cell.classList.add(\"sunk\"); }\n          }\n        }\n      }\n    } else if (app.candidateFleet) {\n      for (i = 0; i < app.candidateFleet.length; i++) {\n        var cs = shipCells(app.candidateFleet[i]) || [];\n        for (var k = 0; k < cs.length; k++) {\n          var parts = cs[k].split(\",\");\n          var target = cells[parseInt(parts[0], 10) * 10 + parseInt(parts[1], 10)];\n          if (target) { target.classList.add(\"ship\"); }\n        }\n      }\n    }\n\n    if (data && data.opponent_shots) {\n      for (i = 0; i < data.opponent_shots.length; i++) {\n        var shot = data.opponent_shots[i];\n        var d = cells[shot.row * 10 + shot.col];\n        if (!d) { continue; }\n        if (shot.result === \"sunk\") { d.classList.add(\"sunk\"); }\n        else if (shot.result === \"miss\") { d.classList.add(\"miss\"); }\n        else { d.classList.add(\"hit\"); }\n      }\n    }\n  }\n\n  function renderEnemyGrid() {\n    var cells = el(\"enemyGrid\").children;\n    var i;\n    for (i = 0; i < cells.length; i++) { cells[i].className = \"cell clickable\"; }\n    var data = app.last;\n    if (data && data.your_shots) {\n      for (i = 0; i < data.your_shots.length; i++) {\n        var shot = data.your_shots[i];\n        var d = cells[shot.row * 10 + shot.col];\n        if (!d) { continue; }\n        if (shot.result === \"miss\") { d.classList.add(\"miss\"); }\n        else if (shot.result === \"sunk\") { d.classList.add(\"sunk\"); }\n        else { d.classList.add(\"hit\"); }\n      }\n    }\n    if (data && data.sunk_enemy_cells) {\n      for (i = 0; i < data.sunk_enemy_cells.length; i++) {\n        var sc = data.sunk_enemy_cells[i];\n        var sd = cells[sc[0] * 10 + sc[1]];\n        if (sd) { sd.classList.add(\"sunk\"); }\n      }\n    }\n  }\n\n  function describeShot(result) {\n    if (result.result === \"sunk\") {\n      return \"You sank a ship of length \" + result.ship_length + \"!\";\n    }\n    if (result.result === \"hit\") { return \"Hit!\"; }\n    return \"Miss.\";\n  }\n\n  function render() {\n    var data = app.last;\n    if (!data) { return; }\n    var text = \"You are player \" + data.your_player_number +\n      \" \\u2014 Game \" + data.game_id + \" \\u2014 status: \" + data.status;\n    if (data.status === \"finished\") {\n      text += (data.winner === data.your_player_number) ? \" \\u2014 You won!\" : \" \\u2014 You lost.\";\n    } else if (data.status === \"active\") {\n      text += data.your_turn ? \" \\u2014 your turn\" : \" \\u2014 opponent's turn\";\n    } else if (data.status === \"waiting_for_opponent\") {\n      text += \" \\u2014 share join code \" + data.join_code;\n    }\n    el(\"status\").textContent = text;\n\n    el(\"resignBtn\").hidden = (data.status === \"finished\");\n\n    var incoming = \"\";\n    if (data.opponent_shots) {\n      for (var s = 0; s < data.opponent_shots.length; s++) {\n        var os = data.opponent_shots[s];\n        if (os.result === \"sunk\" && os.ship_length) {\n          incoming = \"Your ship of length \" + os.ship_length + \" was sunk.\";\n        }\n      }\n    }\n    if (incoming) { el(\"shotMsg\").textContent = incoming; }\n\n    var hasFleet = data.your_fleet && data.your_fleet.length > 0;\n    el(\"fleetPanel\").hidden = hasFleet || data.status === \"finished\";\n    el(\"gamePanel\").hidden = false;\n    renderOwnGrid();\n    renderEnemyGrid();\n  }\n\n  // ---- polling --------------------------------------------------------\n  function refresh() {\n    if (!app.gameId || !app.token) { return; }\n    api(\"/api/games/\" + app.gameId + \"/state\").then(function (data) {\n      app.last = data;\n      render();\n    }).catch(function (err) {\n      el(\"status\").textContent = \"Error: \" + err.message;\n    });\n  }\n\n  function startPolling() {\n    if (app.timer) { clearInterval(app.timer); }\n    app.timer = setInterval(refresh, 2000);\n    refresh();\n  }\n\n  // ---- actions --------------------------------------------------------\n  function enterGame(gameId, token, playerNumber) {\n    app.gameId = gameId;\n    app.token = token;\n    app.playerNumber = playerNumber;\n    el(\"lobby\").hidden = true;\n    el(\"fleetPanel\").hidden = false;\n    el(\"gamePanel\").hidden = false;\n    startPolling();\n  }\n\n  function fireAt(row, col) {\n    if (!app.last || app.last.status !== \"active\" || !app.last.your_turn) { return; }\n    api(\"/api/games/\" + app.gameId + \"/fire\", {\n      method: \"POST\",\n      body: JSON.stringify({ row: row, col: col })\n    }).then(function (result) {\n      el(\"shotMsg\").textContent = describeShot(result);\n      refresh();\n    }).catch(function (err) {\n      el(\"status\").textContent = \"Shot rejected: \" + err.message;\n    });\n  }\n\n  // ---- wiring ---------------------------------------------------------\n  buildGrid(el(\"ownGrid\"), null);\n  buildGrid(el(\"enemyGrid\"), fireAt);\n  buildManualRows();\n\n  el(\"createBtn\").addEventListener(\"click\", function () {\n    api(\"/api/games\", { method: \"POST\", body: \"{}\" }).then(function (res) {\n      el(\"lobbyMsg\").innerHTML = 'Join code: <span class=\"code\">' + res.join_code + '</span>';\n      enterGame(res.game_id, res.player_token, res.player_number);\n    }).catch(function (err) {\n      el(\"lobbyMsg\").textContent = \"Error: \" + err.message;\n    });\n  });\n\n  el(\"joinBtn\").addEventListener(\"click\", function () {\n    var code = (el(\"joinCodeInput\").value || \"\").trim().toUpperCase();\n    if (!code) { el(\"lobbyMsg\").textContent = \"Enter a join code.\"; return; }\n    api(\"/api/games/\" + encodeURIComponent(code) + \"/join\", { method: \"POST\", body: \"{}\" })\n      .then(function (res) {\n        enterGame(res.game_id, res.player_token, res.player_number);\n      }).catch(function (err) {\n        el(\"lobbyMsg\").textContent = \"Error: \" + err.message;\n      });\n  });\n\n  el(\"randomBtn\").addEventListener(\"click\", function () {\n    var fleet = randomFleet();\n    if (!fleet) { el(\"fleetMsg\").textContent = \"Could not generate a fleet, try again.\"; return; }\n    app.candidateFleet = fleet;\n    el(\"fleetMsg\").textContent = \"Random fleet generated \\u2014 review it on your grid, then submit.\";\n    renderOwnGrid();\n  });\n\n  el(\"submitFleetBtn\").addEventListener(\"click\", function () {\n    var manual = readManualFleet();\n    var fleet = app.candidateFleet;\n    if (manual.ships) {\n      // Prefer the manual entry when it is complete and valid.\n      fleet = manual.ships;\n    } else if (!fleet) {\n      el(\"fleetMsg\").textContent = manual.error || \"Place a fleet first.\";\n      return;\n    }\n    api(\"/api/games/\" + app.gameId + \"/fleet\", {\n      method: \"POST\",\n      body: JSON.stringify({ ships: fleet })\n    }).then(function () {\n      app.candidateFleet = null;\n      el(\"fleetMsg\").textContent = \"Fleet submitted.\";\n      refresh();\n    }).catch(function (err) {\n      el(\"fleetMsg\").textContent = \"Fleet rejected: \" + err.message;\n    });\n  });\n\n  el(\"resignBtn\").addEventListener(\"click\", function () {\n    if (!app.gameId) { return; }\n    api(\"/api/games/\" + app.gameId + \"/resign\", { method: \"POST\", body: \"{}\" })\n      .then(function () { refresh(); })\n      .catch(function (err) { el(\"status\").textContent = \"Resign rejected: \" + err.message; });\n  });\n})();\n</script>\n</body>\n</html>\n\"\"\"\n",
+    "app/cli.py": "\"\"\"Standard-library HTTP entry point for the Sea Battle server.\"\"\"\nfrom __future__ import annotations\n\nimport argparse\nimport json\nimport os\nimport re\nimport sys\nimport traceback\nfrom http.server import BaseHTTPRequestHandler, ThreadingHTTPServer\nfrom typing import Any, Optional, Tuple\nfrom urllib.parse import urlsplit\n\nfrom .models import GameError, ValidationError\nfrom .repository import GameRepository\nfrom .service import GameService\nfrom .static_page import INDEX_HTML\n\nMAX_BODY_BYTES = 1_000_000\n\nROUTES: Tuple[Tuple[str, \"re.Pattern[str]\", str], ...] = (\n    (\"POST\", re.compile(r\"^/api/games$\"), \"handle_create\"),\n    (\"POST\", re.compile(r\"^/api/games/([A-Za-z0-9]+)/join$\"), \"handle_join\"),\n    (\"POST\", re.compile(r\"^/api/games/([^/]+)/fleet$\"), \"handle_fleet\"),\n    (\"POST\", re.compile(r\"^/api/games/([^/]+)/fire$\"), \"handle_fire\"),\n    (\"GET\", re.compile(r\"^/api/games/([^/]+)/state$\"), \"handle_state\"),\n    (\"POST\", re.compile(r\"^/api/games/([^/]+)/resign$\"), \"handle_resign\"),\n)\n\n\nclass ApiHandler(BaseHTTPRequestHandler):\n    \"\"\"Serves the single HTML page and the JSON HTTP API.\"\"\"\n\n    server_version = \"SeaBattle/1.0\"\n    protocol_version = \"HTTP/1.1\"\n\n    # -- logging (never leaks tokens) -------------------------------------\n    def log_message(self, fmt: str, *args: Any) -> None:\n        message = fmt % args\n        message = re.sub(r\"token=[^&\\s]+\", \"token=REDACTED\", message)\n        sys.stderr.write(\"%s - %s\\n\" % (self.address_string(), message))\n\n    # -- HTTP verbs --------------------------------------------------------\n    def do_GET(self) -> None:  # noqa: N802\n        self._dispatch(\"GET\")\n\n    def do_POST(self) -> None:  # noqa: N802\n        self._dispatch(\"POST\")\n\n    # -- dispatch ----------------------------------------------------------\n    def _dispatch(self, method: str) -> None:\n        path = urlsplit(self.path).path\n        if method == \"GET\" and path in (\"/\", \"/index.html\"):\n            self._serve_index()\n            return\n\n        for route_method, pattern, handler_name in ROUTES:\n            if route_method != method:\n                continue\n            match = pattern.match(path)\n            if match is None:\n                continue\n            try:\n                getattr(self, handler_name)(*match.groups())\n            except GameError as exc:\n                self._send_json(exc.http_status, {\"error\": exc.code, \"message\": exc.message})\n            except Exception:  # pragma: no cover - defensive\n                traceback.print_exc()\n                self._send_json(500, {\"error\": \"internal_error\", \"message\": \"internal server error\"})\n            return\n\n        self._send_json(404, {\"error\": \"not_found\", \"message\": \"no such endpoint\"})\n\n    # -- handlers ----------------------------------------------------------\n    def handle_create(self) -> None:\n        self._read_json()\n        self._send_json(200, self.server.service.create_game())\n\n    def handle_join(self, join_code: str) -> None:\n        self._read_json()\n        self._send_json(200, self.server.service.join_game(join_code))\n\n    def handle_fleet(self, game_id: str) -> None:\n        body = self._read_json()\n        if isinstance(body, dict):\n            ships = body.get(\"ships\")\n        else:\n            ships = body\n        self._send_json(200, self.server.service.place_fleet(game_id, self._token(), ships))\n\n    def handle_fire(self, game_id: str) -> None:\n        body = self._read_json()\n        if not isinstance(body, dict):\n            raise ValidationError(\"request body must be a JSON object\")\n        self._send_json(\n            200,\n            self.server.service.fire(game_id, self._token(), body.get(\"row\"), body.get(\"col\")),\n        )\n\n    def handle_state(self, game_id: str) -> None:\n        self._send_json(200, self.server.service.state(game_id, self._token()))\n\n    def handle_resign(self, game_id: str) -> None:\n        self._read_json()\n        self._send_json(200, self.server.service.resign(game_id, self._token()))\n\n    # -- helpers ------------------------------------------------------------\n    def _token(self) -> Optional[str]:\n        return self.headers.get(\"X-Player-Token\")\n\n    def _read_json(self) -> Any:\n        raw_length = self.headers.get(\"Content-Length\")\n        try:\n            length = int(raw_length) if raw_length else 0\n        except ValueError:\n            raise ValidationError(\"invalid Content-Length header\")\n        if length <= 0:\n            return {}\n        if length > MAX_BODY_BYTES:\n            raise ValidationError(\"request body too large\")\n        raw = self.rfile.read(length)\n        try:\n            return json.loads(raw.decode(\"utf-8\"))\n        except (UnicodeDecodeError, json.JSONDecodeError):\n            raise ValidationError(\"request body must be valid JSON\")\n\n    def _send_json(self, status: int, payload: Any) -> None:\n        body = json.dumps(payload).encode(\"utf-8\")\n        self.send_response(status)\n        self.send_header(\"Content-Type\", \"application/json\")\n        self.send_header(\"Content-Length\", str(len(body)))\n        self.send_header(\"Cache-Control\", \"no-store\")\n        self.end_headers()\n        self.wfile.write(body)\n\n    def _serve_index(self) -> None:\n        body = INDEX_HTML.encode(\"utf-8\")\n        self.send_response(200)\n        self.send_header(\"Content-Type\", \"text/html; charset=utf-8\")\n        self.send_header(\"Content-Length\", str(len(body)))\n        self.send_header(\"Cache-Control\", \"no-store\")\n        self.end_headers()\n        self.wfile.write(body)\n\n\nclass SeaBattleServer(ThreadingHTTPServer):\n    \"\"\"Threaded HTTP server carrying the game service.\"\"\"\n\n    daemon_threads = True\n\n    def __init__(self, address: Tuple[str, int], service: GameService) -> None:\n        super().__init__(address, ApiHandler)\n        self.service = service\n\n\ndef build_server(host: str, port: int, db_path: str) -> SeaBattleServer:\n    repository = GameRepository(db_path)\n    service = GameService(repository)\n    return SeaBattleServer((host, port), service)\n\n\ndef main(argv: Optional[list] = None) -> int:\n    parser = argparse.ArgumentParser(description=\"Sea Battle server (stdlib only)\")\n    parser.add_argument(\n        \"--host\", default=os.environ.get(\"SEA_BATTLE_HOST\", \"127.0.0.1\"),\n        help=\"bind address (default 127.0.0.1)\",\n    )\n    parser.add_argument(\n        \"--port\", type=int, default=int(os.environ.get(\"SEA_BATTLE_PORT\", \"8000\")),\n        help=\"bind port (default 8000)\",\n    )\n    parser.add_argument(\n        \"--db\", default=os.environ.get(\"SEA_BATTLE_DB\", \"game.db\"),\n        help=\"path to the SQLite database file (default game.db)\",\n    )\n    args = parser.parse_args(argv)\n\n    server = build_server(args.host, args.port, args.db)\n    sys.stderr.write(\n        \"Sea Battle listening on http://%s:%d (database: %s)\\n\"\n        % (args.host, args.port, args.db)\n    )\n    try:\n        server.serve_forever()\n    except KeyboardInterrupt:\n        sys.stderr.write(\"Shutting down.\\n\")\n    finally:\n        server.server_close()\n    return 0\n\n\nif __name__ == \"__main__\":\n    raise SystemExit(main())\n",
+    "requirements.txt": "# No third-party dependencies: the Sea Battle server uses the Python 3.12\n# standard library only (http.server, sqlite3, json, secrets, dataclasses).\n"
+  },
+  "is_approved": true,
+  "class_model": {
+    "classes": [
+      {
+        "name": "Game",
+        "attributes": [
+          {
+            "name": "gameId",
+            "type": "str",
+            "visibility": "+"
+          },
+          {
+            "name": "joinCode",
+            "type": "str",
+            "visibility": "+"
+          },
+          {
+            "name": "status",
+            "type": "GameStatus",
+            "visibility": "+"
+          },
+          {
+            "name": "currentTurnPlayerNumber",
+            "type": "int",
+            "visibility": "+"
+          },
+          {
+            "name": "winnerPlayerNumber",
+            "type": "int",
+            "visibility": "+"
+          }
+        ],
+        "methods": [
+          {
+            "name": "create",
+            "parameters": [],
+            "return_type": "Game",
+            "visibility": "+"
+          },
+          {
+            "name": "join",
+            "parameters": [
+              "joinCode"
+            ],
+            "return_type": "Player",
+            "visibility": "+"
+          },
+          {
+            "name": "fire",
+            "parameters": [
+              "playerId",
+              "row",
+              "col"
+            ],
+            "return_type": "Shot",
+            "visibility": "+"
+          },
+          {
+            "name": "resign",
+            "parameters": [
+              "playerId"
+            ],
+            "return_type": "None",
+            "visibility": "+"
+          },
+          {
+            "name": "isFinished",
+            "parameters": [],
+            "return_type": "bool",
+            "visibility": "+"
+          },
+          {
+            "name": "opponentOf",
+            "parameters": [
+              "player"
+            ],
+            "return_type": "None",
+            "visibility": "+"
+          },
+          {
+            "name": "playerById",
+            "parameters": [
+              "playerId"
+            ],
+            "return_type": "None",
+            "visibility": "+"
+          },
+          {
+            "name": "playerByNumber",
+            "parameters": [
+              "playerNumber"
+            ],
+            "return_type": "None",
+            "visibility": "+"
+          }
+        ],
+        "is_enumeration": false,
+        "enum_values": []
+      },
+      {
+        "name": "Player",
+        "attributes": [
+          {
+            "name": "playerId",
+            "type": "str",
+            "visibility": "+"
+          },
+          {
+            "name": "token",
+            "type": "str",
+            "visibility": "+"
+          },
+          {
+            "name": "playerNumber",
+            "type": "int",
+            "visibility": "+"
+          },
+          {
+            "name": "status",
+            "type": "PlayerStatus",
+            "visibility": "+"
+          }
+        ],
+        "methods": [
+          {
+            "name": "placeFleet",
+            "parameters": [
+              "ships"
+            ],
+            "return_type": "None",
+            "visibility": "+"
+          },
+          {
+            "name": "hasFleet",
+            "parameters": [],
+            "return_type": "bool",
+            "visibility": "+"
+          }
+        ],
+        "is_enumeration": false,
+        "enum_values": []
+      },
+      {
+        "name": "Ship",
+        "attributes": [
+          {
+            "name": "shipId",
+            "type": "str",
+            "visibility": "+"
+          },
+          {
+            "name": "length",
+            "type": "int",
+            "visibility": "+"
+          },
+          {
+            "name": "startRow",
+            "type": "int",
+            "visibility": "+"
+          },
+          {
+            "name": "startCol",
+            "type": "int",
+            "visibility": "+"
+          },
+          {
+            "name": "orientation",
+            "type": "str",
+            "visibility": "+"
+          },
+          {
+            "name": "status",
+            "type": "ShipStatus",
+            "visibility": "+"
+          }
+        ],
+        "methods": [
+          {
+            "name": "cells",
+            "parameters": [],
+            "return_type": "List",
+            "visibility": "+"
+          },
+          {
+            "name": "isSunk",
+            "parameters": [],
+            "return_type": "bool",
+            "visibility": "+"
+          }
+        ],
+        "is_enumeration": false,
+        "enum_values": []
+      },
+      {
+        "name": "Shot",
+        "attributes": [
+          {
+            "name": "shotId",
+            "type": "str",
+            "visibility": "+"
+          },
+          {
+            "name": "targetRow",
+            "type": "int",
+            "visibility": "+"
+          },
+          {
+            "name": "targetCol",
+            "type": "int",
+            "visibility": "+"
+          },
+          {
+            "name": "result",
+            "type": "ShotResult",
+            "visibility": "+"
+          },
+          {
+            "name": "shipLength",
+            "type": "int",
+            "visibility": "+"
+          },
+          {
+            "name": "firedAt",
+            "type": "str",
+            "visibility": "+"
+          }
+        ],
+        "methods": [
+          {
+            "name": "resolve",
+            "parameters": [
+              "opponentShips"
+            ],
+            "return_type": "ShotResult",
+            "visibility": "+"
+          }
+        ],
+        "is_enumeration": false,
+        "enum_values": []
+      },
+      {
+        "name": "GameStatus",
+        "attributes": [],
+        "methods": [],
+        "is_enumeration": true,
+        "enum_values": [
+          "waiting_for_opponent",
+          "waiting_for_fleets",
+          "active",
+          "finished"
+        ]
+      },
+      {
+        "name": "PlayerStatus",
+        "attributes": [],
+        "methods": [],
+        "is_enumeration": true,
+        "enum_values": [
+          "joined",
+          "fleet_placed"
+        ]
+      },
+      {
+        "name": "ShipStatus",
+        "attributes": [],
+        "methods": [],
+        "is_enumeration": true,
+        "enum_values": [
+          "afloat",
+          "sunk"
+        ]
+      },
+      {
+        "name": "ShotResult",
+        "attributes": [],
+        "methods": [],
+        "is_enumeration": true,
+        "enum_values": [
+          "miss",
+          "hit",
+          "sunk"
+        ]
+      },
+      {
+        "name": "ApiHandler",
+        "attributes": [
+          {
+            "name": "protocol_version",
+            "type": "Any",
+            "visibility": "+"
+          },
+          {
+            "name": "server_version",
+            "type": "Any",
+            "visibility": "+"
+          }
+        ],
+        "methods": [
+          {
+            "name": "log_message",
+            "parameters": [
+              "fmt"
+            ],
+            "return_type": "None",
+            "visibility": "+"
+          },
+          {
+            "name": "do_GET",
+            "parameters": [],
+            "return_type": "None",
+            "visibility": "+"
+          },
+          {
+            "name": "do_POST",
+            "parameters": [],
+            "return_type": "None",
+            "visibility": "+"
+          },
+          {
+            "name": "handle_create",
+            "parameters": [],
+            "return_type": "None",
+            "visibility": "+"
+          },
+          {
+            "name": "handle_join",
+            "parameters": [
+              "join_code"
+            ],
+            "return_type": "None",
+            "visibility": "+"
+          },
+          {
+            "name": "handle_fleet",
+            "parameters": [
+              "game_id"
+            ],
+            "return_type": "None",
+            "visibility": "+"
+          },
+          {
+            "name": "handle_fire",
+            "parameters": [
+              "game_id"
+            ],
+            "return_type": "None",
+            "visibility": "+"
+          },
+          {
+            "name": "handle_state",
+            "parameters": [
+              "game_id"
+            ],
+            "return_type": "None",
+            "visibility": "+"
+          },
+          {
+            "name": "handle_resign",
+            "parameters": [
+              "game_id"
+            ],
+            "return_type": "None",
+            "visibility": "+"
+          }
+        ],
+        "is_enumeration": false,
+        "enum_values": []
+      },
+      {
+        "name": "BattleResolver",
+        "attributes": [],
+        "methods": [
+          {
+            "name": "resolve",
+            "parameters": [
+              "shot",
+              "opponent_ships"
+            ],
+            "return_type": "None",
+            "visibility": "+"
+          }
+        ],
+        "is_enumeration": false,
+        "enum_values": []
+      },
+      {
+        "name": "FleetValidator",
+        "attributes": [],
+        "methods": [
+          {
+            "name": "validate",
+            "parameters": [
+              "payload"
+            ],
+            "return_type": "None",
+            "visibility": "+"
+          }
+        ],
+        "is_enumeration": false,
+        "enum_values": []
+      },
+      {
+        "name": "GameRepository",
+        "attributes": [
+          {
+            "name": "db_path",
+            "type": "Any",
+            "visibility": "+"
+          }
+        ],
+        "methods": [
+          {
+            "name": "transaction",
+            "parameters": [],
+            "return_type": "None",
+            "visibility": "+"
+          },
+          {
+            "name": "read",
+            "parameters": [],
+            "return_type": "None",
+            "visibility": "+"
+          },
+          {
+            "name": "close",
+            "parameters": [],
+            "return_type": "None",
+            "visibility": "+"
+          },
+          {
+            "name": "insert_game",
+            "parameters": [
+              "conn",
+              "game"
+            ],
+            "return_type": "None",
+            "visibility": "+"
+          },
+          {
+            "name": "update_game",
+            "parameters": [
+              "conn",
+              "game"
+            ],
+            "return_type": "None",
+            "visibility": "+"
+          },
+          {
+            "name": "insert_player",
+            "parameters": [
+              "conn",
+              "game_id",
+              "player"
+            ],
+            "return_type": "None",
+            "visibility": "+"
+          },
+          {
+            "name": "update_player",
+            "parameters": [
+              "conn",
+              "player"
+            ],
+            "return_type": "None",
+            "visibility": "+"
+          },
+          {
+            "name": "insert_ships",
+            "parameters": [
+              "conn",
+              "player_id",
+              "ships"
+            ],
+            "return_type": "None",
+            "visibility": "+"
+          },
+          {
+            "name": "update_ship",
+            "parameters": [
+              "conn",
+              "ship"
+            ],
+            "return_type": "None",
+            "visibility": "+"
+          },
+          {
+            "name": "insert_shot",
+            "parameters": [
+              "conn",
+              "game_id",
+              "shot"
+            ],
+            "return_type": "None",
+            "visibility": "+"
+          },
+          {
+            "name": "join_code_exists",
+            "parameters": [
+              "conn",
+              "join_code"
+            ],
+            "return_type": "None",
+            "visibility": "+"
+          },
+          {
+            "name": "find_game_by_join_code",
+            "parameters": [
+              "conn",
+              "join_code"
+            ],
+            "return_type": "None",
+            "visibility": "+"
+          },
+          {
+            "name": "load_game",
+            "parameters": [
+              "conn",
+              "game_id"
+            ],
+            "return_type": "None",
+            "visibility": "+"
+          }
+        ],
+        "is_enumeration": false,
+        "enum_values": []
+      },
+      {
+        "name": "GameService",
+        "attributes": [
+          {
+            "name": "authenticator",
+            "type": "Any",
+            "visibility": "+"
+          },
+          {
+            "name": "repository",
+            "type": "Any",
+            "visibility": "+"
+          },
+          {
+            "name": "resolver",
+            "type": "Any",
+            "visibility": "+"
+          },
+          {
+            "name": "validator",
+            "type": "Any",
+            "visibility": "+"
+          }
+        ],
+        "methods": [
+          {
+            "name": "create_game",
+            "parameters": [],
+            "return_type": "None",
+            "visibility": "+"
+          },
+          {
+            "name": "join_game",
+            "parameters": [
+              "join_code"
+            ],
+            "return_type": "None",
+            "visibility": "+"
+          },
+          {
+            "name": "place_fleet",
+            "parameters": [
+              "game_id",
+              "token",
+              "payload"
+            ],
+            "return_type": "None",
+            "visibility": "+"
+          },
+          {
+            "name": "fire",
+            "parameters": [
+              "game_id",
+              "token",
+              "row",
+              "col"
+            ],
+            "return_type": "None",
+            "visibility": "+"
+          },
+          {
+            "name": "resign",
+            "parameters": [
+              "game_id",
+              "token"
+            ],
+            "return_type": "None",
+            "visibility": "+"
+          },
+          {
+            "name": "state",
+            "parameters": [
+              "game_id",
+              "token"
+            ],
+            "return_type": "StateProjection",
+            "visibility": "+"
+          }
+        ],
+        "is_enumeration": false,
+        "enum_values": []
+      },
+      {
+        "name": "SeaBattleServer",
+        "attributes": [
+          {
+            "name": "daemon_threads",
+            "type": "Any",
+            "visibility": "+"
+          },
+          {
+            "name": "service",
+            "type": "Any",
+            "visibility": "+"
+          }
+        ],
+        "methods": [],
+        "is_enumeration": false,
+        "enum_values": []
+      },
+      {
+        "name": "TokenAuthenticator",
+        "attributes": [],
+        "methods": [
+          {
+            "name": "authenticate",
+            "parameters": [
+              "game",
+              "token"
+            ],
+            "return_type": "None",
+            "visibility": "+"
+          }
+        ],
+        "is_enumeration": false,
+        "enum_values": []
+      }
+    ],
+    "relations": [
+      {
+        "source": "Game",
+        "target": "Player",
+        "label": "has participants",
+        "left_multiplicity": "1",
+        "right_multiplicity": "1..2"
+      },
+      {
+        "source": "Game",
+        "target": "Shot",
+        "label": "records shot history",
+        "left_multiplicity": "1",
+        "right_multiplicity": "0..*"
+      },
+      {
+        "source": "Player",
+        "target": "Ship",
+        "label": "owns fleet",
+        "left_multiplicity": "1",
+        "right_multiplicity": "0..*"
+      },
+      {
+        "source": "Player",
+        "target": "Shot",
+        "label": "fires",
+        "left_multiplicity": "1",
+        "right_multiplicity": "0..*"
+      },
+      {
+        "source": "Shot",
+        "target": "Ship",
+        "label": "sinks when result is sunk",
+        "left_multiplicity": "0..*",
+        "right_multiplicity": "0..1"
+      },
+      {
+        "source": "Game",
+        "target": "GameStatus",
+        "label": "status",
+        "left_multiplicity": "",
+        "right_multiplicity": "1"
+      },
+      {
+        "source": "Player",
+        "target": "PlayerStatus",
+        "label": "status",
+        "left_multiplicity": "",
+        "right_multiplicity": "1"
+      },
+      {
+        "source": "Ship",
+        "target": "ShipStatus",
+        "label": "status",
+        "left_multiplicity": "",
+        "right_multiplicity": "1"
+      },
+      {
+        "source": "Shot",
+        "target": "ShotResult",
+        "label": "result",
+        "left_multiplicity": "",
+        "right_multiplicity": "1"
+      }
+    ]
+  },
+  "validation_ok": true,
+  "validation_issues": []
+}

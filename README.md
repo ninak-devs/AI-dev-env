@@ -27,15 +27,28 @@ disciplined maintenance, with a human review gate after every phase.
 | **Orchestration (LangGraph)** | implemented | `src/orchestration/` | Person 3 |
 | **Streamlit UI** | pipeline view (main) plus phase tabs (detail) | `src/ui/` | all |
 
-All three showcases have been run end to end (P1 to P7) with DeepSeek and Docker,
-each from the first description to a tested, verified container plus one
-maintenance change:
+All showcases have been run end to end (P1 to P7) with DeepSeek and Docker,
+each from the first description to a tested, verified container plus at least
+one maintenance change. The first three are the required small, medium and
+larger projects; the fourth is an extra, made with the final version of the
+environment and play-tested in the browser:
 
 | Showcase | Scope | Tests | Maintenance change | Limit found |
 | :--- | :--- | :--- | :--- | :--- |
 | `01_small_task_tracker` | CLI + SQLite | green, injected bug caught | overdue warning, additive, 1.0.0 to 1.1.0 | first P6 repair weakened the smoke checks |
 | `02_medium_booking` | web API + HTML page + SQLite, standard library only | 71 tests, 92 % coverage | 2 h cancellation notice, additive, 1.0.0 to 2.0.0 (breaking) | a bugfix regenerates all code; a class the tests import vanished |
 | `03_large_alerting` | collector, evaluator, web server, SQLite event queue, frontend | 55 tests, 83 % coverage | startup race "database is locked", corrective, 1.0.0 to 1.0.1 | 32k token cap; the race was reproduced only with a developer hint |
+| `04_sea_battle` (extra) | two-player browser game: JSON API, polling HTML page, per-player tokens, SQLite transactions | 25 tests, 92 % coverage | CR-1 shot feedback, additive, 1.0.0 to 1.1.0; CR-2 sunk ship on own grid, corrective, 1.1.0 to 1.1.1 | P5 answer cut off once (too long); M2 checks the page's JavaScript only as text, so the CR-1 tests missed a display bug that browser play-testing found |
+
+Showcase 4 (Sea Battle) started from one paragraph (`review_log/prompt.txt`).
+`review_log/` holds every review decision (`cmd_NNN.json`) and the agent's
+report after it (`out_NNN.txt`): P1 questions answered plus one refinement,
+one P3 refinement (12 audit issues down to 2), a P5 retry after the answer was
+cut off, and the drift repair. The deployed game was then played over the API
+and in two Chrome windows (`scripts/showcase_runs/s4_play_*.py`). Play-testing
+led to CR-1; the browser test then showed that the loser's own grid marked only
+the last cell of a sunk ship, which CR-2 fixed as a patch. The CR-1 test files
+are named `test_cr1_cr1_*` because of a naming bug fixed afterwards.
 
 Showcase 2 uses only the standard library instead of FastAPI because the P5
 sandbox and the P6 verifier run without network and install no packages. The
@@ -422,6 +435,7 @@ showcases/
   01_small_task_tracker/        # P1-P7
   02_medium_booking/            # P1-P7, maintenance CR-1 (2.0.0)
   03_large_alerting/            # P1-P7, maintenance CR-1 (1.0.1)
+  04_sea_battle/                # extra: P1-P7, CR-1 (1.1.0) and CR-2 (1.1.1), review_log/
 tests/                          # offline suite and opt-in Docker smoke test
 docs/                           # course brief, plan, per-person notes, AI log, demo
 ```

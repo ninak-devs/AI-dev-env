@@ -1,0 +1,18 @@
+stateDiagram-v2
+    %% entities: Game, Player, Ship
+    %% Game
+    [*] --> waiting_for_opponent : create game
+    waiting_for_opponent --> waiting_for_fleets : second player joins with valid join code
+    waiting_for_fleets --> active : both fleets placed
+    waiting_for_fleets --> finished : a player resigns
+    active --> finished : all 17 enemy ship cells hit
+    active --> finished : a player resigns
+    finished --> [*]
+    %% Player
+    [*] --> joined : create game or join game
+    joined --> fleet_placed : valid complete fleet stored in one transaction
+    fleet_placed --> fleet_placed : fires, is fired at, or resigns (player stays in fleet_placed)
+    %% Ship
+    [*] --> afloat : fleet placed
+    afloat --> sunk : last unhit cell of the ship is hit
+    sunk --> [*]

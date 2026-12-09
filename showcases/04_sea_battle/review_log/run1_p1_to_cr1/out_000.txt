@@ -1,0 +1,11 @@
+STEP 0  phase=P1_REQUIREMENTS  status=AWAITING_REVIEW  (0s)  finished=False  version=1.0.0
+--- agent message ---
+6 user requirements, 13 system requirements, 7 NFRs. Open clarifying questions: 5.
+--- prompt ---
+Answer the open questions ('refine' with answers) or approve anyway.
+--- BLOCKER --- Clarifying questions are still open.
+QUESTION Q1: What should happen to a game in which one player never places a fleet or stops responding: is there a timeout that ends or forfeits the game, or does the game remain open indefinitely?
+QUESTION Q2: How long must finished and abandoned games be retained in the SQLite file, and is automatic deletion of old games required?
+QUESTION Q3: When two requests for the same game arrive concurrently (for example both players fire at the same moment), must exactly one be accepted and the other rejected with the game state left unchanged?
+QUESTION Q4: What is the maximum acceptable delay between one player's shot and the opponent seeing its result in the browser?
+QUESTION Q5: Is the game only ever run on localhost or a trusted local network over plain HTTP, or must secret tokens and game data be protected in transit?

@@ -1,0 +1,124 @@
+{
+  "version": "1.1.1",
+  "records": [
+    {
+      "id": "CR-1",
+      "request": "Change request from play-testing the deployed game in two browsers: (1) After every shot the page shows the result as text for the shooter, e.g. 'Hit!', 'Miss.' or 'You sank a ship of length 3!', and the opponent sees the incoming result, e.g. 'Your ship of length 3 was sunk.'. (2) All cells of a sunk ship are marked as sunk on both grids, not only the last cell. For this, the state response lists the cells of the player's sunk enemy ships (never ships that are still afloat). (3) The page says 'You are player 1' or 'You are player 2', and at the end 'You won!' or 'You lost.' instead of only the winner's number. (4) The Resign button is hidden once the game is finished. The API stays backwards compatible: only new fields are added.",
+      "status": "closed",
+      "summary": "CR-1 asks the HTML client and state API to show textual shot results to both players, mark all cells of sunk ships on both grids, display player identity and win/loss text, and hide the Resign button after game end, while keeping the API backwards compatible by adding only new fields.",
+      "affected_requirements": [
+        "UR-3",
+        "UR-4",
+        "REQ-3.2",
+        "REQ-4.1",
+        "REQ-5.1",
+        "REQ-7.2",
+        "REQ-7.4",
+        "NFR-6"
+      ],
+      "affected_classes": [
+        "GameService",
+        "Game",
+        "Player",
+        "Ship",
+        "Shot",
+        "static_page.INDEX_HTML"
+      ],
+      "reproduction_steps": [
+        "Start the server with a fresh SQLite database and open the game page in two separate browsers, A and B.",
+        "In browser A, click 'Create game' and note the join code; in browser B, enter that code and click 'Join game'.",
+        "In both browsers, generate or enter a valid fleet and click 'Submit fleet' until the game status becomes active.",
+        "In browser A, fire at a known empty cell in B's fleet; after at most 3 seconds, inspect browser A for a textual shot result such as 'Miss.' and browser B for an incoming-result text.",
+        "In browser A, fire at one cell of a length-3 ship in B's fleet, then fire at its two remaining cells to sink it; inspect browser A for text such as 'You sank a ship of length 3!' and browser B for text such as 'Your ship of length 3 was sunk.'.",
+        "Inspect both grids in both browsers and verify that all three cells of the sunk length-3 ship are marked as sunk, not just the final cell.",
+        "Inspect the page in each browser for 'You are player 1' or 'You are player 2'.",
+        "Finish the game by sinking the entire enemy fleet or by resigning; verify the page shows 'You won!' for the winner and 'You lost.' for the loser, and that the Resign button is no longer visible or clickable."
+      ],
+      "expected_behaviour": "After every accepted shot, the shooter's page displays a textual result ('Hit!', 'Miss.', or 'You sank a ship of length N!'), and the opponent's page displays the corresponding incoming result (for example 'Your ship of length N was sunk.') within the 2-second polling interval. The state response adds a backwards-compatible field listing the cells of the player's fully sunk enemy ships, never afloat ships. Both the player's own grid and enemy grid mark all cells of a sunk ship as sunk. The page displays 'You are player 1' or 'You are player 2', and when finished displays 'You won!' or 'You lost.' instead of only the winner's number. The Resign button is hidden once the game is finished.",
+      "actual_behaviour": "The fire response contains result and ship_length, but the HTML JavaScript discards the response body and only calls refresh(), so no textual shot result is shown to the shooter. The opponent page uses opponent_shots but renders only hit/miss cell coloring, with no textual incoming result. The state response contains your_shots with result and ship_length and opponent_shots without ship_length, but no field listing the cells of sunk enemy ships. On the enemy grid only the final shot cell of a sunk ship receives the sunk style; earlier hit cells remain hit-styled. On the player's own grid incoming sunk shots are rendered as hit, not sunk. The page does not show 'You are player N'; it shows a status line with the winner as 'winner: player N'. The Resign button remains visible when the game is finished.",
+      "new_test_files": {
+        "tests/test_cr1_cr1_state.py": "'''Tests for CR-1 state additions: sunk enemy ship cells and incoming ship length.'''\nimport pytest\n\nfrom app.repository import GameRepository\nfrom app.service import GameService\n\nFLEET_A = [\n    {'length': 5, 'start_row': 0, 'start_col': 0, 'orientation': 'horizontal'},\n    {'length': 4, 'start_row': 1, 'start_col': 0, 'orientation': 'horizontal'},\n    {'length': 3, 'start_row': 2, 'start_col': 0, 'orientation': 'horizontal'},\n    {'length': 3, 'start_row': 3, 'start_col': 0, 'orientation': 'horizontal'},\n    {'length': 2, 'start_row': 4, 'start_col': 0, 'orientation': 'horizontal'},\n]\n\nFLEET_B = [\n    {'length': 5, 'start_row': 5, 'start_col': 0, 'orientation': 'horizontal'},\n    {'length': 4, 'start_row': 6, 'start_col': 0, 'orientation': 'horizontal'},\n    {'length': 3, 'start_row': 7, 'start_col': 0, 'orientation': 'horizontal'},\n    {'length': 3, 'start_row': 8, 'start_col': 0, 'orientation': 'horizontal'},\n    {'length': 2, 'start_row': 9, 'start_col': 0, 'orientation': 'horizontal'},\n]\n\nKNOWN_STATE_KEYS = {\n    'game_id', 'join_code', 'status', 'current_turn', 'winner',\n    'your_player_number', 'your_turn', 'players_joined', 'opponent_has_fleet',\n    'your_fleet', 'your_shots', 'opponent_shots',\n}\nKNOWN_SHIP_KEYS = {\n    'ship_id', 'length', 'start_row', 'start_col', 'orientation', 'status', 'cells',\n}\nKNOWN_SHOT_KEYS = {\n    'shot_id', 'row', 'col', 'result', 'ship_length', 'fired_at',\n}\nKNOWN_OPPONENT_SHOT_KEYS = {'row', 'col', 'result'}\n\n\n@pytest.fixture\ndef service(tmp_path):\n    repo = GameRepository(str(tmp_path / 'cr1.db'))\n    svc = GameService(repo)\n    try:\n        yield svc\n    finally:\n        repo.close()\n\n\ndef active_game(svc):\n    created = svc.create_game()\n    joined = svc.join_game(created['join_code'])\n    svc.place_fleet(created['game_id'], created['player_token'], FLEET_A)\n    svc.place_fleet(joined['game_id'], joined['player_token'], FLEET_B)\n    return created, joined\n\n\ndef _fleet_cells(fleet):\n    cells = set()\n    for ship in fleet:\n        for offset in range(ship['length']):\n            if ship['orientation'] == 'horizontal':\n                cells.add((ship['start_row'], ship['start_col'] + offset))\n            else:\n                cells.add((ship['start_row'] + offset, ship['start_col']))\n    return cells\n\n\ndef _sink_length_three_ship(svc, gid, player_one_token, player_two_token):\n    assert svc.fire(gid, player_one_token, 7, 0)['result'] == 'hit'\n    svc.fire(gid, player_two_token, 0, 9)\n    assert svc.fire(gid, player_one_token, 7, 1)['result'] == 'hit'\n    svc.fire(gid, player_two_token, 0, 8)\n    result = svc.fire(gid, player_one_token, 7, 2)\n    assert result['result'] == 'sunk'\n    assert result['ship_length'] == 3\n    return result\n\n\ndef _unknown_key_values(value):\n    found = []\n    if isinstance(value, dict):\n        keys = set(value)\n        if 'ship_id' in keys:\n            allowed = KNOWN_SHIP_KEYS\n        elif 'shot_id' in keys:\n            allowed = KNOWN_SHOT_KEYS\n        elif {'row', 'col', 'result'} <= keys:\n            allowed = KNOWN_OPPONENT_SHOT_KEYS\n        elif 'game_id' in keys:\n            allowed = KNOWN_STATE_KEYS\n        else:\n            allowed = set()\n        for key, sub in value.items():\n            if key not in allowed:\n                found.append((key, sub))\n            found.extend(_unknown_key_values(sub))\n    elif isinstance(value, (list, tuple)):\n        for item in value:\n            found.extend(_unknown_key_values(item))\n    return found\n\n\ndef _coords(value):\n    coords = set()\n    if isinstance(value, dict):\n        if isinstance(value.get('row'), int) and isinstance(value.get('col'), int):\n            coords.add((value['row'], value['col']))\n        for sub in value.values():\n            coords |= _coords(sub)\n    elif isinstance(value, (list, tuple)):\n        if (len(value) == 2\n                and all(isinstance(item, int) and not isinstance(item, bool) for item in value)):\n            coords.add((value[0], value[1]))\n        for sub in value:\n            coords |= _coords(sub)\n    return coords\n\n\ndef test_state_does_not_expose_afloat_enemy_ships_before_any_sink(service):\n    created, joined = active_game(service)\n    gid, player_one_token = created['game_id'], created['player_token']\n    state = service.state(gid, player_one_token)\n    enemy_afloat_cells = _fleet_cells(FLEET_B)\n    for key, value in _unknown_key_values(state):\n        assert not (_coords(value) & enemy_afloat_cells), (\n            'new state field %r exposes cells of enemy ships that are still afloat' % key\n        )\n\n\ndef test_state_exposes_all_cells_of_a_sunk_enemy_ship_and_never_afloat_ones(service):\n    created, joined = active_game(service)\n    gid = created['game_id']\n    player_one_token = created['player_token']\n    player_two_token = joined['player_token']\n\n    _sink_length_three_ship(service, gid, player_one_token, player_two_token)\n\n    state = service.state(gid, player_one_token)\n    sunk_cells = {(7, 0), (7, 1), (7, 2)}\n    afloat_enemy_cells = _fleet_cells(FLEET_B) - sunk_cells\n\n    entries = _unknown_key_values(state)\n    matching = [(key, _coords(value)) for key, value in entries]\n    matching = [(key, coords) for key, coords in matching if sunk_cells <= coords]\n    assert matching, (\n        'state must add a field listing the cells of fully sunk enemy ships'\n    )\n    for key, coords in matching:\n        assert not (coords & afloat_enemy_cells), (\n            'new state field %r lists cells of enemy ships that are still afloat' % key\n        )\n\n\ndef test_incoming_shots_include_ship_length_of_sunk_ship(service):\n    created, joined = active_game(service)\n    gid = created['game_id']\n    player_one_token = created['player_token']\n    player_two_token = joined['player_token']\n\n    _sink_length_three_ship(service, gid, player_one_token, player_two_token)\n\n    state = service.state(gid, player_two_token)\n    sunk_shots = [shot for shot in state['opponent_shots'] if shot['result'] == 'sunk']\n    assert sunk_shots, 'opponent must see the incoming sunk shot'\n    for shot in sunk_shots:\n        assert shot.get('ship_length') == 3, (\n            'incoming sunk shot must expose ship_length so the opponent can show '\n            \"a message such as 'Your ship of length 3 was sunk.'\"\n        )\n",
+        "tests/test_cr1_cr1_page.py": "'''Tests for CR-1 HTML client text and controls.'''\nimport re\n\nfrom app.static_page import INDEX_HTML\n\n\ndef test_page_shows_player_number_and_outcome_text():\n    assert 'You are player ' in INDEX_HTML\n    assert 'You won!' in INDEX_HTML\n    assert 'You lost.' in INDEX_HTML\n\n\ndef test_page_contains_textual_shot_result_messages():\n    assert 'Hit!' in INDEX_HTML\n    assert 'Miss.' in INDEX_HTML\n    assert 'You sank a ship of length ' in INDEX_HTML\n    assert 'Your ship of length ' in INDEX_HTML\n    assert ' was sunk.' in INDEX_HTML\n\n\ndef test_fire_response_is_consumed_by_the_client():\n    match = re.search(\n        r'\"/fire\"[\\s\\S]{0,1200}?\\.then\\s*\\(\\s*function\\s*\\(\\s*([A-Za-z_$][\\w$]*)\\s*\\)',\n        INDEX_HTML,\n    )\n    assert match, 'the POST /fire response body must be passed to a callback'\n\n\ndef test_page_hides_resign_button_once_game_is_finished():\n    occurrences = [match.start() for match in re.finditer('resignBtn', INDEX_HTML)]\n    assert occurrences, 'the page must contain the Resign button'\n    for start in occurrences:\n        fragment = INDEX_HTML[start:start + 1500]\n        if ('finished' in fragment\n                and ('hidden' in fragment or 'display' in fragment or 'remove' in fragment)):\n            return\n    raise AssertionError('the Resign button must be hidden once the game is finished')\n"
+      },
+      "red_confirmed": true,
+      "red_run": "RED as expected: 5 new test(s) fail.\nFAILED tests/test_cr1_cr1_state.py::test_state_exposes_all_cells_of_a_sunk_enemy_ship_and_never_afloat_ones\nFAILED tests/test_cr1_cr1_state.py::test_incoming_shots_include_ship_length_of_sunk_ship\nFAILED tests/test_cr1_cr1_page.py::test_page_shows_player_number_and_outcome_text\nFAILED tests/test_cr1_cr1_page.py::test_page_contains_textual_shot_result_messages\nFAILED tests/test_cr1_cr1_page.py::test_page_hides_resign_button_once_game_is_finished",
+      "fix_summary": "Added a backwards-compatible sunk_enemy_cells state field plus ship_length on incoming shots, and updated the HTML client to show player identity, win/loss and textual shot results while hiding the Resign button once the game is finished.",
+      "changed_files": [
+        "app/service.py",
+        "app/static_page.py"
+      ],
+      "green_confirmed": true,
+      "green_run": "GREEN: all 4 test files pass, coverage 92%, self-healing attempts 0.",
+      "category": "additive",
+      "bump": "minor",
+      "rationale": "The change adds new user-visible feedback, identity/win-loss messages, sunk-cell display, and a new backwards-compatible state field without altering existing API behavior. Since it introduces backwards-compatible new functionality rather than fixing a defect or breaking the public API, a minor version bump is appropriate.",
+      "api_changes": [],
+      "version_before": "1.0.0",
+      "version_after": "1.1.0",
+      "aligned_artefacts": [
+        "requirements",
+        "all seven diagrams (P3 refine)",
+        "class diagram (aligned to code: Game.incomingShots, Game.playerNumber, Game.sunkEnemyCells, StateProjection)",
+        "code",
+        "tests",
+        "CHANGELOG.md"
+      ],
+      "changelog_entry": "## [1.1.0] - 2026-12-09\n\n### Additive (CR-1)\n- Added a backwards-compatible sunk_enemy_cells state field plus ship_length on incoming shots, and updated the HTML client to show player identity, win/loss and textual shot results while hiding the Resign button once the game is finished.\n- Tests: tests/test_cr1_cr1_page.py, tests/test_cr1_cr1_state.py\n",
+      "commit_message": "feat: added a backwards-compatible sunk_enemy_cells state field plus...\n\nMaintenance CR-1 (additive, minor): 1.0.0 -> 1.1.0\n\nRequest: Change request from play-testing the deployed game in two browsers: (1) After every shot the page shows the result as text for the shooter, e.g. 'Hit!', 'Miss.' or 'You sank a ship of length 3!', and the opponent sees the incoming result, e.g. 'Your ship of length 3 was sunk.'. (2) All cells of a sunk ship are marked as sunk on both grids, not only the last cell. For this, the state response lists the cells of the player's sunk enemy ships (never ships that are still afloat). (3) The page says 'You are player 1' or 'You are player 2', and at the end 'You won!' or 'You lost.' instead of only the winner's number. (4) The Resign button is hidden once the game is finished. The API stays backwards compatible: only new fields are added.\nFix: Added a backwards-compatible sunk_enemy_cells state field plus ship_length on incoming shots, and updated the HTML client to show player identity, win/loss and textual shot results while hiding the Resign button once the game is finished.\nAligned in this commit: requirements, all seven diagrams (P3 refine), class diagram (aligned to code: Game.incomingShots, Game.playerNumber, Game.sunkEnemyCells, StateProjection), code, tests, CHANGELOG.md\nNew tests: tests/test_cr1_cr1_page.py, tests/test_cr1_cr1_state.py\n"
+    },
+    {
+      "id": "CR-2",
+      "request": "Bug found in browser play-testing of 1.1.0: when a player's ship is sunk, that player's own grid ('Your grid') marks only the cell of the final shot as sunk; the other cells of the same ship stay marked as hit. CR-1 required all cells of a sunk ship to be marked as sunk on both grids. The state response already has the data: every ship in your_fleet carries status 'sunk' and its cells. Expected: on the own grid, every cell of a ship whose status is 'sunk' gets the sunk style. The enemy grid already works and must stay as it is. Please add a test that checks the own-grid rendering logic, not only that a text appears in the page.",
+      "status": "closed",
+      "summary": "Own-grid rendering marks only the final shot cell of a sunk player ship as sunk instead of all cells of that ship, violating REQ-8.2 and NFR-10.",
+      "affected_requirements": [
+        "REQ-8.2",
+        "REQ-7.2",
+        "NFR-10"
+      ],
+      "affected_classes": [
+        "static_page.INDEX_HTML (renderOwnGrid)",
+        "GameService (state projection already supplies your_fleet status/cells)"
+      ],
+      "reproduction_steps": [
+        "Start the server with a temporary SQLite database and open GET / in a browser or JS DOM test harness.",
+        "Create a game with POST /api/games; capture game_id, join_code and player 1 token.",
+        "Join with POST /api/games/{join_code}/join; capture player 2 token.",
+        "Place a valid player 1 fleet containing a length-3 horizontal ship at cells (0,0), (0,1), (0,2), plus the other required ships without overlap.",
+        "Place a valid player 2 fleet.",
+        "Have player 1 fire a miss, then player 2 fire at (0,0), player 1 fire a miss, player 2 fire at (0,1), player 1 fire a miss, and player 2 fire at (0,2) to sink player 1's length-3 ship.",
+        "GET /api/games/{game_id}/state with player 1's token and confirm your_fleet contains that ship with status 'sunk' and cells [[0,0],[0,1],[0,2]], while opponent_shots contains hit at (0,0), hit at (0,1), and sunk at (0,2).",
+        "Render that state through the page's own-grid rendering logic, or call renderOwnGrid with the state fixture, and inspect the CSS classes of ownGrid cells (0,0), (0,1), and (0,2)."
+      ],
+      "expected_behaviour": "On the player's own grid, every cell of a ship whose your_fleet status is 'sunk' must receive the sunk style, so cells (0,0), (0,1), and (0,2) all show as sunk, not only the final-hit cell (0,2). The enemy grid's existing sunk_enemy_cells rendering must remain unchanged.",
+      "actual_behaviour": "renderOwnGrid first marks own ship cells as 'ship', then iterates opponent_shots and applies 'sunk' only to the individual shot whose result is 'sunk'. Thus only the final shot cell (0,2) becomes sunk; the earlier hit cells (0,0) and (0,1) remain marked as hit even though the ship's status in your_fleet is 'sunk'.",
+      "new_test_files": {
+        "tests/test_cr2_cr2_own_grid.py": "'''Tests for CR-2: own-grid rendering of sunk ships.'''\nimport re\n\nfrom app.static_page import INDEX_HTML\n\n\ndef _extract_function(name):\n    match = re.search(r'function %s\\(\\)\\s*\\{([\\s\\S]*?)\\n  \\}' % name, INDEX_HTML)\n    assert match, 'function %s not found in INDEX_HTML' % name\n    return match.group(1)\n\n\ndef test_own_grid_marks_all_cells_of_sunk_ships():\n    body = _extract_function('renderOwnGrid')\n\n    # The own-grid renderer must check the status of each ship in your_fleet.\n    assert re.search(r'\\.status\\s*===?\\s*[\"\\']sunk[\"\\']', body), (\n        \"renderOwnGrid must check whether a ship's status is 'sunk'\"\n    )\n\n    # It must iterate over the cells of a ship to mark them.\n    cell_loops = re.findall(\n        r'for\\s*\\([^)]*ship\\.cells[^)]*\\)\\s*\\{([\\s\\S]*?)\\n\\s*\\}', body\n    )\n    assert cell_loops, \"renderOwnGrid must iterate over ship.cells\"\n\n    # At least one such loop must add the 'sunk' class.\n    sunk_in_cell_loop = any(\n        'classList.add(\"sunk\")' in loop or \"classList.add('sunk')\" in loop\n        for loop in cell_loops\n    )\n    assert sunk_in_cell_loop, (\n        \"renderOwnGrid must add the 'sunk' class to all cells of a sunk ship\"\n    )\n\n\ndef test_enemy_grid_still_uses_sunk_enemy_cells():\n    body = _extract_function('renderEnemyGrid')\n    assert 'sunk_enemy_cells' in body, (\n        \"renderEnemyGrid must still use sunk_enemy_cells to mark sunk enemy ships\"\n    )\n    assert re.search(r'classList\\.add\\([\"\\']sunk[\"\\']\\)', body), (\n        \"renderEnemyGrid must still add the 'sunk' class\"\n    )\n"
+      },
+      "red_confirmed": true,
+      "red_run": "RED as expected: 1 new test(s) fail.\nFAILED tests/test_cr2_cr2_own_grid.py::test_own_grid_marks_all_cells_of_sunk_ships",
+      "fix_summary": "Updated renderOwnGrid in the static page to iterate each ship's cells and add the 'sunk' class when the ship's status is 'sunk', so all cells of a sunk own ship display as sunk.",
+      "changed_files": [
+        "app/static_page.py"
+      ],
+      "green_confirmed": true,
+      "green_run": "GREEN: all 5 test files pass, coverage 92%, self-healing attempts 0.",
+      "category": "corrective",
+      "bump": "patch",
+      "rationale": "The change fixes a defect in own-grid rendering so all cells of a sunk ship are marked sunk, restoring REQ-8.2/NFR-10 behavior without altering the public API. Since it is a backwards-compatible bug fix with no new functionality or breaking changes, a patch bump is appropriate.",
+      "api_changes": [],
+      "version_before": "1.1.0",
+      "version_after": "1.1.1",
+      "aligned_artefacts": [
+        "requirements",
+        "all seven diagrams (P3 refine)",
+        "class diagram (aligned to code: RenderOwnGridTest, StateProjection, WebPage)",
+        "code",
+        "tests",
+        "CHANGELOG.md"
+      ],
+      "changelog_entry": "## [1.1.1] - 2026-12-09\n\n### Corrective (CR-2)\n- Updated renderOwnGrid in the static page to iterate each ship's cells and add the 'sunk' class when the ship's status is 'sunk', so all cells of a sunk own ship display as sunk.\n- Tests: tests/test_cr2_cr2_own_grid.py\n",
+      "commit_message": "fix: updated renderOwnGrid in the static page to iterate each ship's...\n\nMaintenance CR-2 (corrective, patch): 1.1.0 -> 1.1.1\n\nRequest: Bug found in browser play-testing of 1.1.0: when a player's ship is sunk, that player's own grid ('Your grid') marks only the cell of the final shot as sunk; the other cells of the same ship stay marked as hit. CR-1 required all cells of a sunk ship to be marked as sunk on both grids. The state response already has the data: every ship in your_fleet carries status 'sunk' and its cells. Expected: on the own grid, every cell of a ship whose status is 'sunk' gets the sunk style. The enemy grid already works and must stay as it is. Please add a test that checks the own-grid rendering logic, not only that a text appears in the page.\nFix: Updated renderOwnGrid in the static page to iterate each ship's cells and add the 'sunk' class when the ship's status is 'sunk', so all cells of a sunk own ship display as sunk.\nAligned in this commit: requirements, all seven diagrams (P3 refine), class diagram (aligned to code: RenderOwnGridTest, StateProjection, WebPage), code, tests, CHANGELOG.md\nNew tests: tests/test_cr2_cr2_own_grid.py\n"
+    }
+  ]
+}

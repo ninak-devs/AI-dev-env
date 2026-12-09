@@ -1,0 +1,14 @@
+STEP 12  phase=P7_DRIFT  status=AWAITING_REVIEW  (0s)  finished=False  version=1.0.0
+--- agent message ---
+Drift detected: 10 difference(s) between class diagram and code.
+- class ApiHandler (code only, app/cli.py:31)
+- class BattleResolver (code only, app/service.py:105)
+- class FleetValidator (code only, app/service.py:37)
+- method Game.opponentOf (code only, app/models.py:238)
+- method Game.playerById (code only, app/models.py:226)
+- method Game.playerByNumber (code only, app/models.py:232)
+- ... and 4 more
+Info only: 11 implementation detail(s), e.g. exception classes.
+--- prompt ---
+Update the diagram from the code, update the code from the diagram, or approve despite the drift.
+--- BLOCKER --- Drift between class diagram and code remains.

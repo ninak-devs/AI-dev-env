@@ -1,0 +1,19 @@
+STEP 14  phase=P7_REPRODUCE  status=AWAITING_REVIEW  (11s)  finished=False  version=1.0.0
+--- agent message ---
+CR-1: CR-1 asks the HTML client and state API to show textual shot results to both players, mark all cells of sunk ships on both grids, display player identity and win/loss text, and hide the Resign button after game end, while keeping the API backwards compatible by adding only new fields.
+
+Affected: UR-3, UR-4, REQ-3.2, REQ-4.1, REQ-5.1, REQ-7.2, REQ-7.4, NFR-6, GameService, Game, Player, Ship, Shot, static_page.INDEX_HTML
+Expected: After every accepted shot, the shooter's page displays a textual result ('Hit!', 'Miss.', or 'You sank a ship of length N!'), and the opponent's page displays the corresponding incoming result (for example 'Your ship of length N was sunk.') within the 2-second polling interval. The state response adds a backwards-compatible field listing the cells of the player's fully sunk enemy ships, never afloat ships. Both the player's own grid and enemy grid mark all cells of a sunk ship as sunk. The page displays 'You are player 1' or 'You are player 2', and when finished displays 'You won!' or 'You lost.' instead of only the winner's number. The Resign button is hidden once the game is finished.
+Actual: The fire response contains result and ship_length, but the HTML JavaScript discards the response body and only calls refresh(), so no textual shot result is shown to the shooter. The opponent page uses opponent_shots but renders only hit/miss cell coloring, with no textual incoming result. The state response contains your_shots with result and ship_length and opponent_shots without ship_length, but no field listing the cells of sunk enemy ships. On the enemy grid only the final shot cell of a sunk ship receives the sunk style; earlier hit cells remain hit-styled. On the player's own grid incoming sunk shots are rendered as hit, not sunk. The page does not show 'You are player N'; it shows a status line with the winner as 'winner: player N'. The Resign button remains visible when the game is finished.
+Steps:
+1. Start the server with a fresh SQLite database and open the game page in two separate browsers, A and B.
+2. In browser A, click 'Create game' and note the join code; in browser B, enter that code and click 'Join game'.
+3. In both browsers, generate or enter a valid fleet and click 'Submit fleet' until the game status becomes active.
+4. In browser A, fire at a known empty cell in B's fleet; after at most 3 seconds, inspect browser A for a textual shot result such as 'Miss.' and browser B for an incoming-result text.
+5. In browser A, fire at one cell of a length-3 ship in B's fleet, then fire at its two remaining cells to sink it; inspect browser A for text such as 'You sank a ship of length 3!' and browser B for text such as 'Your ship of length 3 was sunk.'.
+6. Inspect both grids in both browsers and verify that all three cells of the sunk length-3 ship are marked as sunk, not just the final cell.
+7. Inspect the page in each browser for 'You are player 1' or 'You are player 2'.
+8. Finish the game by sinking the entire enemy fleet or by resigning; verify the page shows 'You won!' for the winner and 'You lost.' for the loser, and that the Resign button is no longer visible or clickable.
+Preliminary category: additive
+--- prompt ---
+Approve the analysis to write a failing test, or correct it.

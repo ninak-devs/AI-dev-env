@@ -1,0 +1,5 @@
+STEP 10  phase=P6_DEPLOYMENT  status=AWAITING_REVIEW  (38s)  finished=False  version=1.0.0
+--- agent message ---
+Deployment artefacts: generated.
+--- prompt ---
+Review Dockerfile, compose file and scripts. Approve to build and health-check the container.

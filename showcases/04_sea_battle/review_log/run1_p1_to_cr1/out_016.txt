@@ -1,0 +1,7 @@
+STEP 16  phase=P7_FIX  status=AWAITING_REVIEW  (74s)  finished=False  version=1.0.0
+--- agent message ---
+Added a backwards-compatible sunk_enemy_cells state field plus ship_length on incoming shots, and updated the HTML client to show player identity, win/loss and textual shot results while hiding the Resign button once the game is finished.
+Changed: app/service.py, app/static_page.py
+GREEN: all 4 test files pass, coverage 92%, self-healing attempts 0.
+--- prompt ---
+Review the diff. Approve to classify and version the change.

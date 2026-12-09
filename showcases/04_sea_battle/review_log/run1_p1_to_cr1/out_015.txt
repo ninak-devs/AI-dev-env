@@ -1,0 +1,11 @@
+STEP 15  phase=P7_FAILING_TEST  status=AWAITING_REVIEW  (49s)  finished=False  version=1.0.0
+--- agent message ---
+New test module(s): tests/test_cr1_cr1_page.py, tests/test_cr1_cr1_state.py
+RED as expected: 5 new test(s) fail.
+FAILED tests/test_cr1_cr1_state.py::test_state_exposes_all_cells_of_a_sunk_enemy_ship_and_never_afloat_ones
+FAILED tests/test_cr1_cr1_state.py::test_incoming_shots_include_ship_length_of_sunk_ship
+FAILED tests/test_cr1_cr1_page.py::test_page_shows_player_number_and_outcome_text
+FAILED tests/test_cr1_cr1_page.py::test_page_contains_textual_shot_result_messages
+FAILED tests/test_cr1_cr1_page.py::test_page_hides_resign_button_once_game_is_finished
+--- prompt ---
+Approve the failing test to implement the fix, or refine the test.

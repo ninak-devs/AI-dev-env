@@ -1,0 +1,148 @@
+flowchart TD
+    subgraph BrowserA["Player A Browser (User)"]
+        A1["Open HTML page"] --> A2["Create game"]
+        A2 --> S0
+        S0 --> A3["Show join code, own 10x10 grid, 'You are player 1'"]
+        A3 --> A3b["Poll own state every 2000 ms"]
+        A3b --> S50
+        S50 --> A23["renderOwnGrid: every cell of each own ship with status sunk gets the sunk style, hit cells of afloat ships stay hit; renderEnemyGrid from sunk_enemy_cells; textual results, turn, status, identity, winner"]
+        A23 --> A26{"My fleet placed?"}
+        A26 -->|no| A24{"Opponent joined?"}
+        A24 -->|no| A3b
+        A24 -->|yes| A4{"How to build the fleet?"}
+        A4 -->|random| A5["Click 'Random fleet': generate valid fleet in browser JS"]
+        A4 -->|manual| A6["Enter start cell and orientation for 5 ships"]
+        A5 --> A7["Render candidate fleet on own grid"]
+        A6 --> A7
+        A7 --> A7b{"All five ships entered and valid?"}
+        A7b -->|no| A4
+        A7b -->|yes| A8["Submit fleet to server"]
+        A8 --> S1
+        A9{"Fleet accepted?"}
+        A9 -->|no| A10["Show 400/409 error, keep candidate fleet"]
+        A10 --> A4
+        A9 -->|yes| A11["Poll own state every 2000 ms"]
+        A11 --> S50
+        A26 -->|yes| A12{"Game finished?"}
+        A12 -->|yes| A18["Show 'You won!' or 'You lost.' and final boards with all sunk cells marked; Resign button hidden"]
+        A12 -->|no| A25{"Game active and my turn?"}
+        A25 -->|yes| A14["Choose target cell and fire"]
+        A14 --> S20
+        A25 -->|no| A21{"Resign chosen?"}
+        A21 -->|yes| A19["Send resign request"]
+        A19 --> S30
+        A21 -->|no| A11
+        A15{"Shot accepted?"}
+        A15 -->|no| A16["Show 409/400 error, no state change"]
+        A16 --> A11
+        A15 -->|yes| A17["Show 'Hit!' / 'Miss.' / 'You sank a ship of length N!' and mark all cells of the sunk ship on both grids"]
+        A17 --> A12
+        A20["Show finished: 'You lost.'"]
+        A20 --> A18
+        A22["Show 401 error: token missing or invalid"]
+        A22 --> A11
+    end
+    subgraph Server["Server (API + SQLite)"]
+        S0["Create game, player 1, status waiting_for_opponent, commit"] --> A3
+        S40["Read game by join code"] --> S41{"Code found and fewer than two players?"}
+        S41 -->|no| S42["HTTP 404 unknown code / 409 game full, no state change"]
+        S42 --> B5
+        S41 -->|yes| S43["Insert player 2, status waiting_for_fleets, commit"]
+        S43 --> B4
+        S1["Authenticate token for fleet request"] --> S2{"Token valid?"}
+        S2 -->|no| S3["HTTP 401, no state change"]
+        S3 --> A10
+        S3 --> B13
+        S2 -->|yes| S4["Validate fleet: lengths 5,4,3,3,2, inside grid, no overlap"]
+        S4 --> S5{"Fleet valid and not already placed?"}
+        S5 -->|no| S6["HTTP 400 invalid / 409 already placed, no fleet stored"]
+        S6 --> A10
+        S6 --> B13
+        S5 -->|yes| S7["Store 5 ships in one transaction"]
+        S7 --> S8{"Both fleets placed?"}
+        S8 -->|no| S9["Status stays waiting_for_fleets"]
+        S9 --> A9
+        S9 --> B12
+        S8 -->|yes| S10["Status active, creator has first turn"]
+        S10 --> A9
+        S10 --> B12
+        S50["Authenticate token for state request"] --> S51{"Token valid?"}
+        S51 -->|no| S52["HTTP 401, no state change"]
+        S52 --> A22
+        S52 --> B25
+        S51 -->|yes| S53["Project own ships with per-ship status and cells + own shots + incoming shots with ship_length + sunk_enemy_cells + turn + status + player_number + winner (never opponent afloat ships)"]
+        S53 --> A23
+        S53 --> B26
+        S20["Authenticate token for fire request"] --> S21{"Token valid?"}
+        S21 -->|no| S22["HTTP 401, no state change"]
+        S22 --> A16
+        S22 --> B22
+        S21 -->|yes| S23{"Active AND my turn AND in bounds AND cell not already targeted?"}
+        S23 -->|no| S24["HTTP 409 (turn/duplicate) or 400 (bounds), no state change"]
+        S24 --> A16
+        S24 --> B22
+        S23 -->|yes| S25["Resolve shot: miss / hit / sunk with ship length"]
+        S25 --> S26{"All 17 enemy ship cells hit?"}
+        S26 -->|yes| S27["Status finished, shooter recorded as winner"]
+        S27 --> A17
+        S27 --> B23
+        S26 -->|no| S28["Switch turn to other player, commit transaction"]
+        S28 --> A15
+        S28 --> B21
+        S30["Authenticate token for resign request"] --> S31{"Token valid?"}
+        S31 -->|no| S32["HTTP 401, no state change"]
+        S32 --> A16
+        S32 --> B22
+        S31 -->|yes| S33{"Two players AND game not finished?"}
+        S33 -->|no| S34["HTTP 409, no state change"]
+        S34 --> A16
+        S34 --> B22
+        S33 -->|yes| S35["Status finished, other player recorded as winner"]
+        S35 --> A20
+        S35 --> B24
+    end
+    subgraph BrowserB["Player B Browser (User)"]
+        B1["Open HTML page"] --> B2["Enter join code"]
+        B2 --> B3["Submit join request"]
+        B3 --> S40
+        B4{"Join accepted?"}
+        B4 -->|no| B5["Show 404/409 error"]
+        B5 --> B2
+        B4 -->|yes| B6["Show own 10x10 grid, 'You are player 2'"]
+        B6 --> B6b["Poll own state every 2000 ms"]
+        B6b --> S50
+        S50 --> B26["renderOwnGrid: every cell of each own ship with status sunk gets the sunk style, hit cells of afloat ships stay hit; renderEnemyGrid from sunk_enemy_cells; textual results, turn, status, identity, winner"]
+        B26 --> B27{"My fleet placed?"}
+        B27 -->|no| B7{"How to build the fleet?"}
+        B7 -->|random| B8["Click 'Random fleet': generate valid fleet in browser JS"]
+        B7 -->|manual| B9["Enter start cell and orientation for 5 ships"]
+        B8 --> B10["Render candidate fleet on own grid"]
+        B9 --> B10
+        B10 --> B10b{"All five ships entered and valid?"}
+        B10b -->|no| B7
+        B10b -->|yes| B11["Submit fleet to server"]
+        B11 --> S1
+        B12{"Fleet accepted?"}
+        B12 -->|no| B13["Show 400/409 error, keep candidate fleet"]
+        B13 --> B7
+        B12 -->|yes| B14["Poll own state every 2000 ms"]
+        B14 --> S50
+        B27 -->|yes| B17{"Game finished?"}
+        B17 -->|yes| B18["Show 'You won!' or 'You lost.' and final boards with all sunk cells marked; Resign button hidden"]
+        B17 -->|no| B15{"Game active and my turn?"}
+        B15 -->|yes| B16["Choose target cell and fire"]
+        B16 --> S20
+        B15 -->|no| B19{"Resign chosen?"}
+        B19 -->|yes| B20["Send resign request"]
+        B20 --> S30
+        B19 -->|no| B14
+        B21{"Shot accepted?"}
+        B21 -->|no| B22["Show 409/400 error, no state change"]
+        B22 --> B14
+        B21 -->|yes| B23["Show 'Hit!' / 'Miss.' / 'You sank a ship of length N!' and mark all cells of the sunk ship on both grids"]
+        B23 --> B17
+        B24["Show finished: 'You lost.'"]
+        B24 --> B18
+        B25["Show 401 error: token missing or invalid"]
+        B25 --> B14
+    end

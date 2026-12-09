@@ -1,0 +1,21 @@
+# How to run this deployment
+
+The files here are the deployment artefacts generated in P6. The Dockerfile
+expects one build context with the generated code (`../p4_code/`) and these
+files side by side, so put them together first. From the repository root:
+
+```bash
+# writes showcases/04_sea_battle/dist/
+python scripts/package_deployment.py showcases/04_sea_battle
+cd showcases/04_sea_battle/dist
+docker compose up -d --build
+```
+
+`python scripts/package_deployment.py showcases/04_sea_battle --check` builds the bundle,
+starts it with docker compose, waits until every service is running (and
+healthy, where a health check is defined) and removes it again.
+
+The P6 verification in the environment checks `run.sh` and `healthcheck.sh`
+in a locked-down image with a Dockerfile of its own (no network, read-only,
+writable state only in `/tmp`). It does not build this Dockerfile or start
+this compose file; `--check` does.

@@ -1,0 +1,7 @@
+STEP 17  phase=P7_CLASSIFY  status=AWAITING_REVIEW  (2s)  finished=False  version=1.0.0
+--- agent message ---
+Category: additive. SemVer: minor (1.0.0 -> 1.1.0).
+The change adds new user-visible feedback, identity/win-loss messages, sunk-cell display, and a new backwards-compatible state field without altering existing API behavior. Since it introduces backwards-compatible new functionality rather than fixing a defect or breaking the public API, a minor version bump is appropriate.
+Public API changes: none
+--- prompt ---
+Approve the classification, or edit category/bump manually.

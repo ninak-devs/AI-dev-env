@@ -1,0 +1,7 @@
+STEP 5  phase=P7_ALIGN  status=AWAITING_REVIEW  (71s)  finished=False  version=1.1.0
+--- agent message ---
+Requirements updated (+1 system requirements), diagrams refined. No drift between the class diagram and the code.
+Design audit: consistent.
+Version after approval: 1.1.1. The commit message is ready in the Maintenance view.
+--- prompt ---
+Approve to close the change request and export all artefacts.

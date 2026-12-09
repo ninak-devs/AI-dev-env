@@ -1,0 +1,20 @@
+flowchart LR
+    WEB["<<component>>\nWebPage (index.html + polling JS)"]
+    API["<<component>>\nApiHandler"]
+    AUTH["<<component>>\nTokenAuthenticator"]
+    SVC["<<component>>\nGameService"]
+    FLEET["<<component>>\nFleetValidator"]
+    BATTLE["<<component>>\nBattleResolver"]
+    REPO["<<component>>\nGameRepository"]
+    DB["<<component>>\nSqliteAdapter"]
+    DBF[("game.db\nSQLite file")]
+
+    WEB -.->|"<<use>> IJsonApi over HTTP"| API
+    API -.->|"<<use>> ITokenCheck"| AUTH
+    API -.->|"<<use>> IGameActions"| SVC
+    SVC -.->|"<<use>> IFleetRules"| FLEET
+    SVC -.->|"<<use>> IShotResolution"| BATTLE
+    SVC -.->|"<<use>> IGameStore"| REPO
+    REPO -.->|"<<use>> ISql"| DB
+    DB -->|"sqlite3 file I/O: games, players, ships, shots"| DBF
+    WEB -.->|"<<use>> IRandomFleetGenerator (in-browser JS)"| WEB

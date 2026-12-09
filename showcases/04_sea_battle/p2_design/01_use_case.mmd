@@ -1,0 +1,38 @@
+flowchart LR
+    Creator(["Player (Creator)"])
+    Joiner(["Player (Joiner)"])
+    subgraph SystemBoundary["Sea Battle System"]
+        UC1(["Create Game and Get Join Code"])
+        UC2(["Join Game by Code"])
+        UC3(["Place Fleet"])
+        UC4(["Generate Random Fleet"])
+        UC5(["Enter Ships Manually"])
+        UC6(["Fire at Cell"])
+        UC7(["View Own Game State"])
+        UC8(["Resign Game"])
+        UC9(["Detect Win and End Game"])
+        UC10(["Authenticate Player Token"])
+        UC11(["Persist Game State"])
+    end
+    Creator --> UC1
+    Creator --> UC3
+    Creator --> UC6
+    Creator --> UC7
+    Creator --> UC8
+    Joiner --> UC2
+    Joiner --> UC3
+    Joiner --> UC6
+    Joiner --> UC7
+    Joiner --> UC8
+    UC4 -.->|"<<extend>>"| UC3
+    UC5 -.->|"<<extend>>"| UC3
+    UC3 -.->|"<<include>>"| UC10
+    UC6 -.->|"<<include>>"| UC10
+    UC7 -.->|"<<include>>"| UC10
+    UC8 -.->|"<<include>>"| UC10
+    UC6 -.->|"<<include>>"| UC9
+    UC1 -.->|"<<include>>"| UC11
+    UC2 -.->|"<<include>>"| UC11
+    UC3 -.->|"<<include>>"| UC11
+    UC6 -.->|"<<include>>"| UC11
+    UC8 -.->|"<<include>>"| UC11
