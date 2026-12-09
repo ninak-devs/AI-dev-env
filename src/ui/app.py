@@ -38,13 +38,19 @@ def list_showcases() -> list[str]:
 
 
 def load_showcase(name: str):
-    """Load requirements + best available design for a showcase."""
+    """Load the newest requirements and design of a showcase.
+
+    After a closed change request, ``p7_maintenance/`` holds the maintained
+    versions that match the code on disk; the P1-P3 folders keep the
+    originals. Loading the originals started P4 from an outdated design.
+    """
     base = SHOWCASE_DIR / name
-    req_path = base / "p1_requirements" / "requirements.json"
+    maintained = base / "p7_maintenance" / "p1_requirements" / "requirements.json"
+    req_path = maintained if maintained.is_file() else base / "p1_requirements" / "requirements.json"
     req = RequirementsDocument.model_validate_json(req_path.read_text(encoding="utf-8"))
 
     design = None
-    for candidate in ("p3_refined", "p2_design"):
+    for candidate in ("p7_maintenance", "p3_refined", "p2_design"):
         path = base / candidate / "design.json"
         if path.is_file():
             design = UMLDiagrams.model_validate_json(path.read_text(encoding="utf-8"))
