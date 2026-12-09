@@ -4,7 +4,6 @@ services:
     command: ["python", "-m", "app.cli", "web"]
     environment:
       DB_PATH: /data/alerts.db
-      WEB_PORT: "${WEB_PORT:-8000}"
       PORT: "${WEB_PORT:-8000}"
       FRONTEND_REFRESH_SECONDS: "${FRONTEND_REFRESH_SECONDS:-10}"
     ports:

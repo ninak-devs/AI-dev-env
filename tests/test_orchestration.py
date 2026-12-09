@@ -123,7 +123,7 @@ DEPLOYMENT = {
     "docker_compose": "services:\n  app:\n    build: .\n",
     "run_script": "#!/bin/sh\nexec python -m app\n",
     "healthcheck_script": "#!/bin/sh\npython -c 'import app'\n",
-    "env_template": "APP_ENV=\n",
+    "env_template": "# The app reads no environment variables.\n",
 }
 
 

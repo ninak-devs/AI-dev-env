@@ -18,11 +18,13 @@ import pytest
 from src.agents.p6_deployment import runtime
 from src.agents.p6_deployment.agent import (
     DeploymentAgent,
+    environment_variables_read,
     _DeploymentPayload,
 )
 from src.core.state import (
     DeploymentArtefacts,
     GeneratedCode,
+    ProjectState,
     RequirementsDocument,
 )
 
@@ -82,7 +84,7 @@ def _good_payload() -> dict:
         "docker_compose": _GOOD_COMPOSE,
         "run_script": "#!/bin/sh\nexec python -m app\n",
         "healthcheck_script": "#!/bin/sh\npython -c 'import app'\n",
-        "env_template": "APP_ENV=\n",
+        "env_template": "# The app reads no environment variables.\n",
     }
 
 
@@ -150,7 +152,7 @@ def test_missing_dockerfile_and_compose_are_reported_as_issues():
         "docker_compose": "",
         "run_script": "#!/bin/sh\ntrue\n",
         "healthcheck_script": "#!/bin/sh\ntrue\n",
-        "env_template": "APP_ENV=\n",
+        "env_template": "# The app reads no environment variables.\n",
     }
     agent = DeploymentAgent(StubClient([payload]))
 
@@ -464,3 +466,110 @@ def test_showcase_scripts_pass_the_pythonpath_check(showcase):
         }
     )
     assert not [i for i in agent.validate(artefacts) if "PYTHONPATH" in i]
+
+
+@pytest.mark.parametrize("showcase", sorted((Path(__file__).resolve().parents[1] / "showcases").glob("0*/project_state.json")), ids=lambda p: p.parent.name)
+def test_committed_showcase_deployments_pass_validation_with_their_code(showcase):
+    state = ProjectState.model_validate_json(showcase.read_text(encoding="utf-8"))
+    assert DeploymentAgent(StubClient([])).validate(state.deployment, state.code) == []
+
+
+# Showcase 3's configuration: a direct read and helpers that take the name.
+_CONFIG_CODE = {
+    "app/models.py": (
+        "import os\n"
+        "from os import environ, getenv\n\n"
+        "def _env_int(name: str, default: int) -> int:\n"
+        "    raw = os.environ.get(name)\n"
+        "    return int(raw) if raw else default\n\n"
+        "class Config:\n"
+        "    @classmethod\n"
+        "    def _flag(cls, name):\n"
+        "        return getenv(name) == '1'\n\n"
+        "    @classmethod\n"
+        "    def load(cls):\n"
+        "        return (os.environ.get('DB_PATH') or 'alerts.db', _env_int('PORT', 8000),\n"
+        "                cls._flag('DEBUG'), environ['API_TOKEN'], os.getenv('LOG_LEVEL', 'INFO'))\n"
+    ),
+    "app/other.py": "LABELS = {'USD': 1, 'ABC': 2}\n",  # upper-case strings that are not settings
+    "app/broken.py": "def (:\n",  # unparsable files are skipped
+    "README.md": "os.environ.get('NOT_CODE')\n",
+}
+
+
+def test_environment_variables_read_finds_direct_reads_and_helpers():
+    assert environment_variables_read(_CONFIG_CODE) == ["API_TOKEN", "DB_PATH", "DEBUG", "LOG_LEVEL", "PORT"]
+    assert environment_variables_read({"app/main.py": "print('hi')\n"}) == []
+
+
+def test_setting_a_variable_the_code_never_reads_is_flagged():
+    """Live: DATABASE_PATH was set for an app that reads DB_PATH; it crashed."""
+    agent = DeploymentAgent(StubClient([]))
+    code = GeneratedCode(files=_CONFIG_CODE)
+    compose = (
+        "services:\n  web:\n    build: .\n    environment:\n"
+        '      DATABASE_PATH: "/data/alerts.db"\n'
+        '      PORT: "${WEB_PORT:-8000}"\n'
+        "    ports:\n      - \"${WEB_PORT:-8000}:8000\"\n"
+    )
+    artefacts = DeploymentArtefacts(**{
+        **_good_payload(),
+        "docker_compose": compose,
+        "dockerfile": _GOOD_DOCKERFILE + "ENV PYTHONPATH=/app PIP_NO_CACHE_DIR=1 HOME=/tmp\n",
+        "run_script": "#!/bin/sh\nexport DB_PATH=/tmp/a.db PORT\nexec python -m app.cli\n",
+        "env_template": "WEB_PORT=8000\nLOG_LEVEL=INFO\n",  # WEB_PORT feeds compose itself
+    })
+    issues = [i for i in agent.validate(artefacts, code) if "never reads" in i]
+    assert issues == [
+        "The deployment sets DATABASE_PATH (docker-compose), but the code never reads it. "
+        "Variables the code reads: API_TOKEN, DB_PATH, DEBUG, LOG_LEVEL, PORT."
+    ]
+    # Without the code there is nothing to compare against.
+    assert not [i for i in agent.validate(artefacts) if "never reads" in i]
+
+    # Each place a setting can come from is checked.
+    for field, text, where in [
+        ("dockerfile", _GOOD_DOCKERFILE + "ENV DATA_DIR /data\n", "Dockerfile"),
+        ("run_script", "#!/bin/sh\nexport NOTES_FILE=/tmp/n.json\nexec python -m app\n", "run script"),
+        ("env_template", "NOTES_DATA_DIR=/data\n", "env template"),
+        ("docker_compose", "services:\n  app:\n    environment:\n      - HOST=0.0.0.0\n", "docker-compose"),
+    ]:
+        artefacts = DeploymentArtefacts(**{**_good_payload(), field: text})
+        issues = [i for i in agent.validate(artefacts, code) if "never reads" in i]
+        assert len(issues) == 1 and f"({where})" in issues[0], (field, issues)
+
+
+def test_prompt_lists_the_variables_the_code_reads():
+    stub = StubClient([_good_payload(), _good_payload()])
+    agent = DeploymentAgent(stub)
+    code = GeneratedCode(files={**_CONFIG_CODE, "app/__init__.py": ""})
+    agent.generate_deployment(_req(), code)
+    assert "use exactly these names): API_TOKEN, DB_PATH, DEBUG, LOG_LEVEL, PORT" in stub.calls[0]["user"]
+    agent.generate_deployment(_req(), _code())
+    assert "use exactly these names): none" in stub.calls[1]["user"]
+
+
+@pytest.mark.parametrize(
+    "dockerfile_extra, compose_extra, expected",
+    [
+        ("", "    working_dir: /data\n", "Docker-compose sets working_dir: /data, but neither"),
+        ("WORKDIR /srv\n", "", "The Dockerfile's WORKDIR is /srv, but neither"),
+        ("ENV PYTHONPATH=/app\n", "    working_dir: /data\n", None),
+        ("", "    working_dir: /data\n    environment:\n      PYTHONPATH: /app\n", None),
+        ("", "    working_dir: /app/\n", None),
+        ("WORKDIR /app\n", "", None),
+    ],
+)
+def test_container_outside_app_needs_pythonpath(dockerfile_extra, compose_extra, expected):
+    """Live: working_dir /data made the health check `import app.cli` fail."""
+    artefacts = DeploymentArtefacts(**{
+        **_good_payload(),
+        "dockerfile": _GOOD_DOCKERFILE + dockerfile_extra,
+        "docker_compose": "services:\n  notes:\n    build: .\n" + compose_extra,
+    })
+    issues = [i for i in DeploymentAgent(StubClient([])).validate(artefacts) if "PYTHONPATH" in i]
+    if expected is None:
+        assert issues == []
+    else:
+        assert len(issues) == 1 and issues[0].startswith(expected)
+

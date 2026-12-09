@@ -34,10 +34,17 @@ HARD RULES
    runs another command (for example a background worker next to a web
    server) must override the health check with one that fits it, or set
    `healthcheck: disable: true`.
-10. Start Python with `python -m app...` from /app. If a script changes to
-   another directory (for example a temporary folder for a self-check), it
-   must first `export PYTHONPATH=/app`; otherwise Python cannot find the app
-   package.
+10. Python finds the app package only from /app or through PYTHONPATH. Set
+   `ENV PYTHONPATH=/app` in the Dockerfile, so that a compose service with
+   another working_dir still finds it. The verification run ignores the
+   Dockerfile, so a script that changes to another directory (for example a
+   temporary folder for a self-check) must also `export PYTHONPATH=/app`
+   before it does.
+11. Configure the app only through the environment variables the code reads,
+   listed in the request, with exactly those names. Do not invent other
+   settings: the app ignores them and falls back to its defaults. If the
+   code reads none, set none (PYTHON*, PIP_* and HOME are fine). A script
+   that needs its own value uses a plain shell variable, not `export`.
 
 Return ONLY the JSON described by the schema with these keys: 'dockerfile',
 'docker_compose', 'run_script' (a POSIX shell entrypoint), 'healthcheck_script'

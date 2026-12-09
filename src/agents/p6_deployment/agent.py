@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import ast
 import re
 import shutil
 import tempfile
@@ -147,6 +148,150 @@ def _module_runs_outside_app(label: str, script: str) -> List[str]:
     ]
 
 
+def _working_directory_without_pythonpath(artefacts: DeploymentArtefacts) -> List[str]:
+    """A container that starts outside /app while nothing sets PYTHONPATH.
+
+    The same failure as in :func:`_module_runs_outside_app`, one level up: a
+    compose file set ``working_dir: /data`` (the app keeps its notes file in
+    the working directory), and the health check ``import app.cli`` failed.
+    The verification run never sees it: it ignores the compose file.
+    """
+    dockerfile = (artefacts.dockerfile or "").replace("\\\n", " ")
+    compose = artefacts.docker_compose or ""
+    env_lines = " ".join(re.findall(r"(?im)^\s*ENV[ \t]+(.*)$", dockerfile))
+    if re.search(r"\bPYTHONPATH[= ]", env_lines) or re.search(r"\bPYTHONPATH\b", compose):
+        return []
+    elsewhere = []
+    workdirs = re.findall(r"(?im)^\s*WORKDIR[ \t]+(\S+)", dockerfile)
+    if workdirs and workdirs[-1].strip("\"'").rstrip("/") != "/app":
+        elsewhere.append(f"the Dockerfile's WORKDIR is {workdirs[-1]}")
+    for target in re.findall(r"(?m)^\s*working_dir:[ \t]*[\"']?([^\s\"'#]+)", compose):
+        if target.rstrip("/") != "/app":
+            elsewhere.append(f"docker-compose sets working_dir: {target}")
+    if not elsewhere:
+        return []
+    where = "; ".join(dict.fromkeys(elsewhere))
+    return [
+        f"{where[0].upper()}{where[1:]}, but neither the Dockerfile "
+        "nor docker-compose sets PYTHONPATH, so Python cannot find the app package "
+        "there. Add `ENV PYTHONPATH=/app` to the Dockerfile."
+    ]
+
+
+def _reads_environment(node: ast.AST) -> ast.AST | None:
+    """The name argument of ``os.getenv(x)``, ``os.environ.get(x)`` or ``os.environ[x]``."""
+    if isinstance(node, ast.Call) and node.args:
+        func = node.func
+        if isinstance(func, ast.Attribute) and func.attr == "get" and (
+            (isinstance(func.value, ast.Attribute) and func.value.attr == "environ")
+            or (isinstance(func.value, ast.Name) and func.value.id == "environ")
+        ):
+            return node.args[0]
+        if (isinstance(func, ast.Attribute) and func.attr == "getenv") or (
+            isinstance(func, ast.Name) and func.id == "getenv"
+        ):
+            return node.args[0]
+    if isinstance(node, ast.Subscript) and (
+        (isinstance(node.value, ast.Attribute) and node.value.attr == "environ")
+        or (isinstance(node.value, ast.Name) and node.value.id == "environ")
+    ):
+        return node.slice
+    return None
+
+
+def environment_variables_read(files: Dict[str, str]) -> List[str]:
+    """Names of the environment variables the generated code reads.
+
+    Finds ``os.getenv("X")``, ``os.environ.get("X")`` and ``os.environ["X"]``,
+    and one level of helpers such as ``_env_int("PORT", 8000)`` whose body
+    reads the environment with one of their parameters.
+    """
+    trees = []
+    for path, text in files.items():
+        if path.endswith(".py"):
+            try:
+                trees.append(ast.parse(text))
+            except SyntaxError:
+                continue
+    names: Set[str] = set()
+    helpers: Dict[str, int] = {}
+    for tree in trees:
+        for node in ast.walk(tree):
+            if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
+                params = [a.arg for a in node.args.posonlyargs + node.args.args]
+                for inner in ast.walk(node):
+                    arg = _reads_environment(inner)
+                    if isinstance(arg, ast.Name) and arg.id in params:
+                        helpers[node.name] = params.index(arg.id) - (1 if params[:1] in (["self"], ["cls"]) else 0)
+            arg = _reads_environment(node)
+            if isinstance(arg, ast.Constant) and isinstance(arg.value, str):
+                names.add(arg.value)
+    for tree in trees:
+        for node in ast.walk(tree):
+            if isinstance(node, ast.Call):
+                func = node.func
+                name = func.id if isinstance(func, ast.Name) else func.attr if isinstance(func, ast.Attribute) else None
+                index = helpers.get(name or "")
+                if index is not None and 0 <= index < len(node.args):
+                    arg = node.args[index]
+                    if isinstance(arg, ast.Constant) and isinstance(arg.value, str):
+                        names.add(arg.value)
+    return sorted(names)
+
+
+#: Variables for Python, pip and the shell, not settings of the generated app.
+_RUNTIME_VARIABLE = re.compile(r"^(?:PYTHON\w*|PIP_\w+|HOME|PATH|TZ|LANG|LANGUAGE|LC_\w+|TMPDIR|USER)$")
+_VARIABLE = r"[A-Za-z_][A-Za-z0-9_]*"
+
+
+def _variables_set(artefacts: DeploymentArtefacts) -> Dict[str, str]:
+    """Environment variables the artefacts give the app, with where they are set."""
+    found: Dict[str, str] = {}
+    dockerfile = (artefacts.dockerfile or "").replace("\\\n", " ")
+    for line in re.findall(r"(?im)^\s*ENV[ \t]+(.*)$", dockerfile):
+        pairs = re.findall(rf"({_VARIABLE})=", line) or re.findall(rf"^({_VARIABLE})\s", line)
+        for name in pairs:
+            found.setdefault(name, "Dockerfile")
+    compose = artefacts.docker_compose or ""
+    for block in re.finditer(r"(?m)^([ \t]+)environment:[ \t]*\n((?:\1[ \t]+.*\n?)+)", compose):
+        for line in block.group(2).splitlines():
+            match = re.match(rf"\s*(?:-\s*)?[\"']?({_VARIABLE})[\"']?\s*[:=]", line)
+            if match:
+                found.setdefault(match.group(1), "docker-compose")
+    for line in re.findall(r"(?m)^\s*export[ \t]+(.*)$", artefacts.run_script or ""):
+        for name in re.findall(rf"(?:^|\s)({_VARIABLE})(?==|\s|$)", line):
+            found.setdefault(name, "run script")
+    interpolated = set(re.findall(rf"\$\{{?({_VARIABLE})", compose))
+    for name in re.findall(rf"(?m)^\s*({_VARIABLE})=", artefacts.env_template or ""):
+        if name not in interpolated:  # values docker compose itself uses are fine
+            found.setdefault(name, "env template")
+    return found
+
+
+def _unread_variables(artefacts: DeploymentArtefacts, code: GeneratedCode | None) -> List[str]:
+    """Settings the deployment passes under a name the code never reads.
+
+    The LLM sees only file names, not the code. It once set
+    ``DATABASE_PATH=/data/alerts.db`` for an app that reads ``DB_PATH``; the
+    app fell back to ``alerts.db`` in the read-only /app and crashed.
+    """
+    if code is None or not code.files:
+        return []
+    read = set(environment_variables_read(code.files))
+    unread = {
+        name: where for name, where in _variables_set(artefacts).items()
+        if name not in read and not _RUNTIME_VARIABLE.match(name)
+    }
+    if not unread:
+        return []
+    listed = ", ".join(f"{name} ({where})" for name, where in sorted(unread.items()))
+    expected = ", ".join(sorted(read)) or "none"
+    return [
+        f"The deployment sets {listed}, but the code never reads "
+        f"{'it' if len(unread) == 1 else 'them'}. Variables the code reads: {expected}."
+    ]
+
+
 class _DeploymentPayload(BaseModel):
     """Schema the LLM must return for P6."""
 
@@ -270,7 +415,7 @@ class DeploymentAgent:
 
     def verification_bundle(self, code: GeneratedCode, artefacts: DeploymentArtefacts) -> bytes:
         """Package the same context that the approved Docker check used."""
-        if artefacts.build_status != "built" or self.validate(artefacts):
+        if artefacts.build_status != "built" or self.validate(artefacts, code):
             raise ValueError("Verify the current deployment before downloading its bundle.")
         context = self._write_context(code, artefacts)
         try:
@@ -303,6 +448,8 @@ class DeploymentAgent:
             f"{(design.deployment_diagram or '') if design else ''}\n\n"
             f"Source files:\n{source_overview}\n\n"
             f"requirements.txt contents:\n{requirements_txt}\n\n"
+            "Environment variables the code reads (use exactly these names): "
+            f"{', '.join(environment_variables_read(code.files)) or 'none, the app uses its built-in defaults'}\n\n"
             "Generate the deployment artefacts now."
         )
         payload = self.llm.call_structured(
@@ -318,7 +465,7 @@ class DeploymentAgent:
             healthcheck_script=payload.healthcheck_script.strip() or None,
             env_template=payload.env_template.strip() or None,
         )
-        issues = self.validate(artefacts)
+        issues = self.validate(artefacts, code)
         artefacts.validation_issues = issues
         artefacts.validation_ok = not issues
         artefacts.build_status = "generated" if not issues else "generated_with_issues"
@@ -348,7 +495,7 @@ class DeploymentAgent:
             return artefacts
 
         # 3. Deterministic validation. Invalid artefacts must never be built.
-        issues = self.validate(artefacts)
+        issues = self.validate(artefacts, code)
         artefacts.validation_issues = issues
         artefacts.validation_ok = not issues
         if issues:
@@ -398,8 +545,14 @@ class DeploymentAgent:
         return artefacts
 
     # -- validation --------------------------------------------------------
-    def validate(self, artefacts: DeploymentArtefacts) -> List[str]:
-        """Return deterministic problems with the artefacts (empty = ok)."""
+    def validate(
+        self, artefacts: DeploymentArtefacts, code: GeneratedCode | None = None
+    ) -> List[str]:
+        """Return deterministic problems with the artefacts (empty = ok).
+
+        With ``code``, also check that every setting uses a variable name the
+        code reads.
+        """
         issues: List[str] = []
         dockerfile = artefacts.dockerfile or ""
         compose = artefacts.docker_compose or ""
@@ -431,6 +584,8 @@ class DeploymentAgent:
 
         issues += _module_runs_outside_app("run script", artefacts.run_script or "")
         issues += _module_runs_outside_app("healthcheck script", artefacts.healthcheck_script or "")
+        issues += _working_directory_without_pythonpath(artefacts)
+        issues += _unread_variables(artefacts, code)
 
         for label, text in (
             ("Dockerfile", dockerfile),
