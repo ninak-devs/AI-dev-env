@@ -7,7 +7,9 @@ ENV PYTHONDONTWRITEBYTECODE=1 \
 WORKDIR /app
 
 RUN groupadd --gid 10001 app \
- && useradd --uid 10001 --gid app --create-home --shell /usr/sbin/nologin app
+ && useradd --uid 10001 --gid app --create-home --shell /usr/sbin/nologin app \
+ && mkdir -p /data \
+ && chown app:app /data
 
 COPY --chown=app:app app ./app
 COPY --chown=app:app run.sh /app/run.sh

@@ -1,5 +1,3 @@
-version: "3.9"
-
 services:
   web:
     build: .
@@ -24,6 +22,9 @@ services:
   collector:
     build: .
     command: ["python", "-m", "app.cli", "collector"]
+    # The image's health check probes the web server, which runs in `web` only.
+    healthcheck:
+      disable: true
     environment:
       DB_PATH: /data/alerts.db
       COLLECTION_INTERVAL_SECONDS: "${COLLECTION_INTERVAL_SECONDS:-10}"
@@ -36,6 +37,9 @@ services:
   evaluator:
     build: .
     command: ["python", "-m", "app.cli", "evaluator"]
+    # The image's health check probes the web server, which runs in `web` only.
+    healthcheck:
+      disable: true
     environment:
       DB_PATH: /data/alerts.db
     volumes:
