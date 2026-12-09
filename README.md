@@ -563,6 +563,10 @@ visibly rather than quietly.
 - The LangGraph checkpointer is in memory; a Streamlit restart loses running
   pipelines (SQLite checkpointer is an open point).
 - The pipeline view and the older phase tabs do not share state yet.
+- There is no traceability view from a requirement to the diagrams, code and
+  tests. Generated code carries no requirement ids, and only showcase 1's
+  tests name them (for example `REQ-1.4` in a module docstring); the link from requirement
+  to code runs through the use cases and the class diagram, read by hand.
 - Showcase 2's final design is marked inconsistent (4 issues). Its state
   machine models the booking lifecycle (Requested, Stored, Deleted), but the
   code has no status field: a booking is a row that exists or is deleted.
