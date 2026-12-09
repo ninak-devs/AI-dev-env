@@ -204,6 +204,9 @@ def approval_blocker(state: ProjectState) -> Optional[str]:
         return "The test run did not pass."
     if phase == P6_VERIFY and state.deployment.build_status != "built":
         return f"The container verification did not succeed ({state.deployment.build_status})."
+    if phase == P6_VERIFY and state.deployment.compose_status == "failed":
+        return ("The generated Dockerfile and compose file did not start with docker compose. "
+                "Refine them, or approve anyway.")
     if phase == P7 and state.drift_detected:
         return "Drift between class diagram and code remains."
     record = state.current_maintenance
@@ -397,6 +400,15 @@ class Orchestrator:
         # Read at every node run and approval, so a UI toggle applies to the
         # next step without rebuilding the graph (which would lose the runs).
         self.nodes.allow_docker = bool(value)
+
+    @property
+    def compose_check(self) -> bool:
+        return self.nodes.compose_check
+
+    @compose_check.setter
+    def compose_check(self, value: bool) -> None:
+        """P6 verification also starts the generated compose file (opt-in)."""
+        self.nodes.compose_check = bool(value)
 
     @staticmethod
     def _config(thread_id: str) -> Dict[str, Any]:

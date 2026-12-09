@@ -122,7 +122,9 @@ def render_pipeline_tab(renderers: Dict[str, Callable[..., None]]) -> None:
     orch = get_orchestrator()
     orch.llm.use_cache = st.session_state.get("use_cache", True)
     st.session_state.setdefault("pl_docker_allowed", True)
+    st.session_state.setdefault("pl_compose_allowed", False)
     orch.allow_docker = st.session_state.pl_docker_allowed
+    orch.compose_check = orch.allow_docker and st.session_state.pl_compose_allowed
 
     st.header("Pipeline")
     thread = st.session_state.pl_thread_id
@@ -149,6 +151,15 @@ def _render_start(orch: Orchestrator) -> None:
         value=st.session_state.pl_docker_allowed,
         key="pl_docker_choice",
         help="Off: both steps are skipped and marked as skipped.",
+    )
+    st.checkbox(
+        "P6: also start the generated Dockerfile and compose file (docker compose)",
+        value=st.session_state.pl_compose_allowed,
+        key="pl_compose_choice",
+        disabled=not st.session_state.get("pl_docker_choice", True),
+        help="Off by default. After the locked-down check passes, the generated build "
+        "runs with network access (base image, pip install), all services must start and "
+        "pass their health checks, then everything is removed. Takes minutes.",
     )
     new_col, showcase_col = st.columns(2, gap="large")
 
@@ -252,7 +263,10 @@ def _new_thread() -> str:
     # The checkbox only exists on the start screen and Streamlit drops widget
     # state once a widget is gone, so keep the choice in a plain key.
     st.session_state.pl_docker_allowed = st.session_state.get("pl_docker_choice", True)
-    get_orchestrator().allow_docker = st.session_state.pl_docker_allowed
+    st.session_state.pl_compose_allowed = st.session_state.get("pl_compose_choice", False)
+    orch = get_orchestrator()
+    orch.allow_docker = st.session_state.pl_docker_allowed
+    orch.compose_check = orch.allow_docker and st.session_state.pl_compose_allowed
     st.session_state.pl_thread_id = thread
     st.session_state.pl_chat = []
     st.session_state.pl_editing = False
@@ -283,6 +297,8 @@ def _render_progress(state: ProjectState, finished: bool) -> None:
     st.markdown(f"**Project:** `{state.project_name}` · version `{state.version}`")
     st.markdown("  \n".join(lines))
     docker = "allowed" if st.session_state.get("pl_docker_allowed", True) else "disabled"
+    if st.session_state.get("pl_docker_allowed", True) and st.session_state.get("pl_compose_allowed"):
+        docker += ", P6 also starts the generated compose file"
     st.caption(f"Docker execution: {docker}")
 
 
@@ -611,6 +627,12 @@ def _render_container_status(state: ProjectState) -> None:
         "skipped": ":gray[skipped (Docker disabled)]",
     }.get(status, status)
     st.markdown(f"**Container status:** {text}")
+    compose = state.deployment.compose_status
+    if compose != "not_run":
+        label = ":green[started, all services up]" if compose == "passed" else ":red[failed]"
+        st.markdown(f"**Generated Dockerfile and compose file:** {label}")
+        if state.deployment.compose_log:
+            st.code(state.deployment.compose_log, language="text")
 
 
 def _render_drift(state: ProjectState) -> None:

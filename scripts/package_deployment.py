@@ -12,8 +12,9 @@ The generated Dockerfile needs the code from ``p4_code/`` and the files from
         --wait`, report, then remove containers, volumes and images again
 
 A project is a showcase name or a path to a folder with p4_code/ and
-p6_deployment/. The P6 verification never builds the generated Dockerfile or
-starts the compose file; --check does (needs Docker, and network for the
+p6_deployment/. The default P6 verification never builds the generated
+Dockerfile or starts the compose file (only its opt-in compose check does);
+--check does (needs Docker, and network for the
 base image and any requirements).
 """
 

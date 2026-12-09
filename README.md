@@ -22,7 +22,7 @@ disciplined maintenance, with a human review gate after every phase.
 | **P3 - Design refinement and audit** | implemented | `src/agents/p2_p3_design/` | Person 1 |
 | **P4 - Code generation** | implemented | `src/agents/p4_codegen/` | Person 2 |
 | **P5 - Testing and self-healing** | implemented (Docker sandbox) | `src/agents/p5_testing/` | Person 2 |
-| **P6 - Deployment** | implemented for isolated single-container verification | `src/agents/p6_deployment/` | Person 2 |
+| **P6 - Deployment** | implemented: isolated single-container verification, opt-in docker compose start of the generated files | `src/agents/p6_deployment/` | Person 2 |
 | **P7 - Drift detection and maintenance** | implemented | `src/agents/p7_maintenance/` | Person 3 |
 | **Orchestration (LangGraph)** | implemented | `src/orchestration/` | Person 3 |
 | **Streamlit UI** | pipeline view (main) plus phase tabs (detail) | `src/ui/` | all |
@@ -284,7 +284,7 @@ and *Load a showcase* (pulls a project from `showcases/`).
   (with container status), drift and maintenance (with the commit message).
 - *Start:* a new project from a one-line description (P1), a loaded showcase at
   P4, or a drift check at P7. Docker execution can be switched off on the start
-  screen.
+  screen; a second box adds the [compose check](#p6-the-compose-check) to P6.
 
 **Tabs Requirements, Design, Refinement, Code, Testing & Deployment:** the
 original per-phase views (P1, P2, P3, P4-P6) of Person 1 and Person 2, kept
@@ -334,6 +334,28 @@ removes everything again:
 .venv/bin/python scripts/package_deployment.py --check
 ```
 
+### P6: the compose check
+
+The P6 verification checks `run.sh` and `healthcheck.sh` in a locked-down
+image (no network, read-only, nothing from the generated Dockerfile runs). The
+generated Dockerfile and compose file are untrusted model output, so that
+stays the default. The start screen has a second, opt-in box: *P6: also start
+the generated Dockerfile and compose file*. With it, after the locked-down
+check passes, P6 writes the code and the generated files into one build
+context and runs `docker compose up --build --wait`: every service must start
+and pass its health check. Host ports, container names and image names are
+reset for the check, so it runs next to a deployment that is already up and
+never replaces its image; containers, volumes and images are removed
+afterwards. A failure blocks the approval. The check needs network for the
+base image and `pip install`, and takes about 20 seconds per showcase
+with a cached base image.
+
+All four showcases pass it. A Sea Battle Dockerfile whose `CMD` starts a
+module that does not exist passes the locked-down check (which uses `run.sh`)
+and fails the compose check (`container ... is unhealthy`). After a change
+request (P7) the pipeline returns to the P6 verification, so with the box on
+the generated deployment is started again with the changed code.
+
 The left-wing CLI is still available:
 `python -m src.cli_left_wing --project showcases/my_project`
 (full guide: [`docs/cli_left_wing.md`](docs/cli_left_wing.md)).
@@ -367,7 +389,7 @@ machine first** (`.llm_cache/` is gitignored). Approvals write into
 Offline, no API key, no network, no Docker:
 
 ```bash
-.venv/bin/python -m pytest -q          # 229 tests, 1 opt-in Docker test skipped
+.venv/bin/python -m pytest -q          # 243 tests, 1 opt-in Docker test skipped
 ```
 
 Live Docker fixture of Person 2 (no LLM):
@@ -386,6 +408,7 @@ P4_P6_APPROVE_DOCKER=1 .venv/bin/python -m pytest -q -rP tests/test_p4_p6_integr
 | `test_exporter.py`, `test_agents_with_stub.py`, `test_regressions.py` | P1-P3 artefacts, normalisation of model slips, ambiguity handling |
 | `test_p4_codegen.py`, `test_p5_*.py`, `test_p6_deployment.py`, `test_p4_p6_integration.py`, `test_right_wing_ui.py` | P4-P6 generation, sandbox isolation, deployment verification and approval gates |
 | `test_orchestration.py` | the LangGraph flow: review gates, refine/edit/bugfix cycles, failed phases, blocked approvals, skipped Docker steps, start at any phase |
+| `test_p6_compose_check.py` | the opt-in compose check: bundle, reset of ports and image names, cleanup after a failed start, off by default, blocks approval, start-screen box |
 | `test_pipeline_ui.py` | the pipeline view drives the graph (AppTest), pipeline is the first tab |
 | `test_p7_drift.py` | drift in both directions, exceptions as info, `align_uml` round trip, the UI demo scenario |
 | `test_p7_other_diagrams.py` | sequence calls and states against the code, warnings not counted as drift, a stale sequence diagram after a rename |
@@ -568,6 +591,7 @@ visibly rather than quietly.
 | An agent raises during a phase | The phase is reported as `FAILED`, the graph keeps running, *Retry* is offered | node guard in `src/orchestration/nodes.py` |
 | Generated tests fail | Self-healing changes code only, tests stay frozen; approval blocked while red | P5, `approval_blocker` |
 | Container exits or is unhealthy | `build_status = failed`; approval blocked; refine P6 with feedback | P6 verification |
+| The generated Dockerfile or compose file does not start | `compose_status = failed`; approval blocked; refine P6 with feedback | opt-in compose check in P6 |
 | Code and class diagram diverge | Drift with location; approval blocked until repaired | P7 `detect_drift` |
 | A change request is not reproduced, or the fix is not green | Approval blocked | P7 maintenance gates (real pytest runs) |
 | The model proposes a too small SemVer bump | Raised to what the public API diff demands | `api_rule` |
@@ -595,13 +619,18 @@ visibly rather than quietly.
 ## Known limitations
 
 - P6 verifies a single isolated service. See the [P4-P6 scope](docs/PERSON2_P4_P6.md).
-- The P6 verification runs the generated `run.sh` and `healthcheck.sh` in an
-  image built from a fixed, locked-down Dockerfile; it does not build the
-  generated Dockerfile or start the generated compose file. Showcase 3's
-  compose file passed P6, but its services could not write to the `/data`
-  volume and its workers inherited a web health check (both fixed by hand,
-  see its `CHANGELOG.md`; the first is now a P6 validation rule).
-  `scripts/package_deployment.py --check` covers this gap outside the pipeline.
+- By default the P6 verification runs the generated `run.sh` and
+  `healthcheck.sh` in an image built from a fixed, locked-down Dockerfile; it
+  does not build the generated Dockerfile or start the generated compose file.
+  Showcase 3's compose file passed that check, but its services could not
+  write to the `/data` volume and its workers inherited a web health check
+  (both fixed by hand, see its `CHANGELOG.md`; the first is now a P6
+  validation rule). The opt-in *compose check* closes the gap (see
+  [P6: the compose check](#p6-the-compose-check)); it runs the generated build
+  with network access, so it is off by default.
+- The compose check runs only after the locked-down check passed, and that
+  check installs no packages: an app with third-party requirements fails it
+  first, even when its compose file would start.
 - The LangGraph checkpointer is in memory; a Streamlit restart loses running
   pipelines (SQLite checkpointer is an open point).
 - The pipeline view and the older phase tabs do not share state yet.

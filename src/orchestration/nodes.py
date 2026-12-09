@@ -193,6 +193,8 @@ class PhaseNodes:
     ) -> None:
         self.llm = llm_client or LLMClient()
         self.allow_docker = allow_docker
+        #: P6 verification also starts the generated compose file (needs network).
+        self.compose_check = False
         self.export_dir = Path(export_dir) if export_dir else None
         self.sandbox = sandbox
 
@@ -469,14 +471,24 @@ class PhaseNodes:
         return self._finish(state, result, deployment=deployment)
 
     def _p6_verify(self, state: OrchestrationState) -> Dict[str, Any]:
-        agent = DeploymentAgent(self.llm, allow_execution=self.allow_docker)
+        agent = DeploymentAgent(
+            self.llm, allow_execution=self.allow_docker, compose=self.compose_check
+        )
         deployment = agent.build_and_verify(state.code, state.deployment.model_copy(deep=True))
         log_tail = "\n".join(deployment.build_log.strip().splitlines()[-5:])
+        message = f"Verification: {deployment.build_status}.\n{log_tail}".strip()
+        if deployment.compose_status != "not_run":
+            message += (
+                f"\n\nGenerated Dockerfile and compose file (docker compose): "
+                f"{deployment.compose_status}.\n{deployment.compose_log}"
+            ).rstrip()
+        elif self.compose_check and deployment.build_status == "built":
+            message += "\n\nThe docker compose start did not run."
         result = self.report(
             state,
             P6_VERIFY,
             changed=["deployment"],
-            message=f"Verification: {deployment.build_status}.\n{log_tail}".strip(),
+            message=message,
             prompt="Approve to finish the pipeline, or 'refine' to regenerate the artefacts.",
         )
         return self._finish(state, result, deployment=deployment)

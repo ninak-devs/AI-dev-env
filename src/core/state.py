@@ -271,6 +271,12 @@ class DeploymentArtefacts(BaseModel):
     )
     build_log: str = ""
     verification_digest: str = ""
+    compose_status: str = Field(
+        default="not_run",
+        description="not_run|passed|failed: the opt-in start of the generated "
+        "Dockerfile and compose file with docker compose",
+    )
+    compose_log: str = ""
 
 
 # ---------------------------------------------------------------------------

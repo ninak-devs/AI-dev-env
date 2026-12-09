@@ -5,6 +5,8 @@ import os
 _CLI_VARIABLES = {
     "PATH", "SYSTEMROOT", "WINDIR", "USERPROFILE", "HOME",
     "APPDATA", "LOCALAPPDATA", "TEMP", "TMP",
+    # Docker Desktop on Windows finds CLI plugins such as compose under it.
+    "PROGRAMFILES",
 }
 _PROXY_VARIABLES = ("HTTP_PROXY", "HTTPS_PROXY", "FTP_PROXY", "ALL_PROXY", "NO_PROXY")
 

@@ -15,6 +15,7 @@ from zipfile import ZIP_DEFLATED, ZipFile
 from pydantic import BaseModel
 
 from src.agents.p4_codegen.paths import safe_relative_path
+from src.agents.p6_deployment.compose_check import compose_check, write_bundle
 from src.agents.p6_deployment.runtime import VERIFICATION_DOCKERFILE, verify
 from src.agents.p6_deployment.prompts import P6_DEPLOYMENT_SYSTEM_PROMPT
 from src.core.llm import LLMClient
@@ -311,11 +312,14 @@ class DeploymentAgent:
         allow_execution: bool = False,
         build_timeout: int = 600,
         health_timeout: int = 60,
+        compose: bool = False,
     ) -> None:
         self.llm = llm_client or LLMClient()
         self.allow_execution = allow_execution
         self.build_timeout = build_timeout
         self.health_timeout = health_timeout
+        #: Also start the generated Dockerfile and compose file (``compose_check``).
+        self.compose = compose
 
     # -- build context -----------------------------------------------------
     def _write_context(
@@ -475,8 +479,14 @@ class DeploymentAgent:
     def build_and_verify(
         self, code: GeneratedCode, artefacts: DeploymentArtefacts
     ) -> DeploymentArtefacts:
-        """Verify a disposable container after an explicit opt-in."""
+        """Verify a disposable container after an explicit opt-in.
+
+        With ``compose=True`` and a passed locked-down check, the generated
+        Dockerfile and compose file are started as well (``compose_status``).
+        """
         artefacts.verification_digest = ""
+        artefacts.compose_status = "not_run"
+        artefacts.compose_log = ""
         if not self.allow_execution:
             artefacts.build_status = "skipped"
             artefacts.build_log = (
@@ -542,7 +552,26 @@ class DeploymentAgent:
                 artefacts.build_status = "failed"
                 artefacts.verification_digest = ""
                 artefacts.build_log += "\nCould not remove the temporary build context."
+        if self.compose and artefacts.build_status == "built":
+            self._compose_check(executable, code, artefacts)
         return artefacts
+
+    def _compose_check(
+        self, executable: str, code: GeneratedCode, artefacts: DeploymentArtefacts
+    ) -> None:
+        """Start the generated deployment itself with docker compose."""
+        bundle = Path(tempfile.mkdtemp(prefix="p6_compose_"))
+        try:
+            write_bundle(code.files, artefacts, bundle)
+            ok, artefacts.compose_log = compose_check(
+                executable, bundle, timeout=self.build_timeout
+            )
+            artefacts.compose_status = "passed" if ok else "failed"
+        except (ValueError, OSError) as exc:
+            artefacts.compose_status = "failed"
+            artefacts.compose_log = f"Could not prepare the compose bundle: {exc}"
+        finally:
+            shutil.rmtree(bundle, ignore_errors=True)
 
     # -- validation --------------------------------------------------------
     def validate(

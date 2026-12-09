@@ -6,9 +6,9 @@ context, but the export keeps them apart (``p4_code/`` and
 bundle is that build context: the code and the deployment files side by
 side, written to ``dist/`` (gitignored) and never edited by hand.
 
-The P6 verification does not use the generated Dockerfile or compose file
-(see ``runtime.py``). ``scripts/package_deployment.py --check`` starts the
-bundle with docker compose, so those two files are tested as well.
+The default P6 verification does not use the generated Dockerfile or compose
+file (see ``runtime.py``). ``scripts/package_deployment.py --check`` and the
+opt-in P6 compose check (``compose_check.py``) start them with docker compose.
 """
 
 from __future__ import annotations
@@ -39,8 +39,8 @@ healthy, where a health check is defined) and removes it again.
 
 The P6 verification in the environment checks `run.sh` and `healthcheck.sh`
 in a locked-down image with a Dockerfile of its own (no network, read-only,
-writable state only in `/tmp`). It does not build this Dockerfile or start
-this compose file; `--check` does.
+writable state only in `/tmp`). It builds this Dockerfile and starts this
+compose file only with the opt-in compose check; `--check` always does.
 """
 
 

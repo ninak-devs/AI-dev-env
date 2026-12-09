@@ -17,5 +17,5 @@ healthy, where a health check is defined) and removes it again.
 
 The P6 verification in the environment checks `run.sh` and `healthcheck.sh`
 in a locked-down image with a Dockerfile of its own (no network, read-only,
-writable state only in `/tmp`). It does not build this Dockerfile or start
-this compose file; `--check` does.
+writable state only in `/tmp`). It builds this Dockerfile and starts this
+compose file only with the opt-in compose check; `--check` always does.
