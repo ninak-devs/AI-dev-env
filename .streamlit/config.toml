@@ -1,0 +1,3 @@
+# The UI always opens in light mode, whatever the system or browser prefers.
+[theme]
+base = "light"
