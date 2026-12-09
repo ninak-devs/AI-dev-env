@@ -24,6 +24,7 @@ from src.agents.p6_deployment.agent import DeploymentAgent
 from src.core.llm import LLMClient, LLMError
 from src.core.state import RequirementsDocument, UMLDiagrams
 from src.ui.pipeline_view import render_pipeline_tab
+from src.ui.trace_view import render_trace_tab
 
 SHOWCASE_DIR = Path("showcases")
 DIAGRAM_HEIGHT = "420px"
@@ -924,6 +925,7 @@ def main() -> None:
             "Design",
             "Refinement",
             "Code, Testing & Deployment",
+            "Traceability",
         ],
         key="main_tabs",
         on_change="rerun",
@@ -943,7 +945,7 @@ def main() -> None:
                 "deployment": _render_deployment,
             }
         )
-    for tab, render in zip(tabs[1:], (_p1_tab, _p2_tab, _p3_tab, _p4_p6_tab)):
+    for tab, render in zip(tabs[1:], (_p1_tab, _p2_tab, _p3_tab, _p4_p6_tab, render_trace_tab)):
         st.session_state[TAB_OPEN_KEY] = tab.open
         with tab:
             render()

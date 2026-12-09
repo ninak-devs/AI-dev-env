@@ -283,6 +283,14 @@ original per-phase views (P1, P2, P3, P4-P6) of Person 1 and Person 2, kept
 as detail views. They do not share state with the pipeline view
 yet. See [P4-P6 walkthrough and Docker verification](docs/PERSON2_P4_P6.md).
 
+**Tab "Traceability":** pick a requirement and follow it to the architectural
+decisions and class diagram elements that cite or name it, then to the classes
+and methods in the code and the tests that exercise them. The second view goes
+backwards, from a class or method to its requirements. Sources are the
+pipeline run, the session or a loaded showcase. Ids are matched where an
+artefact cites them. The generated code does not cite ids, so the step to the
+code matches class and method names: a heuristic, not a guarantee.
+
 **Diagrams** are shown one at a time with a picker, in every view. The class
 diagram also has a *Simplified view (Graphviz)*: easier to read, but all
 relations look alike and stereotypes are hidden, so Mermaid stays the default.
@@ -351,7 +359,7 @@ machine first** (`.llm_cache/` is gitignored). Approvals write into
 Offline, no API key, no network, no Docker:
 
 ```bash
-.venv/bin/python -m pytest -q          # about 120 tests, 1 opt-in Docker test skipped
+.venv/bin/python -m pytest -q          # 221 tests, 1 opt-in Docker test skipped
 ```
 
 Live Docker fixture of Person 2 (no LLM):
@@ -414,6 +422,7 @@ src/
   core/
     llm.py                      # structured LLM client (cache, retries, schema)
     state.py                    # Pydantic contracts for P1-P7 and the orchestration
+    trace.py                    # requirement -> design -> code -> tests links
   agents/
     p1_requirements/            # P1 (Person 1)
     p2_p3_design/               # P2/P3 and the left-wing exporter (Person 1)
@@ -427,6 +436,7 @@ src/
   ui/
     app.py                      # Streamlit app with all tabs
     pipeline_view.py            # main view: pipeline, chat, buttons, artefact viewer
+    trace_view.py               # Traceability tab
   cli_left_wing.py              # interactive P1 -> P3 CLI
 docker/sandbox/                 # image for P5 test runs
 scripts/
