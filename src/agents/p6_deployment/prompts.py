@@ -45,6 +45,10 @@ HARD RULES
    settings: the app ignores them and falls back to its defaults. If the
    code reads none, set none (PYTHON*, PIP_* and HOME are fine). A script
    that needs its own value uses a plain shell variable, not `export`.
+12. A self-check in run_script must not touch the user's data: the
+   deployment keeps the configured data location in a volume, so every start
+   would add the check's records again. Point the check at a throwaway
+   location under /tmp, remove it afterwards and restore the real setting.
 
 Return ONLY the JSON described by the schema with these keys: 'dockerfile',
 'docker_compose', 'run_script' (a POSIX shell entrypoint), 'healthcheck_script'
