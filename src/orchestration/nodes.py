@@ -500,10 +500,14 @@ class PhaseNodes:
                     "is_approved": False,
                 },
             )
+            design = DesignAgent.recheck_after_change(
+                design, "the class diagram was aligned to the code"
+            )
             changed.append("design")
             notes = (
                 f"Class diagram updated from the code ({len(before.drift_items())} change(s)). "
-                "Other diagrams are not updated automatically."
+                "Other diagrams are not updated automatically. "
+                f"Design audit: {_audit_summary(design)}."
             )
         elif state.p7_action == "align_code":
             before = recheck(design, code)
@@ -617,6 +621,8 @@ class PhaseNodes:
             record, state.design, state.code.files, all_tests, failures
         )
         code = state.code.model_copy(deep=True, update={"files": files, "is_approved": False})
+        # Informational here: step 5 aligns the diagram, and P7 validates again.
+        code = validate_against_design(code, state.design)
         tests = state.tests
         if self.allow_docker:
             agent = TestingAgent(llm_client=self.llm, sandbox=self._runner())
@@ -638,6 +644,9 @@ class PhaseNodes:
             "green_confirmed": green, "green_run": run, "status": "fixed",
         })
         message = f"{summary}\nChanged: {', '.join(changed) or '-'}\n{run}"
+        if code.validation_issues:
+            message += (f"\nClass diagram check: {len(code.validation_issues)} difference(s), "
+                        "e.g. " + code.validation_issues[0] + " Step 5 aligns the diagram.")
         result = self.report(state, M3, changed=["maintenance", "code", "tests"], message=message,
                              prompt="Review the diff. Approve to classify and version the change.")
         return self._finish(state, result, code=code, tests=tests,

@@ -459,3 +459,23 @@ def _approved_state(phase: str) -> ProjectState:
 def _no_real_llm(monkeypatch):
     """Make sure no test ever reaches OpenRouter."""
     monkeypatch.delenv("OPENROUTER_API_KEY", raising=False)
+
+
+@pytest.mark.parametrize("phase, field, blocked", [
+    ("P4_CODE", "code", True),
+    ("P6_DEPLOYMENT", "deployment", True),
+    ("P5_TEST_GENERATION", "code", False),  # only the phase that produced the artefact blocks
+])
+def test_validation_issues_block_approval(phase, field, blocked):
+    from src.core.state import ProjectState
+    from src.orchestration.graph import approval_blocker
+
+    state = ProjectState(project_name="x", current_phase=phase)
+    assert approval_blocker(state) is None  # never validated is not a failure
+    getattr(state, field).validation_issues = ["class Board missing"]
+    getattr(state, field).validation_ok = False
+    message = approval_blocker(state)
+    assert bool(message) is blocked
+    if blocked:
+        assert "1 issue(s)" in message
+

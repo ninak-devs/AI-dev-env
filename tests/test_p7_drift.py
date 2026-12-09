@@ -175,6 +175,10 @@ def test_p7_blocks_approval_and_align_uml_fixes_diagram(tmp_path):
     state = orch.resume("d1", {"action": "align_uml"})
     assert not state.drift_detected
     assert "+complete()" in state.design.class_diagram
+    # The changed diagram is audited again, and the result is reported.
+    audit = state.design.consistency_check
+    assert audit is not None and any("aligned to the code" in c for c in audit.checks_performed)
+    assert "Design audit:" in state.pending_review.agent_message
 
     state = orch.resume("d1", {"action": "approve"})
     assert state.current_phase == DONE  # code untouched in P7, nothing to re-test

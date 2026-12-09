@@ -180,7 +180,8 @@ def build_graph(nodes: PhaseNodes) -> StateGraph:
 def approval_blocker(state: ProjectState) -> Optional[str]:
     """Why approving the current phase needs an explicit override, if at all.
 
-    A failed check must not pass silently: open clarifying questions, red
+    A failed check must not pass silently: open clarifying questions, a design
+    audit with issues, code or deployment artefacts with validation issues, red
     tests and a failed container verification all need ``force=True``.
     """
     phase = state.current_phase
@@ -191,6 +192,14 @@ def approval_blocker(state: ProjectState) -> Optional[str]:
         count = len(audit.issues_found)
         return (f"The design audit found {count} issue(s). Refine the design, or approve "
                 "it for code generation anyway.")
+    if phase == P4 and state.code.validation_issues:
+        count = len(state.code.validation_issues)
+        return (f"The code does not match the class diagram ({count} issue(s)). Request "
+                "changes, or approve it anyway.")
+    if phase == P6 and state.deployment.validation_issues:
+        count = len(state.deployment.validation_issues)
+        return (f"The deployment artefacts failed validation ({count} issue(s)); the "
+                "container check would refuse to build them. Refine them, or approve anyway.")
     if phase == P5_RUN and not state.tests.passed:
         return "The test run did not pass."
     if phase == P6_VERIFY and state.deployment.build_status != "built":
