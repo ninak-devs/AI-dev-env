@@ -69,8 +69,8 @@
 
 ### Consistency audit
 
-- Consistent: True
-- Checks performed: 12
+- Consistent: False
+- Checks performed: 13
   - Rule 1 (Guards): compared the booking-creation guards across Activity (full hour; future AND <= 30 days), Sequence (isFullHour; isFuture and isWithin30Days) and State Machine (validation passed AND slot free AND row inserted) - all agree.
   - Rule 1 (Guards): compared the cancellation guard across Activity (slot_start >= now + 2 hours), Sequence (slot_start >= now + 2 hours) and State Machine ([slot_start >= now + 2 hours] for Stored -> Deleted, [slot_start < now + 2 hours] for the rejected self-transition) - all agree with REQ-4.1, including the exactly-two-hours boundary.
   - Rule 1 (Guards): compared the staff-deletion guard across Activity (any booking with slot_start > now), Sequence (hasFutureBookings) and REQ-1.2 - all agree.
@@ -83,6 +83,13 @@
   - Checked that the new cancellation path appears in the Use Case (UC9 includes UC17), Activity, Sequence and State Machine diagrams and in AD-7, so the change did not leave any view behind.
   - Checked unhappy paths for every decision point: 400/404/409 on booking creation, 404/409 on cancellation, 404/409 on staff deletion, and the HTML form 303 success path.
   - Checked that the duplicate staff-deletion responsibility was removed: only StaffService.deleteStaff exists, and the Sequence Diagram calls it.
+  - Deterministic structural checks re-run after the class diagram was aligned to the code.
+
+Issues:
+- Class Diagram has no <<enumeration>> for the primary status.
+- State 'Deleted' from the State Machine Diagram does not appear in the Class Diagram status enumeration (Rule 4).
+- State 'Requested' from the State Machine Diagram does not appear in the Class Diagram status enumeration (Rule 4).
+- State 'Stored' from the State Machine Diagram does not appear in the Class Diagram status enumeration (Rule 4).
 
 Suggestions:
 - The Activity Diagram now covers booking creation, cancellation, staff deletion and browsing; staff creation/retrieval, room creation and booking retrieval are still only represented as use cases, which is an accepted scope simplification rather than a contradiction.

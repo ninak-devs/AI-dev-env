@@ -676,6 +676,8 @@ class PhaseNodes:
                      for i in report.drift_items()]
             report = recheck(design, state.code)
             aligned.append(f"class diagram (aligned to code: {', '.join(fixed)})")
+            design = DesignAgent.recheck_after_change(
+                design, "the class diagram was aligned to the code")
         aligned += ["code", "tests", "CHANGELOG.md"]
         record = record.model_copy(update={"aligned_artefacts": aligned, "status": "closed"})
         record = record.model_copy(update={
@@ -686,6 +688,7 @@ class PhaseNodes:
         message = (
             f"Requirements updated ({new_reqs:+d} system requirements), diagrams refined. "
             f"{format_report(report).splitlines()[0]}\n"
+            f"Design audit: {_audit_summary(design)}.\n"
             f"Version after approval: {record.version_after}. "
             "The commit message is ready in the Maintenance view."
         )
@@ -801,18 +804,18 @@ def _changed(state: ProjectState) -> List[str]:
     return state.pending_review.changed_artefacts if state.pending_review else []
 
 
-def _design_summary(design: UMLDiagrams) -> str:
-    present = 7 - len(design.missing_diagrams())
+def _audit_summary(design: UMLDiagrams) -> str:
     check = design.consistency_check
     if check is None:
-        audit = "no audit yet"
-    elif check.is_consistent:
-        audit = "consistent"
-    else:
-        audit = f"{len(check.issues_found)} consistency issues: " + "; ".join(
-            check.issues_found[:3]
-        )
+        return "no audit yet"
+    if check.is_consistent:
+        return "consistent"
+    return f"{len(check.issues_found)} consistency issues: " + "; ".join(check.issues_found[:3])
+
+
+def _design_summary(design: UMLDiagrams) -> str:
+    present = 7 - len(design.missing_diagrams())
     return (
         f"{present}/7 diagrams, {len(design.architectural_decisions)} architectural "
-        f"decisions, audit: {audit}."
+        f"decisions, audit: {_audit_summary(design)}."
     )

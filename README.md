@@ -558,6 +558,13 @@ visibly rather than quietly.
 - The LangGraph checkpointer is in memory; a Streamlit restart loses running
   pipelines (SQLite checkpointer is an open point).
 - The pipeline view and the older phase tabs do not share state yet.
+- Showcase 2's final design is marked inconsistent (4 issues). Its state
+  machine models the booking lifecycle (Requested, Stored, Deleted), but the
+  code has no status field: a booking is a row that exists or is deleted.
+  Maintenance CR-1 removed the `BookingStatus` enumeration the model had
+  added, because the code has none, and the check now reports the states as
+  missing from the class diagram. Until 2026-12-09 the stored audit still
+  said "consistent": it was written before that alignment step.
 - Large projects exceed the default `max_tokens` of 32k in P4; showcase 3 ran
   with `LLMClient(max_tokens=96000)`.
 - A P4 bugfix regenerates the whole code without seeing the current version, so

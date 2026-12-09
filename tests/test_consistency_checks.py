@@ -130,3 +130,21 @@ def test_clean_and_check_merges_llm_audit_and_marks_inconsistent():
     assert cleaned.consistency_check is not None
     assert cleaned.consistency_check.is_consistent is False
     assert cleaned.consistency_check.issues_found
+
+def test_recheck_after_change_replaces_a_stale_consistent_audit():
+    """Showcase 2: P7 removed the enumeration after the LLM audit praised it."""
+    from src.core.state import ConsistencyCheckResult
+
+    design = _good_design()
+    design.consistency_check = ConsistencyCheckResult(
+        is_consistent=True, checks_performed=["Rule 4: states match Status"]
+    )
+    design.class_diagram = 'classDiagram\n  class Task {\n    +id String\n  }\n  Task "1" --> "1" Task\n'
+
+    rechecked = DesignAgent.recheck_after_change(design, "the class diagram was aligned")
+    audit = rechecked.consistency_check
+    assert audit.is_consistent is False
+    assert any("<<enumeration>>" in issue for issue in audit.issues_found)
+    assert audit.checks_performed[0] == "Rule 4: states match Status"  # kept
+    assert "re-run after the class diagram was aligned" in audit.checks_performed[-1]
+    assert design.consistency_check.is_consistent is True  # the input is not mutated

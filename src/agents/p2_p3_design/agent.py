@@ -297,6 +297,28 @@ class DesignAgent:
             result.is_consistent = False
         return result
 
+    @classmethod
+    def recheck_after_change(cls, design: UMLDiagrams, change: str) -> UMLDiagrams:
+        """Run the deterministic checks again after a change the audit did not see.
+
+        P7 aligns the class diagram to the code after the LLM refined and
+        audited the design. In showcase 2 that removed an enumeration the
+        audit still praised, so the stored audit said "consistent" while the
+        checks found four issues. Findings are added, never removed.
+        """
+        issues = cls.run_programmatic_consistency_checks(design)
+        audit = design.consistency_check or ConsistencyCheckResult(is_consistent=True)
+        merged = list(dict.fromkeys([*audit.issues_found, *issues]))
+        audit = audit.model_copy(update={
+            "checks_performed": [
+                *audit.checks_performed,
+                f"Deterministic structural checks re-run after {change}.",
+            ],
+            "issues_found": merged,
+            "is_consistent": audit.is_consistent and not merged,
+        })
+        return design.model_copy(update={"consistency_check": audit})
+
     # -- shared helpers ----------------------------------------------------
     def _clean_and_check(self, design: UMLDiagrams) -> UMLDiagrams:
         """Strip stray fences, then merge deterministic findings into the audit."""
