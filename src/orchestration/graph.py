@@ -185,6 +185,11 @@ def approval_blocker(state: ProjectState) -> Optional[str]:
     phase = state.current_phase
     if phase == P1 and state.requirements.unanswered_questions():
         return "Clarifying questions are still open."
+    audit = state.design.consistency_check if state.design is not None else None
+    if phase == P3 and audit is not None and not audit.is_consistent:
+        count = len(audit.issues_found)
+        return (f"The design audit found {count} issue(s). Refine the design, or approve "
+                "it for code generation anyway.")
     if phase == P5_RUN and not state.tests.passed:
         return "The test run did not pass."
     if phase == P6_VERIFY and state.deployment.build_status != "built":

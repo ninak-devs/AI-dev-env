@@ -202,6 +202,11 @@ def test_full_pipeline_without_docker(tmp_path: Path):
     expected = [P2, P3, P4, P5_GEN, P6, P7, DONE]  # no Docker: run steps are skipped
     for phase in expected:
         state = orch.resume("t1", APPROVE)
+        if phase == P4:
+            # The stub design fails the P3 audit: approval needs an explicit force.
+            assert state.current_phase == P3
+            assert "The design audit found" in state.pending_review.agent_message
+            state = orch.resume("t1", {"action": "approve", "force": True})
         assert state.current_phase == phase
 
     assert orch.is_finished("t1")
