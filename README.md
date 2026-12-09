@@ -136,6 +136,11 @@ flowchart LR
   diagram deterministically; *Update code from diagram* asks the LLM for the
   smallest change and checks the result again. Code changed in P7 is tested and
   deployed again.
+- **Design changes after deployment:** in P7 the developer can edit the class
+  diagram (*Change the class diagram*). The drift check lists what the code is
+  missing, and *Update code from diagram* carries the change into the code,
+  which is then tested and deployed again. Only the class diagram is edited;
+  the other six views follow through the maintenance cycle, not here.
 - **Maintenance cycle (lecture):** a change request goes through
   *Reproduce* (analysis), *Failing test* (new tests must be red in Docker),
   *Fix* (old tests frozen, everything green), *Classify and version*

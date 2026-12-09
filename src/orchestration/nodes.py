@@ -112,7 +112,7 @@ class OrchestrationState(ProjectState):
     """
 
     review_answers: Dict[str, str] = Field(default_factory=dict)
-    #: P7 repair requested at the last review: "", "align_uml" or "align_code".
+    #: Last P7 action: "", "align_uml", "align_code" or "edit_design".
     p7_action: str = ""
     #: True once P7 changed the code; approving P7 then re-runs tests and deployment.
     p7_code_changed: bool = False
@@ -131,13 +131,17 @@ class ReviewDecision(BaseModel):
     - ``align_code``: only in P7, update the code from the class diagram (LLM).
     - ``maintain``: only in P7, start a change request (``feedback`` = the
       bug report or change request) through the five maintenance steps.
+    - ``edit_design``: only in P7, replace the design with ``edited`` (a
+      design change, typically to the class diagram) and check the drift;
+      ``align_code`` then carries the change into the code.
 
     In P7, ``edit`` replaces the code (for example re-read from disk after a
     manual change in the IDE) and runs the drift check again.
     """
 
     action: Literal[
-        "approve", "refine", "edit", "bugfix", "align_uml", "align_code", "maintain"
+        "approve", "refine", "edit", "bugfix", "align_uml", "align_code", "maintain",
+        "edit_design",
     ]
     feedback: str = ""
     answers: Dict[str, str] = Field(default_factory=dict)
@@ -508,6 +512,12 @@ class PhaseNodes:
             )
             changed.append("code")
             notes = f"Code updated from the class diagram. {model_note}".strip()
+        elif state.p7_action == "edit_design":
+            changed.append("design")
+            notes = (
+                "The developer changed the design. 'Update code from diagram' carries "
+                "the change into the code; the other diagrams are not updated."
+            )
 
         # The code may come from disk or a repair: give it a current P4 check.
         code = validate_against_design(code, design)

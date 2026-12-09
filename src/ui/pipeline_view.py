@@ -385,8 +385,34 @@ def _render_controls(orch: Orchestrator, thread: str, state: ProjectState) -> No
 
     if phase == P7:
         _reload_from_disk_button(orch, thread, state)
+        _design_change_form(orch, thread, state)
         _change_request_form(orch, thread)
     _reset_button()
+
+
+def _design_change_form(orch: Orchestrator, thread: str, state: ProjectState) -> None:
+    """A design change after deployment: edit the class diagram, see the drift."""
+    if state.design is None:
+        return
+    with st.expander("Change the class diagram (design change)"):
+        st.caption(
+            "Edit the Mermaid class diagram. The drift check then lists what the code "
+            "is missing; *Update code from diagram* carries the change into the code, "
+            "which is tested and deployed again."
+        )
+        with st.form("pl_design_change"):
+            text = st.text_area(
+                "Class diagram", value=state.design.class_diagram or "", height=300,
+                key=f"pl_class_{len(state.phase_results)}", label_visibility="collapsed",
+            )
+            if st.form_submit_button("Save diagram and check drift"):
+                if text.strip() == (state.design.class_diagram or "").strip():
+                    st.warning("The class diagram is unchanged.")
+                else:
+                    edited = state.design.model_copy(update={"class_diagram": text.strip() + "\n"})
+                    _decide(orch, thread,
+                            {"action": "edit_design", "edited": edited.model_dump(mode="json")},
+                            "Change the class diagram.")
 
 
 def _change_request_form(orch: Orchestrator, thread: str) -> None:

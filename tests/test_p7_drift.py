@@ -292,3 +292,65 @@ def test_p7_validates_code_that_did_not_come_from_p4():
     state = orch.resume("d6", {"action": "edit", "edited": GeneratedCode(files=broken).model_dump()})
     assert not state.code.validation_ok
     assert any("TaskList" in issue for issue in state.code.validation_issues)
+
+
+# A design change after deployment: Task gets a new method in the diagram.
+ARCHIVED_DIAGRAM = CLASS_DIAGRAM.replace("    +markDone() void\n", "    +markDone() void\n    +archive() void\n")
+ARCHIVED_MODELS = MODELS.replace(
+    "    def _helper(self):", "    def archive(self):\n        self.done = True\n\n    def _helper(self):")
+
+
+def test_design_change_in_p7_propagates_to_the_code(tmp_path):
+    """C2: change the diagram -> drift -> 'Update code from diagram' -> tested again."""
+    stub = StubClient([_CodeRepairPayload(files={"app/models.py": ARCHIVED_MODELS}, notes="Added archive.")])
+    orch = Orchestrator(stub, export_dir=tmp_path)
+    state = orch.start("d7", _p7_state(FILES))
+    assert not state.drift_detected
+
+    edited = state.design.model_copy(update={"class_diagram": ARCHIVED_DIAGRAM}).model_dump()
+    state = orch.resume("d7", {"action": "edit_design", "edited": edited})
+    assert state.current_phase == P7
+    assert "+archive() void" in state.design.class_diagram
+    assert state.drift_detected
+    assert "The developer changed the design" in state.pending_review.agent_message
+    assert any(i.member == "archive" for i in state.drift_report.drift_items())
+
+    state = orch.resume("d7", {"action": "align_code"})
+    assert not state.drift_detected
+    assert "def archive(" in state.code.files["app/models.py"]
+
+    state = orch.resume("d7", {"action": "approve"})
+    assert state.current_phase == P5_GEN  # the changed code is tested again
+    exported = (tmp_path / "demo" / "p7_maintenance" / "03_class.mmd").read_text(encoding="utf-8")
+    assert "+archive() void" in exported
+
+
+def test_edit_design_needs_the_edited_design():
+    orch = Orchestrator(StubClient())
+    orch.start("d8", _p7_state(FILES))
+    state = orch.resume("d8", {"action": "edit_design"})
+    assert "needs the edited design" in state.pending_review.agent_message
+
+
+def test_design_change_form_in_the_ui(tmp_path, monkeypatch):
+    project = tmp_path / "demo"
+    export_code_artefacts(project, GeneratedCode(files=FILES))
+    orch = Orchestrator(StubClient(), export_dir=tmp_path)
+    monkeypatch.setattr(pipeline_view, "get_orchestrator", lambda: orch)
+
+    page = AppTest.from_string(_APP, default_timeout=30)
+    base = _p7_state(FILES)
+    page.session_state["req_doc"] = base.requirements
+    page.session_state["design"] = base.design
+    page.session_state["project_name"] = "demo"
+    page.run()
+    _button(page, "Start drift check (P7)").click().run()
+    thread = page.session_state.pl_thread_id
+
+    area = next(a for a in page.text_area if a.key.startswith("pl_class_"))
+    area.input(ARCHIVED_DIAGRAM)
+    _button(page, "Save diagram and check drift").click().run()
+    assert not page.exception
+    state = orch.get_state(thread)
+    assert "+archive() void" in state.design.class_diagram
+    assert state.drift_detected

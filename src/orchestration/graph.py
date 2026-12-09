@@ -63,7 +63,8 @@ from pydantic import BaseModel
 
 import src.core.state as state_module
 import src.orchestration.nodes as nodes_module
-from src.core.state import MaintenanceRecord, PhaseResult, ProjectState
+from src.agents.p2_p3_design.agent import DesignAgent
+from src.core.state import MaintenanceRecord, PhaseResult, ProjectState, UMLDiagrams
 from src.agents.p7_maintenance.maintenance import bump_version
 from src.orchestration.nodes import (
     ARTEFACT_OF_PHASE,
@@ -312,6 +313,23 @@ def _handle_decision(
             },
             goto=M1,
         )
+
+    if decision.action == "edit_design":
+        # A design change after deployment: P7 shows the drift it causes and
+        # the developer carries it into the code with 'align_code'.
+        if phase != P7:
+            return _reject(state, "'edit_design' is only available in P7.")
+        if decision.edited is None:
+            return _reject(state, "'edit_design' needs the edited design.")
+        try:
+            design = UMLDiagrams.model_validate(decision.edited)
+        except Exception as exc:  # pydantic ValidationError
+            return _reject(state, f"the edited design is not valid: {exc}")
+        design = DesignAgent.recheck_after_change(
+            design.model_copy(update={"is_approved": False}),
+            "the developer edited the design in P7",
+        )
+        return Command(update={"design": design, "p7_action": "edit_design"}, goto=P7)
 
     if decision.action in ("align_uml", "align_code"):
         if phase != P7:
