@@ -422,7 +422,6 @@ showcases/
   01_small_task_tracker/        # P1-P7
   02_medium_booking/            # P1-P7, maintenance CR-1 (2.0.0)
   03_large_alerting/            # P1-P7, maintenance CR-1 (1.0.1)
-  my_project/                   # P1-P2
 tests/                          # offline suite and opt-in Docker smoke test
 docs/                           # course brief, plan, per-person notes, AI log, demo
 ```

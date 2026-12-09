@@ -18,3 +18,5 @@ debug/
 docs/Project-Requirements-*.pdf
 # Deployment bundles written by scripts/package_deployment.py
 showcases/*/dist/
+# output of the left-wing CLI example (docs/cli_left_wing.md)
+showcases/my_project/

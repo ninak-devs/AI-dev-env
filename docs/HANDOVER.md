@@ -81,7 +81,6 @@ approved, and approving with open questions requires an explicit checkbox.
 | `01_small_task_tracker` | done | done | done |
 | `02_medium_booking` | done | done | **missing** |
 | `03_large_service` | **missing** (no directory) | - | - |
-| `my_project` | done | done | not needed |
 
 Open tasks for Person 1: run showcase 3, and P3 refinement for showcase 2.
 
