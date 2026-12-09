@@ -22,6 +22,18 @@ HARD RULES
    for HTTP health probes. The environment provides only the standard library
    and runs with networking disabled. For an interactive CLI, provide a
    non-interactive verification mode with a meaningful process health probe.
+7. run_script must keep the container running until it is stopped: the
+   verification fails as soon as the container exits. A CLI app runs its
+   checks and then stays alive, for example with `exec sleep infinity`.
+8. Every directory that docker-compose mounts as a named volume (other than
+   /tmp) must be created and given to the non-root user in a RUN step before
+   USER, for example `RUN mkdir -p /data && chown 10001:10001 /data`. A new
+   named volume takes the owner of that directory; without it the app cannot
+   write there.
+9. Every compose service inherits the image's HEALTHCHECK. A service that
+   runs another command (for example a background worker next to a web
+   server) must override the health check with one that fits it, or set
+   `healthcheck: disable: true`.
 
 Return ONLY the JSON described by the schema with these keys: 'dockerfile',
 'docker_compose', 'run_script' (a POSIX shell entrypoint), 'healthcheck_script'

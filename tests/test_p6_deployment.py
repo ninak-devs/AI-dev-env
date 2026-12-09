@@ -363,3 +363,55 @@ def test_health_deadline_cleans_up_after_starting_status(monkeypatch, tmp_path):
     assert not ok
     assert "health verification timed out" in log
     assert stages[-2:] == ["Container removal", "Image removal"]
+
+
+@pytest.mark.parametrize(("state", "reason"), [
+    # A CLI run.sh that finishes its checks and exits (seen in a live run).
+    ("exited starting 0", "Container exited with code 0 before it passed its health probe"),
+    ("exited unhealthy 1", "Container exited with code 1"),
+    ("running unhealthy 0", "healthcheck.sh failed three times"),
+])
+def test_failed_verification_says_why(state, reason, monkeypatch, tmp_path):
+    monkeypatch.setattr(runtime, "_docker", lambda executable, stage, args, timeout: (
+        state if stage == "Health inspection" else ""))
+    ok, log = runtime.verify("docker", tmp_path, 5, 5)
+    assert not ok
+    assert reason in log
+
+
+_VOLUME_COMPOSE = (
+    "services:\n"
+    "  web:\n"
+    "    build: .\n"
+    "    volumes:\n"
+    "      - app-data:/data\n"
+    "      - scratch:/tmp\n"
+    "  worker:\n"
+    "    build: .\n"
+    "    volumes:\n"
+    "      - app-data:/data\n"
+    "volumes:\n"
+    "  app-data:\n"
+    "  scratch:\n"
+)
+
+
+def test_named_volume_needs_a_prepared_directory():
+    """Showcase 3: /data was never created, so uid 10001 could not write to it."""
+    agent = DeploymentAgent(StubClient([]))
+    payload = _good_payload()
+    artefacts = DeploymentArtefacts(**{**payload, "docker_compose": _VOLUME_COMPOSE})
+    issues = [i for i in agent.validate(artefacts) if "volume" in i]
+    assert len(issues) == 1  # one issue per volume, not per service; /tmp is exempt
+    assert "'app-data' at /data" in issues[0]
+
+    prepared = _GOOD_DOCKERFILE.replace(
+        "RUN useradd --create-home appuser\n",
+        "RUN useradd --create-home appuser \\\n && mkdir -p /data && chown appuser /data\n",
+    )
+    artefacts.dockerfile = prepared
+    assert not [i for i in agent.validate(artefacts) if "volume" in i]
+
+    # An ENV line that only mentions the path does not create the directory.
+    artefacts.dockerfile = _GOOD_DOCKERFILE + "ENV DB_PATH=/data/app.db\n"
+    assert [i for i in agent.validate(artefacts) if "volume" in i]

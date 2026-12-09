@@ -86,6 +86,37 @@ def _is_secret_filename(rel_path: str) -> bool:
     )
 
 
+#: ``- app-data:/data`` in a compose file: a named volume (not a host path).
+_NAMED_VOLUME = re.compile(r"""(?m)^\s*-\s*["']?([A-Za-z0-9][A-Za-z0-9_.-]*):(/[^:\s"']*)""")
+
+
+def _unprepared_volume_targets(compose: str, dockerfile: str) -> List[str]:
+    """Named volumes mounted where the image never prepared a directory.
+
+    A fresh named volume takes the owner of the image's directory. When the
+    Dockerfile does not create it, Docker creates it owned by root and the
+    non-root app cannot write there. Showcase 3 restarted in a loop with
+    "unable to open database file" because of this. The verification run
+    never sees it: it uses /tmp and no compose file.
+    """
+    run_lines = " ".join(
+        line for line in dockerfile.replace("\\\n", " ").splitlines()
+        if re.match(r"(?i)\s*RUN\b", line)
+    )
+    issues = []
+    mounts = {(volume, target.rstrip("/") or "/") for volume, target in _NAMED_VOLUME.findall(compose)}
+    for volume, target in sorted(mounts):
+        if target == "/tmp" or target.startswith("/tmp/"):
+            continue  # world-writable in every image
+        if not re.search(re.escape(target) + r"(?![\w/.-])", run_lines):
+            issues.append(
+                f"docker-compose mounts the volume '{volume}' at {target}, but no RUN "
+                f"step in the Dockerfile creates {target} for the non-root user, so "
+                "the app cannot write to it."
+            )
+    return issues
+
+
 class _DeploymentPayload(BaseModel):
     """Schema the LLM must return for P6."""
 
@@ -366,6 +397,7 @@ class DeploymentAgent:
         else:
             if re.search(r'(?im)["\']?\bprivileged["\']?\s*:\s*["\']?(?:true|yes|on)\b', compose):
                 issues.append("docker-compose enables privileged mode.")
+            issues += _unprepared_volume_targets(compose, dockerfile)
 
         for label, text in (
             ("Dockerfile", dockerfile),

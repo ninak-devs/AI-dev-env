@@ -84,14 +84,26 @@ def verify(executable: str, context: Path, build_timeout: int,
         while (remaining := deadline - time.monotonic()) > 0:
             state = _docker(executable, "Health inspection", [
                 "inspect", "--type", "container", "--format",
-                "{{.State.Status}} {{.State.Health.Status}}", name,
+                "{{.State.Status}} {{.State.Health.Status}} {{.State.ExitCode}}", name,
             ], min(5, remaining))
-            if state == "running healthy":
+            status, health, exit_code = (state.split() + ["", "", ""])[:3]
+            if (status, health) == ("running", "healthy"):
                 messages.append("Container passed its health probe.")
                 success = True
                 break
-            if state != "running starting":
-                raise VerificationError("Container stopped or reported an unhealthy state.")
+            if status != "running":
+                # Only Docker's own integer is shown; container logs stay hidden.
+                code = f" with code {exit_code}" if exit_code.lstrip("-").isdigit() else ""
+                raise VerificationError(
+                    f"Container exited{code} before it passed its health probe. "
+                    "run.sh must keep the container running; a CLI app needs a "
+                    "long-running mode after its checks."
+                )
+            if health != "starting":
+                raise VerificationError(
+                    "Container reported an unhealthy state: healthcheck.sh failed "
+                    "three times in a row."
+                )
             time.sleep(min(0.5, max(0, deadline - time.monotonic())))
         else:
             raise VerificationError("Container health verification timed out.")
