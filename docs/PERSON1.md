@@ -1,4 +1,7 @@
-1q# Person 1 - Requirements & Architecture (P1-P3)
+# Person 1 - Requirements & Architecture (P1-P3)
+
+> **Historical working note** (status as of its last edit, before the final
+> showcase runs). For the current state see the README and `src/`.
 
 This document describes the left wing of the pipeline: turning a vague idea into
 an approved requirements document (P1) and a complete, mutually consistent UML

@@ -1,5 +1,8 @@
 ﻿# Handover: current state of the project
 
+> **Historical working note** (status as of its last edit, before the final
+> showcase runs). For the current state see the README and `src/`.
+
 > Read this first. It states what runs today, what does not, and where to start.
 > For task assignments see `PLAN_P2_P3.md` (Person 2 and 3) and `PERSON1.md`
 > (left wing). Where any document disagrees with `src/`, the code is authoritative.
