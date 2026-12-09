@@ -16,7 +16,7 @@ Vorbereitung:
 2. `powershell -ExecutionPolicy Bypass -File scripts\demo_reset.ps1 -Before`
    (Showcase 1 auf 1.0.0 zurücksetzen; **vor** dem Laden in der UI).
 3. `.venv\Scripts\python.exe -m streamlit run src/ui/app.py`, Sidebar "Use LLM Cache" an,
-   Showcase `01_small_task_tracker` laden, Tab **Pipeline**.
+   Showcase `01_small_task_tracker` laden, Tab **Start** (P7 öffnet sich danach von selbst).
 
 ## Teil 1: Drift-Erkennung (ca. 2 Min.)
 

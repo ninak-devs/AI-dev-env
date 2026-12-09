@@ -364,6 +364,7 @@ def test_ui_change_request_runs_through_the_cycle(monkeypatch, verified):
     page = AppTest.from_string(_APP, default_timeout=30)
     page.session_state["pl_thread_id"] = "ui"
     page.session_state["pl_chat"] = []
+    page.session_state["main_tabs"] = "P7 Maintenance"  # the run was started outside the UI
     page.run()
 
     page.text_area(key="pl_change_request_text").input(REQUEST)

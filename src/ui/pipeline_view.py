@@ -1,20 +1,26 @@
 """Main view: the LangGraph pipeline with human review gates (Person 3, C3).
 
-Two columns:
+One tab per phase: Start, P1 Requirements, P2-P3 Design, P4 Code, P5 Tests,
+P6 Deployment, P7 Maintenance. Each phase tab has two columns:
 
-- left:  phase progress, chat with the agents, feedback field and the review
-         buttons (Approve & continue / Request change / Edit manually, plus
-         Send to P4 after a test run),
-- right: artefact viewer (requirements, Mermaid diagrams, code, tests,
-         deployment and container status).
+- left:  while the phase waits for a review, the chat with the agents, the
+         feedback field and the review buttons (Approve & continue / Request
+         change / Edit manually, plus Send to P4 after a test run); otherwise
+         the agents' reports for this phase,
+- right: the phase's artefacts (requirements, Mermaid diagrams, code, tests,
+         deployment and container status, drift, maintenance) and *Changes*,
+         a diff against any earlier version.
+
+After every decision the tab of the next phase opens. The Start tab starts a
+run and shows the progress and the whole chat.
 
 The renderers of the existing tabs are passed in by ``app.py`` so the views
 look the same and nothing is duplicated. The run itself lives in the
 ``Orchestrator``: the compiled graph is cached with ``st.cache_resource`` and
 the run is selected by ``st.session_state.pl_thread_id``.
 
-This view does not write into the session keys of the older tabs
-(``req_doc``, ``design``, ``code`` ...). Syncing them is an open point.
+This view does not write into the session keys of the standalone tools
+(``req_doc``, ``design``, ``code`` ...): they keep their own data.
 """
 
 from __future__ import annotations
@@ -26,6 +32,9 @@ from typing import Any, Callable, Dict, List
 
 import streamlit as st
 from src.ui.components.diagram import show_mermaid
+
+from src.ui.components.diagram import TAB_OPEN_KEY
+from src.ui.diff_view import render_changes
 
 from src.agents.p7_maintenance.agent import read_code_from_disk
 from src.core.llm import LLMClient
@@ -88,16 +97,36 @@ _STATUS_BADGE = {
     "AWAITING_REVIEW": ":orange[awaiting review]",
 }
 
-#: Viewer tab -> ProjectState field.
-_VIEWS = {
-    "Requirements": "requirements",
-    "Design": "design",
-    "Code": "code",
-    "Tests": "tests",
-    "Deployment": "deployment",
-    "Drift": "drift_report",
-    "Maintenance": "maintenance_records",
+START_TAB = "Start"
+#: Phase tab -> the graph phases it shows.
+PHASE_TABS = {
+    "P1 Requirements": (P1,),
+    "P2-P3 Design": (P2, P3),
+    "P4 Code": (P4,),
+    "P5 Tests": (P5_GEN, P5_RUN),
+    "P6 Deployment": (P6, P6_VERIFY),
+    "P7 Maintenance": (P7, M1, M2, M3, M4, M5),
 }
+#: Phase tab -> artefacts offered in its "Changes" section.
+_CHANGE_FIELDS = {
+    "P1 Requirements": ("requirements",),
+    "P2-P3 Design": ("design",),
+    "P4 Code": ("code",),
+    "P5 Tests": ("tests",),
+    "P6 Deployment": ("deployment",),
+    "P7 Maintenance": ("code", "tests", "design", "requirements"),
+}
+MAIN_TABS_KEY = "main_tabs"
+#: Set after a decision; opens that tab on the next run (before st.tabs exists).
+_GOTO_KEY = "pl_goto_tab"
+
+
+def tab_of_phase(phase: str) -> str:
+    """The tab that shows a graph phase; the Start tab once the run is done."""
+    for label, phases in PHASE_TABS.items():
+        if phase in phases:
+            return label
+    return START_TAB
 
 
 @st.cache_resource
@@ -113,8 +142,7 @@ def get_orchestrator() -> Orchestrator:
 # ---------------------------------------------------------------------------
 # Entry point
 # ---------------------------------------------------------------------------
-def render_pipeline_tab(renderers: Dict[str, Callable[..., None]]) -> None:
-    """Render the pipeline view. ``renderers`` come from ``app.py``."""
+def _setup() -> Orchestrator:
     st.session_state.setdefault("pl_thread_id", None)
     st.session_state.setdefault("pl_chat", [])
     st.session_state.setdefault("pl_editing", False)
@@ -125,21 +153,114 @@ def render_pipeline_tab(renderers: Dict[str, Callable[..., None]]) -> None:
     st.session_state.setdefault("pl_compose_allowed", False)
     orch.allow_docker = st.session_state.pl_docker_allowed
     orch.compose_check = orch.allow_docker and st.session_state.pl_compose_allowed
+    return orch
 
-    st.header("Pipeline")
+
+def render_pipeline_tabs(
+    renderers: Dict[str, Callable[..., None]],
+    extra_tabs: Dict[str, Callable[[], None]] | None = None,
+) -> None:
+    """The main tab bar: Start, one tab per phase, then ``extra_tabs``.
+
+    Only the open tab runs (``on_change="rerun"``): Mermaid fails in a hidden
+    tab, and every phase tab uses the same review widgets.
+    """
+    orch = _setup()
+    extra_tabs = extra_tabs or {}
+    goto = st.session_state.pop(_GOTO_KEY, None)
+    labels = [START_TAB, *PHASE_TABS, *extra_tabs]
+    if goto in labels:
+        st.session_state[MAIN_TABS_KEY] = goto
+    tabs = st.tabs(labels, key=MAIN_TABS_KEY, on_change="rerun")
+    for label, tab in zip(labels, tabs):
+        if not tab.open:
+            continue
+        st.session_state[TAB_OPEN_KEY] = True
+        with tab:
+            if label == START_TAB:
+                _render_start_tab(orch)
+            elif label in PHASE_TABS:
+                _render_phase_tab(orch, label, renderers)
+            else:
+                extra_tabs[label]()
+
+
+def render_pipeline_tab(renderers: Dict[str, Callable[..., None]]) -> None:
+    """The pipeline tabs without extra tabs (used by the UI tests)."""
+    render_pipeline_tabs(renderers)
+
+
+def _render_start_tab(orch: Orchestrator) -> None:
     thread = st.session_state.pl_thread_id
     if thread is None:
+        st.header("Start a pipeline run")
         _render_start(orch)
         return
-
     state = orch.get_state(thread)
+    finished = orch.is_finished(thread)
     left, right = st.columns([2, 3], gap="large")
     with left:
-        _render_progress(state, orch.is_finished(thread))
-        _render_chat()
-        _render_controls(orch, thread, state)
+        st.subheader("Progress")
+        _render_progress(state, finished)
+        if finished:
+            st.success("Pipeline finished. Artefacts were exported on every approval.")
+        elif orch.is_waiting(thread):
+            st.info(f"Waiting for your review in the **{tab_of_phase(state.current_phase)}** tab.")
+        _reset_button()
     with right:
-        _render_viewer(state, renderers)
+        st.subheader("Chat with the agents")
+        _render_chat(height=560)
+
+
+def _render_phase_tab(
+    orch: Orchestrator, label: str, renderers: Dict[str, Callable[..., None]]
+) -> None:
+    thread = st.session_state.pl_thread_id
+    if thread is None:
+        st.info("No pipeline run yet. Start one in the **Start** tab.")
+        return
+    state = orch.get_state(thread)
+    finished = orch.is_finished(thread)
+    active = state.current_phase in PHASE_TABS[label] and not finished
+
+    left, right = st.columns([2, 3], gap="large")
+    with left:
+        if active:
+            st.caption(f"Project `{state.project_name}` · version `{state.version}`")
+            _render_chat()
+            _render_controls(orch, thread, state)
+        else:
+            _render_phase_reports(state, label)
+            if finished:
+                st.caption("The pipeline is finished.")
+            else:
+                here = PHASE_LABELS.get(state.current_phase, state.current_phase)
+                st.caption(f"Current step: {here}, in the **{tab_of_phase(state.current_phase)}** tab.")
+    with right:
+        _render_artefacts(label, state, renderers)
+        st.divider()
+        render_changes(orch.history(thread), _CHANGE_FIELDS[label], key=f"pl_changes_{label}")
+
+
+def _render_phase_reports(state: ProjectState, label: str) -> None:
+    """The agents' last report for each phase of this tab."""
+    latest: Dict[str, PhaseResult] = {}
+    for result in state.phase_results:
+        if result.phase in PHASE_TABS[label]:
+            latest[result.phase] = result
+    if not latest:
+        order = list(PHASE_ORDER)
+        first = order.index(PHASE_TABS[label][0])
+        done = state.current_phase == DONE
+        if done or (state.current_phase in order and order.index(state.current_phase) > first):
+            st.info("This run started after this phase: its artefacts were loaded, "
+                    "not generated in this run.")
+        else:
+            st.info("This phase has not been reached yet.")
+        return
+    for result in latest.values():
+        with st.chat_message("assistant"):
+            st.markdown(_format_result(result))
 
 
 # ---------------------------------------------------------------------------
@@ -302,8 +423,8 @@ def _render_progress(state: ProjectState, finished: bool) -> None:
     st.caption(f"Docker execution: {docker}")
 
 
-def _render_chat() -> None:
-    box = st.container(height=320)
+def _render_chat(height: int = 320) -> None:
+    box = st.container(height=height)
     with box:
         for message in st.session_state.pl_chat:
             with st.chat_message(message["role"]):
@@ -535,6 +656,9 @@ def _run(step: Callable[[], ProjectState], orch: Orchestrator, thread: str, befo
         _chat("assistant", _format_result(state.pending_review))
     if orch.is_finished(thread):
         _chat("assistant", "Pipeline finished.")
+    st.session_state[_GOTO_KEY] = (
+        START_TAB if orch.is_finished(thread) else tab_of_phase(state.current_phase)
+    )
 
 
 def _format_result(result: PhaseResult) -> str:
@@ -550,70 +674,56 @@ def _chat(role: str, content: str) -> None:
 # ---------------------------------------------------------------------------
 # Right column
 # ---------------------------------------------------------------------------
-def _default_view(phase: str) -> str:
-    if phase in MAINTENANCE_PHASES:
-        return "Maintenance"
-    if phase == P7:
-        return "Drift"
-    if phase == DONE:
-        return "Deployment"
-    field = ARTEFACT_OF_PHASE.get(phase, ("requirements", None))[0]
-    return next(label for label, f in _VIEWS.items() if f == field)
-
-
-def _render_viewer(state: ProjectState, renderers: Dict[str, Callable[..., None]]) -> None:
-    labels = list(_VIEWS)
-    view = st.radio(
-        "Artefact",
-        labels,
-        index=labels.index(_default_view(state.current_phase)),
-        horizontal=True,
-        key=f"pl_view_{state.current_phase}",
-        label_visibility="collapsed",
-    )
-
-    if view == "Requirements":
+def _render_artefacts(
+    label: str, state: ProjectState, renderers: Dict[str, Callable[..., None]]
+) -> None:
+    if label == "P1 Requirements":
         if state.requirements.system_requirements or state.requirements.clarification_questions:
             renderers["requirements"](state.requirements, editable=False)
         else:
             st.info("No requirements yet.")
-    elif view == "Design":
+    elif label == "P2-P3 Design":
         if state.design is None:
             st.info("No design yet.")
-        else:
-            renderers["audit"](state.design.consistency_check)
-            renderers["design"](state.design)
-            if "design_qa" in renderers:
-                st.divider()
-                at_design_gate = (
-                    state.current_phase in (P2, P3) and state.pending_review is not None
-                )
-                renderers["design_qa"](
-                    state.design,
-                    state.requirements,
-                    key=f"pl_{st.session_state.pl_thread_id}",
-                    on_alternative=_prefill_feedback if at_design_gate else None,
-                )
-    elif view == "Code":
+            return
+        renderers["audit"](state.design.consistency_check)
+        renderers["design"](state.design)
+        if "design_qa" in renderers:
+            st.divider()
+            at_design_gate = state.current_phase in (P2, P3) and state.pending_review is not None
+            renderers["design_qa"](
+                state.design,
+                state.requirements,
+                key=f"pl_{st.session_state.pl_thread_id}",
+                on_alternative=_prefill_feedback if at_design_gate else None,
+            )
+    elif label == "P4 Code":
         if state.code.files:
             renderers["code"](state.code)
         else:
             st.info("No code yet.")
-    elif view == "Tests":
+    elif label == "P5 Tests":
         if state.tests.test_files:
             renderers["tests"](state.tests)
         else:
             st.info("No tests yet.")
-    elif view == "Drift":
-        _render_drift(state)
-    elif view == "Maintenance":
-        _render_maintenance(state)
-    elif view == "Deployment":
+    elif label == "P6 Deployment":
         _render_container_status(state)
         if state.deployment.dockerfile:
             renderers["deployment"](state.deployment)
         else:
             st.info("No deployment artefacts yet.")
+    elif label == "P7 Maintenance":
+        views = ["Drift", "Maintenance"]
+        default = 1 if state.current_phase in MAINTENANCE_PHASES else 0
+        view = st.radio(
+            "View", views, index=default, horizontal=True,
+            key=f"pl_p7_view_{state.current_phase}", label_visibility="collapsed",
+        )
+        if view == "Drift":
+            _render_drift(state)
+        else:
+            _render_maintenance(state)
 
 
 def _render_container_status(state: ProjectState) -> None:

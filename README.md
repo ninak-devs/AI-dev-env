@@ -25,7 +25,7 @@ disciplined maintenance, with a human review gate after every phase.
 | **P6 - Deployment** | implemented: isolated single-container verification, opt-in docker compose start of the generated files | `src/agents/p6_deployment/` | Person 2 |
 | **P7 - Drift detection and maintenance** | implemented | `src/agents/p7_maintenance/` | Person 3 |
 | **Orchestration (LangGraph)** | implemented | `src/orchestration/` | Person 3 |
-| **Streamlit UI** | pipeline view (main) plus phase tabs (detail) | `src/ui/` | all |
+| **Streamlit UI** | one tab per phase for the pipeline run, traceability, the original standalone tools | `src/ui/` | all |
 
 All showcases have been run end to end (P1 to P7) with DeepSeek and Docker,
 each from the first description to a tested, verified container plus at least
@@ -274,22 +274,30 @@ Open <http://localhost:8501>.
 **Sidebar:** *Use LLM Cache* (default ON: reuses `.llm_cache/`, costs nothing)
 and *Load a showcase* (pulls a project from `showcases/`).
 
-**Tab "Pipeline" (main view)**, two columns:
+**Tab "Start":** a new project from a one-line description (P1), a loaded
+showcase at P4, or a drift check at P7. Docker execution can be switched off
+here; a second box adds the [compose check](#p6-the-compose-check) to P6.
+Once a run is going, the tab shows the progress (P1 to P7, with approved /
+failed / skipped) and the whole chat with the agents.
 
-- *Left:* phase progress (P1 to P7, with approved / failed / skipped), chat with
-  the agents, feedback field and the buttons **Approve & continue**,
-  **Request change**, **Edit manually** (plus *Send failures to P4* after a test
-  run, the P7 repair buttons and the *Maintenance* form).
-- *Right:* artefact viewer for requirements, diagrams, code, tests, deployment
-  (with container status), drift and maintenance (with the commit message).
-- *Start:* a new project from a one-line description (P1), a loaded showcase at
-  P4, or a drift check at P7. Docker execution can be switched off on the start
-  screen; a second box adds the [compose check](#p6-the-compose-check) to P6.
+**One tab per phase:** *P1 Requirements*, *P2-P3 Design*, *P4 Code*,
+*P5 Tests*, *P6 Deployment*, *P7 Maintenance*. After every decision the tab of
+the next phase opens by itself. Each phase tab has two columns:
 
-**Tabs Requirements, Design, Refinement, Code, Testing & Deployment:** the
-original per-phase views (P1, P2, P3, P4-P6) of Person 1 and Person 2, kept
-as detail views. They do not share state with the pipeline view
-yet. See [P4-P6 walkthrough and Docker verification](docs/PERSON2_P4_P6.md).
+- *Left:* while the phase waits for your review, the chat, the feedback field
+  and the buttons **Approve & continue**, **Request change**, **Edit manually**
+  (plus *Send failures to P4* after a test run, the P7 repair buttons and the
+  *Maintenance* form). Otherwise the agents' reports for this phase.
+- *Right:* the phase's artefacts (requirements; diagrams with the audit and
+  *Ask about the design*; code; tests; deployment with container status; drift
+  and maintenance with the commit message), and **Changes**: pick an earlier
+  version and see a line diff against the current one (per requirement block,
+  diagram or file). Earlier versions come from the pipeline's checkpoints.
+
+**Tab "Standalone tools":** the original per-phase tools of Person 1 and
+Person 2 (Requirements, Design, Refinement, Code, Testing & Deployment) as
+sub-tabs. They keep their own data and do not share it with the pipeline run.
+See [P4-P6 walkthrough and Docker verification](docs/PERSON2_P4_P6.md).
 
 **Tab "Traceability":** pick a requirement and follow it to the architectural
 decisions and class diagram elements that cite or name it, then to the classes
@@ -367,7 +375,7 @@ The left-wing CLI is still available:
 The step-by-step script is [`docs/demo_p7.md`](docs/demo_p7.md). In short:
 
 1. Start Docker, start the app, keep *Use LLM Cache* ON, load
-   `01_small_task_tracker`, open the **Pipeline** tab.
+   `01_small_task_tracker`, open the **Start** tab.
 2. **Drift:** *Start drift check (P7)*, rename `markDone` to `complete` in
    `showcases/01_small_task_tracker/p4_code/app/models.py`, *Reload code from
    disk*, then repair with *Update code from diagram* and *Update diagram from
@@ -389,7 +397,7 @@ machine first** (`.llm_cache/` is gitignored). Approvals write into
 Offline, no API key, no network, no Docker:
 
 ```bash
-.venv/bin/python -m pytest -q          # 243 tests, 1 opt-in Docker test skipped
+.venv/bin/python -m pytest -q          # 248 tests, 1 opt-in Docker test skipped
 ```
 
 Live Docker fixture of Person 2 (no LLM):
@@ -409,7 +417,8 @@ P4_P6_APPROVE_DOCKER=1 .venv/bin/python -m pytest -q -rP tests/test_p4_p6_integr
 | `test_p4_codegen.py`, `test_p5_*.py`, `test_p6_deployment.py`, `test_p4_p6_integration.py`, `test_right_wing_ui.py` | P4-P6 generation, sandbox isolation, deployment verification and approval gates |
 | `test_orchestration.py` | the LangGraph flow: review gates, refine/edit/bugfix cycles, failed phases, blocked approvals, skipped Docker steps, start at any phase |
 | `test_p6_compose_check.py` | the opt-in compose check: bundle, reset of ports and image names, cleanup after a failed start, off by default, blocks approval, start-screen box |
-| `test_pipeline_ui.py` | the pipeline view drives the graph (AppTest), pipeline is the first tab |
+| `test_pipeline_ui.py` | the phase tabs drive the graph (AppTest); each approval opens the next phase's tab |
+| `test_diff_view.py` | *Changes*: versions from the checkpoints, line diffs, the diff after a requested change |
 | `test_p7_drift.py` | drift in both directions, exceptions as info, `align_uml` round trip, the UI demo scenario |
 | `test_p7_other_diagrams.py` | sequence calls and states against the code, warnings not counted as drift, a stale sequence diagram after a rename |
 | `test_trace.py` | requirement to design, code and tests and back, id and name matching, the Traceability tab on a showcase |
@@ -633,7 +642,9 @@ visibly rather than quietly.
   first, even when its compose file would start.
 - The LangGraph checkpointer is in memory; a Streamlit restart loses running
   pipelines (SQLite checkpointer is an open point).
-- The pipeline view and the older phase tabs do not share state yet.
+- The pipeline's phase tabs and the standalone tools do not share state.
+- *Edit manually* edits the artefact as JSON (the P7 class diagram editor is
+  plain Mermaid).
 - The *Traceability* tab links requirements to code by class and method
   names, because generated code carries no requirement ids. Only showcase 1's
   tests name ids (for example `REQ-1.4` in a module docstring); for the others

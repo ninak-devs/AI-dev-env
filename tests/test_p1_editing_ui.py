@@ -15,6 +15,9 @@ def _loaded_app() -> AppTest:
     """The app with showcase 1 loaded through the normal sidebar path."""
     at = AppTest.from_file(APP, default_timeout=60)
     at.session_state["pending_load"] = SHOWCASE
+    # The original Requirements tool is a sub-tab of "Standalone tools".
+    at.session_state["main_tabs"] = "Standalone tools"
+    at.session_state["tool_tabs"] = "Requirements"
     at.run()
     assert not at.exception, [e.value for e in at.exception]
     return at
@@ -71,6 +74,7 @@ def test_edit_after_approval_withdraws_it_and_flags_the_design():
     assert any("approval was withdrawn" in i.value for i in at.info)
 
     _approve(at)  # approve the edited requirements again
+    at.session_state["tool_tabs"] = "Design"  # the warning is in the Design tool
     at.run()
     assert any("requirements changed after this design" in w.value for w in at.warning)
     assert any(b.label.startswith("Regenerate design") for b in at.button)

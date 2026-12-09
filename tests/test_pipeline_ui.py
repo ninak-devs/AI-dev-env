@@ -123,18 +123,28 @@ def test_pipeline_view_runs_p1_to_end_without_docker(monkeypatch):
     assert len(stub.calls) == calls
     assert any("Describe the change" in w.value for w in page.warning)
 
+    # Each approval opens the tab of the next phase, where the buttons are.
+    opened = []
     for _ in range(7):  # P1, P2, P3, P4, P5 generation, P6, P7
         if any("The design audit found" in w.value for w in page.warning):
             page.checkbox(key="pl_force").check()  # the stub design fails the P3 audit
         _button(page, "Approve & continue").click().run()
         assert not page.exception
+        opened.append(page.session_state["main_tabs"])
+    assert opened == ["P2-P3 Design", "P2-P3 Design", "P4 Code", "P5 Tests",
+                      "P6 Deployment", "P7 Maintenance", "Start"]
 
     chat = _chat_text(page)
     assert "P5 Test run (Docker)** :gray[skipped]" in chat
     assert "P6 Verification (Docker)** :gray[skipped]" in chat
     assert "Pipeline finished." in chat
     assert any("Pipeline finished" in s.value for s in page.success)
+
+    # A finished phase tab shows its artefacts and the agents' reports.
+    page.session_state["main_tabs"] = "P6 Deployment"
+    page.run()
     assert any("skipped (Docker disabled)" in m.value for m in page.markdown)
+    assert not page.button  # no review buttons outside the active phase
 
 
 def test_manual_edit_round_trip(monkeypatch):
@@ -158,7 +168,7 @@ def test_manual_edit_round_trip(monkeypatch):
     assert "Manual edit of `requirements`" in _chat_text(page)
 
 
-def test_full_app_starts_showcase_at_p4_and_pipeline_is_first_tab(monkeypatch):
+def test_full_app_starts_showcase_at_p4_in_phase_tabs(monkeypatch):
     stub = StubClient({_GeneratedCodePayload: [{"files": dict(CODE)}]})
     orch = Orchestrator(stub)
     monkeypatch.setattr(pipeline_view, "get_orchestrator", lambda: orch)
@@ -168,7 +178,10 @@ def test_full_app_starts_showcase_at_p4_and_pipeline_is_first_tab(monkeypatch):
     )
     page.session_state["pending_load"] = "01_small_task_tracker"
     page.run()
-    assert [t.label for t in page.tabs][0] == "Pipeline"
+    assert [t.label for t in page.tabs][:9] == [
+        "Start", "P1 Requirements", "P2-P3 Design", "P4 Code", "P5 Tests",
+        "P6 Deployment", "P7 Maintenance", "Traceability", "Standalone tools",
+    ]
 
     _button(page, "Start from showcase at P4").click().run()
     assert not page.exception
@@ -176,7 +189,19 @@ def test_full_app_starts_showcase_at_p4_and_pipeline_is_first_tab(monkeypatch):
     assert state.current_phase == "P4_CODE"
     assert state.project_name == "01_small_task_tracker"
     assert "Task" in stub.calls[0]["user"]
+    assert page.session_state["main_tabs"] == "P4 Code"
+    assert any(b.label == "Approve & continue" for b in page.button)
 
-    # Showing the diagrams in the pipeline view next to the old P2/P3 tabs.
-    page.radio(key="pl_view_P4_CODE").set_value("Design").run()
+    # The design tab shows the loaded diagrams; the review stays in P4.
+    page.session_state["main_tabs"] = "P2-P3 Design"
+    page.run()
     assert not page.exception
+    assert not any(b.label == "Approve & continue" for b in page.button)
+
+    # The original phase tools are still there, grouped in one tab.
+    page.session_state["main_tabs"] = "Standalone tools"
+    page.run()
+    assert not page.exception
+    assert [t.label for t in page.tabs][-4:] == [
+        "Requirements", "Design", "Refinement", "Code, Testing & Deployment",
+    ]

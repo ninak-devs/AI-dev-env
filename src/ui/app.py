@@ -22,7 +22,7 @@ from src.agents.p5_testing.sandbox import SandboxRunner
 from src.agents.p6_deployment.agent import DeploymentAgent
 from src.core.llm import LLMClient, LLMError
 from src.core.state import RequirementsDocument, UMLDiagrams
-from src.ui.pipeline_view import render_pipeline_tab
+from src.ui.pipeline_view import render_pipeline_tabs
 from src.ui.trace_view import render_trace_tab
 
 SHOWCASE_DIR = Path("showcases")
@@ -412,9 +412,9 @@ def render_sidebar(showcases) -> None:
 
     st.sidebar.markdown("---")
     st.sidebar.caption(
-        "After loading, open the **Pipeline** tab: *Start from showcase at P4* runs code, "
+        "After loading, open the **Start** tab: *Start from showcase at P4* runs code, "
         "tests and deployment; *Start drift check (P7)* opens drift repair and maintenance. "
-        "The phase tabs show each step in detail."
+        "Each phase has its own tab, which opens when the phase waits for your review."
     )
 
 
@@ -914,42 +914,36 @@ def main() -> None:
 
     st.title("AI-Assisted Software Engineering")
 
-    # on_change="rerun" lets each tab report whether it is open. Diagrams are
-    # drawn only in the open tab: drawn in a hidden tab, Mermaid 10.2.4 fails
-    # and every diagram there showed "Syntax error in text".
-    tabs = st.tabs(
-        [
-            "Pipeline",
-            "Requirements",
-            "Design",
-            "Refinement",
-            "Code, Testing & Deployment",
-            "Traceability",
-        ],
-        key="main_tabs",
-        on_change="rerun",
+    # One tab per phase (pipeline_view), then Traceability and the original
+    # standalone phase tools. Only the open tab runs: drawn in a hidden tab,
+    # Mermaid 10.2.4 fails and every diagram there showed "Syntax error in text".
+    render_pipeline_tabs(
+        {
+            "requirements": render_requirements,
+            "design": render_design,
+            "design_qa": render_design_qa,
+            "audit": render_audit,
+            "code": _render_code,
+            "tests": _render_tests,
+            "deployment": _render_deployment,
+        },
+        {"Traceability": render_trace_tab, "Standalone tools": _standalone_tools},
     )
 
-    st.session_state[TAB_OPEN_KEY] = tabs[0].open
-    with tabs[0]:
-        # Main view (LangGraph). The phase tabs below remain as detail views.
-        render_pipeline_tab(
-            {
-                "requirements": render_requirements,
-                "design": render_design,
-                "design_qa": render_design_qa,
-                "audit": render_audit,
-                "code": _render_code,
-                "tests": _render_tests,
-                "deployment": _render_deployment,
-            }
-        )
-    for tab, render in zip(tabs[1:], (_p1_tab, _p2_tab, _p3_tab, _p4_p6_tab, render_trace_tab)):
-        st.session_state[TAB_OPEN_KEY] = tab.open
-        with tab:
-            render()
-    st.session_state[TAB_OPEN_KEY] = True
-    # P7 (drift and maintenance) lives in the Pipeline tab, where its review gates are.
+
+def _standalone_tools() -> None:
+    """The original per-phase views (Person 1 and Person 2), separate from the pipeline."""
+    st.caption(
+        "The original per-phase tools. They keep their own data and do not share it "
+        "with the pipeline run in the phase tabs."
+    )
+    labels = ["Requirements", "Design", "Refinement", "Code, Testing & Deployment"]
+    tabs = st.tabs(labels, key="tool_tabs", on_change="rerun")
+    for tab, render in zip(tabs, (_p1_tab, _p2_tab, _p3_tab, _p4_p6_tab)):
+        if tab.open:
+            st.session_state[TAB_OPEN_KEY] = True
+            with tab:
+                render()
 
 
 if __name__ == "__main__":

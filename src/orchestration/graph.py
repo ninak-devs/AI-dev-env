@@ -53,7 +53,7 @@ demo, decide whether to switch to ``SqliteSaver`` (package
 from __future__ import annotations
 
 from pathlib import Path
-from typing import Any, Dict, Optional
+from typing import Any, Dict, List, Optional
 
 from langgraph.checkpoint.memory import InMemorySaver
 from langgraph.checkpoint.serde.jsonplus import JsonPlusSerializer
@@ -438,6 +438,14 @@ class Orchestrator:
     def get_state(self, thread_id: str) -> ProjectState:
         snapshot = self.graph.get_state(self._config(thread_id))
         return ProjectState.model_validate(dict(snapshot.values))
+
+    def history(self, thread_id: str) -> List[ProjectState]:
+        """Every saved state of a run, oldest first (for the "what changed" view)."""
+        states = []
+        for snapshot in self.graph.get_state_history(self._config(thread_id)):
+            if snapshot.values:
+                states.append(ProjectState.model_validate(dict(snapshot.values)))
+        return list(reversed(states))
 
     def pending_review(self, thread_id: str) -> Optional[PhaseResult]:
         """The report the developer has to decide on, or None."""
