@@ -431,8 +431,477 @@
       "requirements.txt": ""
     },
     "is_approved": true,
-    "class_model": null,
-    "validation_ok": false,
+    "class_model": {
+      "classes": [
+        {
+          "name": "Staff",
+          "attributes": [
+            {
+              "name": "id",
+              "type": "int",
+              "visibility": "+"
+            },
+            {
+              "name": "email",
+              "type": "str",
+              "visibility": "+"
+            }
+          ],
+          "methods": [
+            {
+              "name": "create",
+              "parameters": [],
+              "return_type": "None",
+              "visibility": "+"
+            },
+            {
+              "name": "delete",
+              "parameters": [],
+              "return_type": "None",
+              "visibility": "+"
+            }
+          ],
+          "is_enumeration": false,
+          "enum_values": []
+        },
+        {
+          "name": "Room",
+          "attributes": [
+            {
+              "name": "id",
+              "type": "int",
+              "visibility": "+"
+            },
+            {
+              "name": "name",
+              "type": "str",
+              "visibility": "+"
+            }
+          ],
+          "methods": [
+            {
+              "name": "create",
+              "parameters": [],
+              "return_type": "None",
+              "visibility": "+"
+            },
+            {
+              "name": "list",
+              "parameters": [],
+              "return_type": "None",
+              "visibility": "+"
+            }
+          ],
+          "is_enumeration": false,
+          "enum_values": []
+        },
+        {
+          "name": "Booking",
+          "attributes": [
+            {
+              "name": "id",
+              "type": "int",
+              "visibility": "+"
+            },
+            {
+              "name": "slotStart",
+              "type": "datetime",
+              "visibility": "+"
+            }
+          ],
+          "methods": [
+            {
+              "name": "create",
+              "parameters": [],
+              "return_type": "None",
+              "visibility": "+"
+            },
+            {
+              "name": "cancel",
+              "parameters": [],
+              "return_type": "None",
+              "visibility": "+"
+            },
+            {
+              "name": "isFuture",
+              "parameters": [],
+              "return_type": "None",
+              "visibility": "+"
+            }
+          ],
+          "is_enumeration": false,
+          "enum_values": []
+        },
+        {
+          "name": "StaffService",
+          "attributes": [],
+          "methods": [
+            {
+              "name": "createStaff",
+              "parameters": [
+                "email"
+              ],
+              "return_type": "None",
+              "visibility": "+"
+            },
+            {
+              "name": "deleteStaff",
+              "parameters": [
+                "staffId"
+              ],
+              "return_type": "None",
+              "visibility": "+"
+            },
+            {
+              "name": "getStaff",
+              "parameters": [
+                "staffId"
+              ],
+              "return_type": "None",
+              "visibility": "+"
+            }
+          ],
+          "is_enumeration": false,
+          "enum_values": []
+        },
+        {
+          "name": "RoomService",
+          "attributes": [],
+          "methods": [
+            {
+              "name": "createRoom",
+              "parameters": [
+                "name"
+              ],
+              "return_type": "None",
+              "visibility": "+"
+            },
+            {
+              "name": "listRooms",
+              "parameters": [],
+              "return_type": "None",
+              "visibility": "+"
+            }
+          ],
+          "is_enumeration": false,
+          "enum_values": []
+        },
+        {
+          "name": "BookingService",
+          "attributes": [],
+          "methods": [
+            {
+              "name": "createBooking",
+              "parameters": [
+                "staffId",
+                "roomId",
+                "slotStart"
+              ],
+              "return_type": "None",
+              "visibility": "+"
+            },
+            {
+              "name": "cancelBooking",
+              "parameters": [
+                "bookingId"
+              ],
+              "return_type": "None",
+              "visibility": "+"
+            },
+            {
+              "name": "listBookings",
+              "parameters": [
+                "roomId",
+                "date"
+              ],
+              "return_type": "None",
+              "visibility": "+"
+            },
+            {
+              "name": "deleteStaff",
+              "parameters": [
+                "staffId"
+              ],
+              "return_type": "None",
+              "visibility": "+"
+            }
+          ],
+          "is_enumeration": false,
+          "enum_values": []
+        },
+        {
+          "name": "SlotValidator",
+          "attributes": [],
+          "methods": [
+            {
+              "name": "isFullHour",
+              "parameters": [
+                "slotStart"
+              ],
+              "return_type": "None",
+              "visibility": "+"
+            },
+            {
+              "name": "isFuture",
+              "parameters": [
+                "slotStart"
+              ],
+              "return_type": "None",
+              "visibility": "+"
+            },
+            {
+              "name": "isWithin30Days",
+              "parameters": [
+                "slotStart"
+              ],
+              "return_type": "None",
+              "visibility": "+"
+            }
+          ],
+          "is_enumeration": false,
+          "enum_values": []
+        },
+        {
+          "name": "BookingRepository",
+          "attributes": [],
+          "methods": [
+            {
+              "name": "findStaff",
+              "parameters": [
+                "staffId"
+              ],
+              "return_type": "None",
+              "visibility": "+"
+            },
+            {
+              "name": "findRoom",
+              "parameters": [
+                "roomId"
+              ],
+              "return_type": "None",
+              "visibility": "+"
+            },
+            {
+              "name": "insertBooking",
+              "parameters": [
+                "staffId",
+                "roomId",
+                "slotStart"
+              ],
+              "return_type": "None",
+              "visibility": "+"
+            },
+            {
+              "name": "getBooking",
+              "parameters": [
+                "bookingId"
+              ],
+              "return_type": "None",
+              "visibility": "+"
+            },
+            {
+              "name": "deleteBooking",
+              "parameters": [
+                "bookingId"
+              ],
+              "return_type": "None",
+              "visibility": "+"
+            },
+            {
+              "name": "listBookings",
+              "parameters": [
+                "roomId",
+                "date"
+              ],
+              "return_type": "None",
+              "visibility": "+"
+            },
+            {
+              "name": "hasFutureBookings",
+              "parameters": [
+                "staffId",
+                "now"
+              ],
+              "return_type": "None",
+              "visibility": "+"
+            },
+            {
+              "name": "deleteStaff",
+              "parameters": [
+                "staffId"
+              ],
+              "return_type": "None",
+              "visibility": "+"
+            },
+            {
+              "name": "insertRoom",
+              "parameters": [
+                "name"
+              ],
+              "return_type": "None",
+              "visibility": "+"
+            },
+            {
+              "name": "insertStaff",
+              "parameters": [
+                "email"
+              ],
+              "return_type": "None",
+              "visibility": "+"
+            },
+            {
+              "name": "listRooms",
+              "parameters": [],
+              "return_type": "None",
+              "visibility": "+"
+            }
+          ],
+          "is_enumeration": false,
+          "enum_values": []
+        },
+        {
+          "name": "SqliteAdapter",
+          "attributes": [],
+          "methods": [
+            {
+              "name": "query",
+              "parameters": [
+                "sql",
+                "params"
+              ],
+              "return_type": "None",
+              "visibility": "+"
+            },
+            {
+              "name": "execute",
+              "parameters": [
+                "sql",
+                "params"
+              ],
+              "return_type": "None",
+              "visibility": "+"
+            }
+          ],
+          "is_enumeration": false,
+          "enum_values": []
+        },
+        {
+          "name": "BookingRequestHandler",
+          "attributes": [
+            {
+              "name": "protocol_version",
+              "type": "Any",
+              "visibility": "+"
+            },
+            {
+              "name": "server_version",
+              "type": "Any",
+              "visibility": "+"
+            },
+            {
+              "name": "services",
+              "type": "Any",
+              "visibility": "+"
+            }
+          ],
+          "methods": [
+            {
+              "name": "do_GET",
+              "parameters": [],
+              "return_type": "None",
+              "visibility": "+"
+            },
+            {
+              "name": "do_POST",
+              "parameters": [],
+              "return_type": "None",
+              "visibility": "+"
+            },
+            {
+              "name": "do_DELETE",
+              "parameters": [],
+              "return_type": "None",
+              "visibility": "+"
+            }
+          ],
+          "is_enumeration": false,
+          "enum_values": []
+        }
+      ],
+      "relations": [
+        {
+          "source": "Booking",
+          "target": "Staff",
+          "label": "reserved by",
+          "left_multiplicity": "0..*",
+          "right_multiplicity": "0..1"
+        },
+        {
+          "source": "Room",
+          "target": "Booking",
+          "label": "hosts",
+          "left_multiplicity": "1",
+          "right_multiplicity": "0..*"
+        },
+        {
+          "source": "StaffService",
+          "target": "Staff",
+          "label": "manages",
+          "left_multiplicity": "1",
+          "right_multiplicity": "0..*"
+        },
+        {
+          "source": "RoomService",
+          "target": "Room",
+          "label": "manages",
+          "left_multiplicity": "1",
+          "right_multiplicity": "0..*"
+        },
+        {
+          "source": "BookingService",
+          "target": "Booking",
+          "label": "manages",
+          "left_multiplicity": "1",
+          "right_multiplicity": "0..*"
+        },
+        {
+          "source": "BookingService",
+          "target": "SlotValidator",
+          "label": "uses",
+          "left_multiplicity": "",
+          "right_multiplicity": ""
+        },
+        {
+          "source": "BookingService",
+          "target": "BookingRepository",
+          "label": "uses",
+          "left_multiplicity": "",
+          "right_multiplicity": ""
+        },
+        {
+          "source": "StaffService",
+          "target": "BookingRepository",
+          "label": "uses",
+          "left_multiplicity": "",
+          "right_multiplicity": ""
+        },
+        {
+          "source": "RoomService",
+          "target": "BookingRepository",
+          "label": "uses",
+          "left_multiplicity": "",
+          "right_multiplicity": ""
+        },
+        {
+          "source": "BookingRepository",
+          "target": "SqliteAdapter",
+          "label": "uses",
+          "left_multiplicity": "",
+          "right_multiplicity": ""
+        }
+      ]
+    },
+    "validation_ok": true,
     "validation_issues": []
   },
   "tests": {

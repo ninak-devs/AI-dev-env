@@ -413,8 +413,352 @@
       "requirements.txt": ""
     },
     "is_approved": true,
-    "class_model": null,
-    "validation_ok": false,
+    "class_model": {
+      "classes": [
+        {
+          "name": "Task",
+          "attributes": [
+            {
+              "name": "id",
+              "type": "int",
+              "visibility": "+"
+            },
+            {
+              "name": "title",
+              "type": "str",
+              "visibility": "+"
+            },
+            {
+              "name": "dueDate",
+              "type": "str",
+              "visibility": "+"
+            },
+            {
+              "name": "createdAt",
+              "type": "str",
+              "visibility": "+"
+            },
+            {
+              "name": "completedAt",
+              "type": "str",
+              "visibility": "+"
+            }
+          ],
+          "methods": [
+            {
+              "name": "create",
+              "parameters": [
+                "title",
+                "tags",
+                "dueDate"
+              ],
+              "return_type": "Task",
+              "visibility": "+"
+            },
+            {
+              "name": "markDone",
+              "parameters": [],
+              "return_type": "None",
+              "visibility": "+"
+            },
+            {
+              "name": "reopen",
+              "parameters": [],
+              "return_type": "None",
+              "visibility": "+"
+            },
+            {
+              "name": "isOverdue",
+              "parameters": [
+                "today"
+              ],
+              "return_type": "bool",
+              "visibility": "+"
+            },
+            {
+              "name": "delete",
+              "parameters": [],
+              "return_type": "None",
+              "visibility": "+"
+            },
+            {
+              "name": "edit",
+              "parameters": [
+                "title",
+                "priority",
+                "tags",
+                "dueDate"
+              ],
+              "return_type": "None",
+              "visibility": "+"
+            }
+          ],
+          "is_enumeration": false,
+          "enum_values": []
+        },
+        {
+          "name": "Tag",
+          "attributes": [
+            {
+              "name": "name",
+              "type": "str",
+              "visibility": "+"
+            }
+          ],
+          "methods": [
+            {
+              "name": "normalise",
+              "parameters": [],
+              "return_type": "str",
+              "visibility": "+"
+            }
+          ],
+          "is_enumeration": false,
+          "enum_values": []
+        },
+        {
+          "name": "TaskStatus",
+          "attributes": [],
+          "methods": [],
+          "is_enumeration": true,
+          "enum_values": [
+            "open",
+            "done"
+          ]
+        },
+        {
+          "name": "SearchCriteria",
+          "attributes": [
+            {
+              "name": "query",
+              "type": "str",
+              "visibility": "+"
+            },
+            {
+              "name": "tags",
+              "type": "list[str]",
+              "visibility": "+"
+            }
+          ],
+          "methods": [
+            {
+              "name": "matches",
+              "parameters": [
+                "Task"
+              ],
+              "return_type": "bool",
+              "visibility": "+"
+            }
+          ],
+          "is_enumeration": false,
+          "enum_values": []
+        },
+        {
+          "name": "TaskRepository",
+          "attributes": [],
+          "methods": [
+            {
+              "name": "insert",
+              "parameters": [
+                "Task"
+              ],
+              "return_type": "int",
+              "visibility": "+"
+            },
+            {
+              "name": "update",
+              "parameters": [
+                "Task"
+              ],
+              "return_type": "None",
+              "visibility": "+"
+            },
+            {
+              "name": "deleteById",
+              "parameters": [
+                "int"
+              ],
+              "return_type": "None",
+              "visibility": "+"
+            },
+            {
+              "name": "findById",
+              "parameters": [
+                "int"
+              ],
+              "return_type": "Task",
+              "visibility": "+"
+            },
+            {
+              "name": "findAll",
+              "parameters": [
+                "SearchCriteria"
+              ],
+              "return_type": "list[Task]",
+              "visibility": "+"
+            },
+            {
+              "name": "search",
+              "parameters": [
+                "SearchCriteria"
+              ],
+              "return_type": "list[Task]",
+              "visibility": "+"
+            },
+            {
+              "name": "findOverdue",
+              "parameters": [
+                "date"
+              ],
+              "return_type": "list[Task]",
+              "visibility": "+"
+            }
+          ],
+          "is_enumeration": false,
+          "enum_values": []
+        },
+        {
+          "name": "TaskService",
+          "attributes": [
+            {
+              "name": "repository",
+              "type": "Any",
+              "visibility": "+"
+            }
+          ],
+          "methods": [
+            {
+              "name": "createTask",
+              "parameters": [
+                "title",
+                "tags",
+                "dueDate"
+              ],
+              "return_type": "None",
+              "visibility": "+"
+            },
+            {
+              "name": "updateTask",
+              "parameters": [
+                "task_id",
+                "title",
+                "tags",
+                "dueDate"
+              ],
+              "return_type": "None",
+              "visibility": "+"
+            },
+            {
+              "name": "markDone",
+              "parameters": [
+                "task_id"
+              ],
+              "return_type": "None",
+              "visibility": "+"
+            },
+            {
+              "name": "reopen",
+              "parameters": [
+                "task_id"
+              ],
+              "return_type": "None",
+              "visibility": "+"
+            },
+            {
+              "name": "deleteTask",
+              "parameters": [
+                "task_id"
+              ],
+              "return_type": "None",
+              "visibility": "+"
+            },
+            {
+              "name": "getTask",
+              "parameters": [
+                "task_id"
+              ],
+              "return_type": "None",
+              "visibility": "+"
+            },
+            {
+              "name": "listTasks",
+              "parameters": [
+                "criteria"
+              ],
+              "return_type": "None",
+              "visibility": "+"
+            },
+            {
+              "name": "search",
+              "parameters": [
+                "criteria"
+              ],
+              "return_type": "None",
+              "visibility": "+"
+            },
+            {
+              "name": "listOverdue",
+              "parameters": [
+                "today"
+              ],
+              "return_type": "None",
+              "visibility": "+"
+            }
+          ],
+          "is_enumeration": false,
+          "enum_values": []
+        },
+        {
+          "name": "Priority",
+          "attributes": [],
+          "methods": [],
+          "is_enumeration": true,
+          "enum_values": [
+            "low",
+            "medium",
+            "high"
+          ]
+        }
+      ],
+      "relations": [
+        {
+          "source": "Task",
+          "target": "Tag",
+          "label": "labelled with",
+          "left_multiplicity": "1",
+          "right_multiplicity": "0..*"
+        },
+        {
+          "source": "Task",
+          "target": "TaskStatus",
+          "label": "has state",
+          "left_multiplicity": "0..*",
+          "right_multiplicity": "1"
+        },
+        {
+          "source": "TaskRepository",
+          "target": "Task",
+          "label": "persists",
+          "left_multiplicity": "1",
+          "right_multiplicity": "0..*"
+        },
+        {
+          "source": "SearchCriteria",
+          "target": "Task",
+          "label": "filters",
+          "left_multiplicity": "1",
+          "right_multiplicity": "0..*"
+        },
+        {
+          "source": "Task",
+          "target": "SearchCriteria",
+          "label": "matched by",
+          "left_multiplicity": "",
+          "right_multiplicity": ""
+        }
+      ]
+    },
+    "validation_ok": true,
     "validation_issues": []
   },
   "tests": {

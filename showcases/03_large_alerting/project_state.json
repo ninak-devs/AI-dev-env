@@ -495,8 +495,1118 @@
       "requirements.txt": "# No third-party runtime dependencies: the system uses the Python standard library only.\n"
     },
     "is_approved": true,
-    "class_model": null,
-    "validation_ok": false,
+    "class_model": {
+      "classes": [
+        {
+          "name": "User",
+          "attributes": [
+            {
+              "name": "username",
+              "type": "str",
+              "visibility": "+"
+            },
+            {
+              "name": "createdAt",
+              "type": "str",
+              "visibility": "+"
+            }
+          ],
+          "methods": [
+            {
+              "name": "createRule",
+              "parameters": [],
+              "return_type": "None",
+              "visibility": "+"
+            },
+            {
+              "name": "deleteAccount",
+              "parameters": [],
+              "return_type": "None",
+              "visibility": "+"
+            }
+          ],
+          "is_enumeration": false,
+          "enum_values": []
+        },
+        {
+          "name": "Rule",
+          "attributes": [
+            {
+              "name": "ruleId",
+              "type": "int",
+              "visibility": "+"
+            },
+            {
+              "name": "metricId",
+              "type": "str",
+              "visibility": "+"
+            },
+            {
+              "name": "type",
+              "type": "RuleType",
+              "visibility": "+"
+            },
+            {
+              "name": "threshold",
+              "type": "float",
+              "visibility": "+"
+            },
+            {
+              "name": "percentChange",
+              "type": "float",
+              "visibility": "+"
+            },
+            {
+              "name": "windowMinutes",
+              "type": "int",
+              "visibility": "+"
+            },
+            {
+              "name": "state",
+              "type": "RuleState",
+              "visibility": "+"
+            }
+          ],
+          "methods": [
+            {
+              "name": "validate",
+              "parameters": [],
+              "return_type": "None",
+              "visibility": "+"
+            },
+            {
+              "name": "evaluate",
+              "parameters": [
+                "Measurement"
+              ],
+              "return_type": "None",
+              "visibility": "+"
+            }
+          ],
+          "is_enumeration": false,
+          "enum_values": []
+        },
+        {
+          "name": "Metric",
+          "attributes": [
+            {
+              "name": "metricId",
+              "type": "str",
+              "visibility": "+"
+            },
+            {
+              "name": "kind",
+              "type": "str",
+              "visibility": "+"
+            },
+            {
+              "name": "location",
+              "type": "str",
+              "visibility": "+"
+            },
+            {
+              "name": "unit",
+              "type": "str",
+              "visibility": "+"
+            }
+          ],
+          "methods": [
+            {
+              "name": "latestMeasurement",
+              "parameters": [],
+              "return_type": "None",
+              "visibility": "+"
+            }
+          ],
+          "is_enumeration": false,
+          "enum_values": []
+        },
+        {
+          "name": "Measurement",
+          "attributes": [
+            {
+              "name": "measurementId",
+              "type": "int",
+              "visibility": "+"
+            },
+            {
+              "name": "value",
+              "type": "float",
+              "visibility": "+"
+            },
+            {
+              "name": "collectedAt",
+              "type": "str",
+              "visibility": "+"
+            },
+            {
+              "name": "state",
+              "type": "MeasurementState",
+              "visibility": "+"
+            }
+          ],
+          "methods": [
+            {
+              "name": "isStale",
+              "parameters": [],
+              "return_type": "None",
+              "visibility": "+"
+            }
+          ],
+          "is_enumeration": false,
+          "enum_values": []
+        },
+        {
+          "name": "Event",
+          "attributes": [
+            {
+              "name": "eventId",
+              "type": "int",
+              "visibility": "+"
+            },
+            {
+              "name": "eventType",
+              "type": "str",
+              "visibility": "+"
+            },
+            {
+              "name": "status",
+              "type": "EventStatus",
+              "visibility": "+"
+            },
+            {
+              "name": "processedAt",
+              "type": "str",
+              "visibility": "+"
+            }
+          ],
+          "methods": [
+            {
+              "name": "markProcessed",
+              "parameters": [],
+              "return_type": "None",
+              "visibility": "+"
+            }
+          ],
+          "is_enumeration": false,
+          "enum_values": []
+        },
+        {
+          "name": "Alert",
+          "attributes": [
+            {
+              "name": "alertId",
+              "type": "int",
+              "visibility": "+"
+            },
+            {
+              "name": "triggerValue",
+              "type": "float",
+              "visibility": "+"
+            },
+            {
+              "name": "triggeredAt",
+              "type": "str",
+              "visibility": "+"
+            },
+            {
+              "name": "status",
+              "type": "AlertStatus",
+              "visibility": "+"
+            }
+          ],
+          "methods": [
+            {
+              "name": "markDelivered",
+              "parameters": [],
+              "return_type": "None",
+              "visibility": "+"
+            }
+          ],
+          "is_enumeration": false,
+          "enum_values": []
+        },
+        {
+          "name": "ProviderAdapter",
+          "attributes": [],
+          "methods": [
+            {
+              "name": "fetch",
+              "parameters": [
+                "metricId"
+              ],
+              "return_type": "Measurement",
+              "visibility": "+"
+            },
+            {
+              "name": "metricIds",
+              "parameters": [],
+              "return_type": "None",
+              "visibility": "+"
+            }
+          ],
+          "is_enumeration": false,
+          "enum_values": []
+        },
+        {
+          "name": "SimulatedWeatherProvider",
+          "attributes": [],
+          "methods": [
+            {
+              "name": "fetch",
+              "parameters": [
+                "metricId"
+              ],
+              "return_type": "Measurement",
+              "visibility": "+"
+            },
+            {
+              "name": "metricIds",
+              "parameters": [],
+              "return_type": "None",
+              "visibility": "+"
+            }
+          ],
+          "is_enumeration": false,
+          "enum_values": []
+        },
+        {
+          "name": "SimulatedStockProvider",
+          "attributes": [],
+          "methods": [
+            {
+              "name": "fetch",
+              "parameters": [
+                "metricId"
+              ],
+              "return_type": "Measurement",
+              "visibility": "+"
+            },
+            {
+              "name": "metricIds",
+              "parameters": [],
+              "return_type": "None",
+              "visibility": "+"
+            }
+          ],
+          "is_enumeration": false,
+          "enum_values": []
+        },
+        {
+          "name": "RuleEngine",
+          "attributes": [],
+          "methods": [
+            {
+              "name": "evaluate",
+              "parameters": [
+                "Rule",
+                "Measurement"
+              ],
+              "return_type": "bool",
+              "visibility": "+"
+            },
+            {
+              "name": "hasBaseline",
+              "parameters": [
+                "Rule"
+              ],
+              "return_type": "bool",
+              "visibility": "+"
+            },
+            {
+              "name": "rearm",
+              "parameters": [
+                "Rule"
+              ],
+              "return_type": "None",
+              "visibility": "+"
+            }
+          ],
+          "is_enumeration": false,
+          "enum_values": []
+        },
+        {
+          "name": "CollectorWorker",
+          "attributes": [
+            {
+              "name": "collectionInterval",
+              "type": "float",
+              "visibility": "+"
+            },
+            {
+              "name": "retryBackoff",
+              "type": "float[]",
+              "visibility": "+"
+            }
+          ],
+          "methods": [
+            {
+              "name": "run",
+              "parameters": [],
+              "return_type": "None",
+              "visibility": "+"
+            },
+            {
+              "name": "collectOnce",
+              "parameters": [],
+              "return_type": "None",
+              "visibility": "+"
+            },
+            {
+              "name": "retryFetch",
+              "parameters": [
+                "metricId"
+              ],
+              "return_type": "None",
+              "visibility": "+"
+            },
+            {
+              "name": "markStale",
+              "parameters": [
+                "metricId"
+              ],
+              "return_type": "None",
+              "visibility": "+"
+            },
+            {
+              "name": "stop",
+              "parameters": [],
+              "return_type": "None",
+              "visibility": "+"
+            }
+          ],
+          "is_enumeration": false,
+          "enum_values": []
+        },
+        {
+          "name": "EvaluatorWorker",
+          "attributes": [],
+          "methods": [
+            {
+              "name": "run",
+              "parameters": [],
+              "return_type": "None",
+              "visibility": "+"
+            },
+            {
+              "name": "consumeEvent",
+              "parameters": [
+                "Event"
+              ],
+              "return_type": "None",
+              "visibility": "+"
+            },
+            {
+              "name": "evaluateRules",
+              "parameters": [
+                "Measurement"
+              ],
+              "return_type": "None",
+              "visibility": "+"
+            },
+            {
+              "name": "rearmRules",
+              "parameters": [
+                "Measurement"
+              ],
+              "return_type": "None",
+              "visibility": "+"
+            },
+            {
+              "name": "stop",
+              "parameters": [],
+              "return_type": "None",
+              "visibility": "+"
+            }
+          ],
+          "is_enumeration": false,
+          "enum_values": []
+        },
+        {
+          "name": "WebServer",
+          "attributes": [
+            {
+              "name": "port",
+              "type": "int",
+              "visibility": "+"
+            }
+          ],
+          "methods": [
+            {
+              "name": "serve",
+              "parameters": [],
+              "return_type": "None",
+              "visibility": "+"
+            },
+            {
+              "name": "handleRequest",
+              "parameters": [],
+              "return_type": "None",
+              "visibility": "+"
+            },
+            {
+              "name": "health",
+              "parameters": [],
+              "return_type": "None",
+              "visibility": "+"
+            },
+            {
+              "name": "renderFrontend",
+              "parameters": [],
+              "return_type": "None",
+              "visibility": "+"
+            },
+            {
+              "name": "shutdown",
+              "parameters": [],
+              "return_type": "None",
+              "visibility": "+"
+            }
+          ],
+          "is_enumeration": false,
+          "enum_values": []
+        },
+        {
+          "name": "EventQueue",
+          "attributes": [],
+          "methods": [
+            {
+              "name": "enqueue",
+              "parameters": [
+                "Event"
+              ],
+              "return_type": "None",
+              "visibility": "+"
+            },
+            {
+              "name": "dequeuePending",
+              "parameters": [],
+              "return_type": "Event",
+              "visibility": "+"
+            },
+            {
+              "name": "markProcessed",
+              "parameters": [
+                "eventId"
+              ],
+              "return_type": "None",
+              "visibility": "+"
+            },
+            {
+              "name": "purgeOlderThan",
+              "parameters": [
+                "hours"
+              ],
+              "return_type": "None",
+              "visibility": "+"
+            }
+          ],
+          "is_enumeration": false,
+          "enum_values": []
+        },
+        {
+          "name": "Repository",
+          "attributes": [],
+          "methods": [
+            {
+              "name": "saveMeasurement",
+              "parameters": [
+                "Measurement"
+              ],
+              "return_type": "None",
+              "visibility": "+"
+            },
+            {
+              "name": "findMetric",
+              "parameters": [
+                "metricId"
+              ],
+              "return_type": "None",
+              "visibility": "+"
+            },
+            {
+              "name": "saveRule",
+              "parameters": [
+                "Rule"
+              ],
+              "return_type": "None",
+              "visibility": "+"
+            },
+            {
+              "name": "deleteUser",
+              "parameters": [
+                "username"
+              ],
+              "return_type": "None",
+              "visibility": "+"
+            },
+            {
+              "name": "saveAlert",
+              "parameters": [
+                "Alert"
+              ],
+              "return_type": "None",
+              "visibility": "+"
+            },
+            {
+              "name": "markAlertDelivered",
+              "parameters": [
+                "alertId"
+              ],
+              "return_type": "None",
+              "visibility": "+"
+            },
+            {
+              "name": "purgeExpired",
+              "parameters": [],
+              "return_type": "None",
+              "visibility": "+"
+            },
+            {
+              "name": "createUser",
+              "parameters": [
+                "username"
+              ],
+              "return_type": "None",
+              "visibility": "+"
+            },
+            {
+              "name": "deleteRule",
+              "parameters": [
+                "ruleId"
+              ],
+              "return_type": "None",
+              "visibility": "+"
+            },
+            {
+              "name": "getMeasurement",
+              "parameters": [
+                "measurementId"
+              ],
+              "return_type": "None",
+              "visibility": "+"
+            },
+            {
+              "name": "getRule",
+              "parameters": [
+                "ruleId"
+              ],
+              "return_type": "None",
+              "visibility": "+"
+            },
+            {
+              "name": "getUser",
+              "parameters": [
+                "username"
+              ],
+              "return_type": "None",
+              "visibility": "+"
+            },
+            {
+              "name": "latestMeasurement",
+              "parameters": [
+                "metricId"
+              ],
+              "return_type": "None",
+              "visibility": "+"
+            },
+            {
+              "name": "listAlerts",
+              "parameters": [
+                "username"
+              ],
+              "return_type": "None",
+              "visibility": "+"
+            },
+            {
+              "name": "listMetrics",
+              "parameters": [],
+              "return_type": "None",
+              "visibility": "+"
+            },
+            {
+              "name": "listRules",
+              "parameters": [
+                "username"
+              ],
+              "return_type": "None",
+              "visibility": "+"
+            },
+            {
+              "name": "listRulesForMetric",
+              "parameters": [
+                "metricId"
+              ],
+              "return_type": "None",
+              "visibility": "+"
+            },
+            {
+              "name": "listUsers",
+              "parameters": [],
+              "return_type": "None",
+              "visibility": "+"
+            },
+            {
+              "name": "markAlertsDelivered",
+              "parameters": [
+                "username"
+              ],
+              "return_type": "None",
+              "visibility": "+"
+            },
+            {
+              "name": "measurementAtOrBefore",
+              "parameters": [
+                "metricId",
+                "isoTime"
+              ],
+              "return_type": "None",
+              "visibility": "+"
+            },
+            {
+              "name": "updateRuleState",
+              "parameters": [
+                "ruleId",
+                "state"
+              ],
+              "return_type": "None",
+              "visibility": "+"
+            }
+          ],
+          "is_enumeration": false,
+          "enum_values": []
+        },
+        {
+          "name": "Config",
+          "attributes": [
+            {
+              "name": "collectionInterval",
+              "type": "float",
+              "visibility": "+"
+            },
+            {
+              "name": "retryBackoff",
+              "type": "float[]",
+              "visibility": "+"
+            },
+            {
+              "name": "frontendRefresh",
+              "type": "float",
+              "visibility": "+"
+            }
+          ],
+          "methods": [
+            {
+              "name": "load",
+              "parameters": [],
+              "return_type": "None",
+              "visibility": "+"
+            }
+          ],
+          "is_enumeration": false,
+          "enum_values": []
+        },
+        {
+          "name": "RuleState",
+          "attributes": [],
+          "methods": [],
+          "is_enumeration": true,
+          "enum_values": [
+            "Armed",
+            "Triggered"
+          ]
+        },
+        {
+          "name": "MeasurementState",
+          "attributes": [],
+          "methods": [],
+          "is_enumeration": true,
+          "enum_values": [
+            "Fresh",
+            "Stale"
+          ]
+        },
+        {
+          "name": "EventStatus",
+          "attributes": [],
+          "methods": [],
+          "is_enumeration": true,
+          "enum_values": [
+            "Pending",
+            "Processed"
+          ]
+        },
+        {
+          "name": "AlertStatus",
+          "attributes": [],
+          "methods": [],
+          "is_enumeration": true,
+          "enum_values": [
+            "Pending",
+            "Delivered"
+          ]
+        },
+        {
+          "name": "RuleType",
+          "attributes": [],
+          "methods": [],
+          "is_enumeration": true,
+          "enum_values": [
+            "Threshold",
+            "PercentChange"
+          ]
+        },
+        {
+          "name": "_RequestHandler",
+          "attributes": [
+            {
+              "name": "protocol_version",
+              "type": "Any",
+              "visibility": "+"
+            },
+            {
+              "name": "server_version",
+              "type": "Any",
+              "visibility": "+"
+            }
+          ],
+          "methods": [
+            {
+              "name": "log_message",
+              "parameters": [
+                "fmt"
+              ],
+              "return_type": "None",
+              "visibility": "+"
+            },
+            {
+              "name": "do_GET",
+              "parameters": [],
+              "return_type": "None",
+              "visibility": "+"
+            },
+            {
+              "name": "do_POST",
+              "parameters": [],
+              "return_type": "None",
+              "visibility": "+"
+            },
+            {
+              "name": "do_PUT",
+              "parameters": [],
+              "return_type": "None",
+              "visibility": "+"
+            },
+            {
+              "name": "do_DELETE",
+              "parameters": [],
+              "return_type": "None",
+              "visibility": "+"
+            }
+          ],
+          "is_enumeration": false,
+          "enum_values": []
+        },
+        {
+          "name": "_SqliteStore",
+          "attributes": [
+            {
+              "name": "dbPath",
+              "type": "str",
+              "visibility": "+"
+            }
+          ],
+          "methods": [
+            {
+              "name": "connect",
+              "parameters": [],
+              "return_type": "None",
+              "visibility": "+"
+            }
+          ],
+          "is_enumeration": false,
+          "enum_values": []
+        },
+        {
+          "name": "_ThreadingHTTPServer",
+          "attributes": [
+            {
+              "name": "allow_reuse_address",
+              "type": "Any",
+              "visibility": "+"
+            },
+            {
+              "name": "app",
+              "type": "Any",
+              "visibility": "+"
+            },
+            {
+              "name": "daemon_threads",
+              "type": "Any",
+              "visibility": "+"
+            }
+          ],
+          "methods": [],
+          "is_enumeration": false,
+          "enum_values": []
+        }
+      ],
+      "relations": [
+        {
+          "source": "User",
+          "target": "Rule",
+          "label": "owns",
+          "left_multiplicity": "1",
+          "right_multiplicity": "0..*"
+        },
+        {
+          "source": "User",
+          "target": "Alert",
+          "label": "receives",
+          "left_multiplicity": "1",
+          "right_multiplicity": "0..*"
+        },
+        {
+          "source": "Rule",
+          "target": "Metric",
+          "label": "references",
+          "left_multiplicity": "0..*",
+          "right_multiplicity": "1"
+        },
+        {
+          "source": "Rule",
+          "target": "Alert",
+          "label": "generates",
+          "left_multiplicity": "1",
+          "right_multiplicity": "0..*"
+        },
+        {
+          "source": "Rule",
+          "target": "RuleState",
+          "label": "has",
+          "left_multiplicity": "1",
+          "right_multiplicity": "1"
+        },
+        {
+          "source": "Rule",
+          "target": "RuleType",
+          "label": "has",
+          "left_multiplicity": "1",
+          "right_multiplicity": "1"
+        },
+        {
+          "source": "Metric",
+          "target": "Measurement",
+          "label": "has",
+          "left_multiplicity": "1",
+          "right_multiplicity": "0..*"
+        },
+        {
+          "source": "Measurement",
+          "target": "MeasurementState",
+          "label": "has",
+          "left_multiplicity": "1",
+          "right_multiplicity": "1"
+        },
+        {
+          "source": "Measurement",
+          "target": "Event",
+          "label": "produces",
+          "left_multiplicity": "1",
+          "right_multiplicity": "0..1"
+        },
+        {
+          "source": "Event",
+          "target": "EventStatus",
+          "label": "has",
+          "left_multiplicity": "1",
+          "right_multiplicity": "1"
+        },
+        {
+          "source": "Event",
+          "target": "Alert",
+          "label": "triggers",
+          "left_multiplicity": "1",
+          "right_multiplicity": "0..*"
+        },
+        {
+          "source": "Alert",
+          "target": "AlertStatus",
+          "label": "has",
+          "left_multiplicity": "1",
+          "right_multiplicity": "1"
+        },
+        {
+          "source": "EventQueue",
+          "target": "Event",
+          "label": "holds",
+          "left_multiplicity": "1",
+          "right_multiplicity": "0..*"
+        },
+        {
+          "source": "ProviderAdapter",
+          "target": "SimulatedWeatherProvider",
+          "label": "implements",
+          "left_multiplicity": "",
+          "right_multiplicity": ""
+        },
+        {
+          "source": "ProviderAdapter",
+          "target": "SimulatedStockProvider",
+          "label": "implements",
+          "left_multiplicity": "",
+          "right_multiplicity": ""
+        },
+        {
+          "source": "CollectorWorker",
+          "target": "ProviderAdapter",
+          "label": "fetches through",
+          "left_multiplicity": "",
+          "right_multiplicity": ""
+        },
+        {
+          "source": "CollectorWorker",
+          "target": "EventQueue",
+          "label": "enqueues",
+          "left_multiplicity": "",
+          "right_multiplicity": ""
+        },
+        {
+          "source": "CollectorWorker",
+          "target": "Repository",
+          "label": "persists measurements",
+          "left_multiplicity": "",
+          "right_multiplicity": ""
+        },
+        {
+          "source": "EvaluatorWorker",
+          "target": "EventQueue",
+          "label": "consumes and publishes alert events",
+          "left_multiplicity": "",
+          "right_multiplicity": ""
+        },
+        {
+          "source": "EvaluatorWorker",
+          "target": "RuleEngine",
+          "label": "delegates evaluation",
+          "left_multiplicity": "",
+          "right_multiplicity": ""
+        },
+        {
+          "source": "EvaluatorWorker",
+          "target": "Repository",
+          "label": "writes alerts and rule state",
+          "left_multiplicity": "",
+          "right_multiplicity": ""
+        },
+        {
+          "source": "WebServer",
+          "target": "Repository",
+          "label": "reads and writes",
+          "left_multiplicity": "",
+          "right_multiplicity": ""
+        },
+        {
+          "source": "WebServer",
+          "target": "Rule",
+          "label": "validates",
+          "left_multiplicity": "",
+          "right_multiplicity": ""
+        },
+        {
+          "source": "Repository",
+          "target": "EventQueue",
+          "label": "manages",
+          "left_multiplicity": "",
+          "right_multiplicity": ""
+        },
+        {
+          "source": "Repository",
+          "target": "Measurement",
+          "label": "stores",
+          "left_multiplicity": "",
+          "right_multiplicity": ""
+        },
+        {
+          "source": "Repository",
+          "target": "Alert",
+          "label": "stores",
+          "left_multiplicity": "",
+          "right_multiplicity": ""
+        },
+        {
+          "source": "Repository",
+          "target": "_SqliteStore",
+          "label": "uses connection",
+          "left_multiplicity": "",
+          "right_multiplicity": ""
+        },
+        {
+          "source": "WebServer",
+          "target": "_SqliteStore",
+          "label": "initialises",
+          "left_multiplicity": "",
+          "right_multiplicity": ""
+        },
+        {
+          "source": "CollectorWorker",
+          "target": "_SqliteStore",
+          "label": "initialises",
+          "left_multiplicity": "",
+          "right_multiplicity": ""
+        },
+        {
+          "source": "EvaluatorWorker",
+          "target": "_SqliteStore",
+          "label": "initialises",
+          "left_multiplicity": "",
+          "right_multiplicity": ""
+        },
+        {
+          "source": "RuleEngine",
+          "target": "Rule",
+          "label": "evaluates",
+          "left_multiplicity": "",
+          "right_multiplicity": ""
+        },
+        {
+          "source": "RuleEngine",
+          "target": "Measurement",
+          "label": "reads",
+          "left_multiplicity": "",
+          "right_multiplicity": ""
+        },
+        {
+          "source": "Config",
+          "target": "RuleEngine",
+          "label": "configures",
+          "left_multiplicity": "",
+          "right_multiplicity": ""
+        },
+        {
+          "source": "Config",
+          "target": "CollectorWorker",
+          "label": "configures",
+          "left_multiplicity": "",
+          "right_multiplicity": ""
+        },
+        {
+          "source": "Config",
+          "target": "EvaluatorWorker",
+          "label": "configures",
+          "left_multiplicity": "",
+          "right_multiplicity": ""
+        },
+        {
+          "source": "Config",
+          "target": "WebServer",
+          "label": "configures",
+          "left_multiplicity": "",
+          "right_multiplicity": ""
+        }
+      ]
+    },
+    "validation_ok": true,
     "validation_issues": []
   },
   "tests": {
