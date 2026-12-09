@@ -254,3 +254,21 @@ def test_generate_code_rejects_a_diagram_with_no_parsable_classes():
         CodeGenerationAgent(StubClient([])).generate_code(
             _req(), _design("classDiagram\n  %% nothing useful\n")
         )
+
+
+def test_enum_values_match_member_name_or_value_ignoring_case():
+    """Same rule as the P7 drift check: `open` is realised by `Open = "open"`.
+
+    Showcase 1 names its members Open/Completed with the values open/done;
+    the stricter old rule reported both values as missing.
+    """
+    model = parse_class_model(
+        "classDiagram\n  class TaskStatus {\n    <<enumeration>>\n"
+        "    open\n    done\n    archived\n  }\n"
+    )
+    files = {
+        "app/models.py": "from enum import Enum\n\n"
+        "class TaskStatus(Enum):\n    Open = 'open'\n    Completed = 'done'\n"
+    }
+    issues = CodeGenerationAgent.validate(files, model)
+    assert issues == ["Enumeration value 'TaskStatus.archived' is missing."]

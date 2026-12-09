@@ -97,7 +97,7 @@ def _collect_code_symbols(files: Dict[str, str]) -> Dict[str, Dict[str, Set[str]
         for node in ast.walk(tree):
             if isinstance(node, ast.ClassDef):
                 entry = symbols.setdefault(
-                    node.name, {"methods": set(), "attributes": set()}
+                    node.name, {"methods": set(), "attributes": set(), "values": set()}
                 )
                 for child in node.body:
                     if isinstance(child, (ast.FunctionDef, ast.AsyncFunctionDef)):
@@ -120,6 +120,11 @@ def _collect_code_symbols(files: Dict[str, str]) -> Dict[str, Dict[str, Set[str]
                         for target in child.targets:
                             if isinstance(target, ast.Name):
                                 entry["attributes"].add(target.id)
+                        # Enum member values (Completed = "done"), see validate().
+                        if isinstance(child.value, ast.Constant) and isinstance(
+                            child.value.value, str
+                        ):
+                            entry["values"].add(child.value.value)
     return symbols
 
 
@@ -185,7 +190,8 @@ class CodeGenerationAgent:
         )
 
     # -- validation --------------------------------------------------------
-    def validate(self, files: Dict[str, str], class_model: ClassModel) -> List[str]:
+    @staticmethod
+    def validate(files: Dict[str, str], class_model: ClassModel) -> List[str]:
         """Return a list of problems; empty means the output is acceptable."""
         issues: List[str] = []
 
@@ -226,8 +232,11 @@ class CodeGenerationAgent:
                 names = {attribute.name, f"_{attribute.name}"}
                 if names.isdisjoint(realised["attributes"] | realised["methods"]):
                     issues.append(f"Attribute '{uml_class.name}.{attribute.name}' is missing.")
+            # Same rule as the P7 drift check: an enumeration value matches a
+            # member by name or by value, ignoring case (open -> Open = "open").
+            spellings = {s.casefold() for s in realised["attributes"] | realised["values"]}
             for value in uml_class.enum_values:
-                if value not in realised["attributes"]:
+                if value.casefold() not in spellings:
                     issues.append(f"Enumeration value '{uml_class.name}.{value}' is missing.")
             for method in uml_class.methods:
                 if method.name and method.name not in realised["methods"]:
@@ -290,3 +299,18 @@ class CodeGenerationAgent:
             f"Current files:\n{file_block}\n\n"
             "Return the full corrected file set."
         )
+
+
+def validate_against_design(code: GeneratedCode, design: UMLDiagrams | None) -> GeneratedCode:
+    """Run the P4 checks on code that did not come from P4.
+
+    Code read back from disk, edited by hand or repaired in P7 carries no
+    validation result. Without this it showed as "failed with 0 issues".
+    """
+    class_model = parse_class_model((design.class_diagram or "") if design else "")
+    issues = CodeGenerationAgent.validate(code.files, class_model)
+    return code.model_copy(update={
+        "class_model": class_model,
+        "validation_ok": not issues,
+        "validation_issues": issues,
+    })

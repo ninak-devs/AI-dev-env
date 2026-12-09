@@ -575,6 +575,8 @@ def _render_code(code) -> None:
     """Show generated source files, validation state and UML class model."""
     if code.validation_ok:
         st.success("Validation passed: paths, syntax and UML consistency OK.")
+    elif not code.validation_issues:
+        st.info("Not validated against the class diagram yet.")
     else:
         st.error(f"Validation found {len(code.validation_issues)} issue(s).")
         for issue in code.validation_issues:

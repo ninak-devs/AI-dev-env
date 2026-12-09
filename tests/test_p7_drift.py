@@ -279,3 +279,16 @@ def test_demo_scenario_manual_edit_detected_and_repaired_in_ui(tmp_path, monkeyp
     assert final.current_phase == P5_GEN
     assert final.pending_review.status == "AWAITING_REVIEW"
     assert "def markDone(" in read_code_from_disk(project)["app/models.py"]
+
+
+def test_p7_validates_code_that_did_not_come_from_p4():
+    """Code read from disk had no validation result and showed as failed."""
+    orch = Orchestrator(StubClient())
+    state = orch.start("d6", _p7_state(FILES))
+    assert state.code.validation_ok
+    assert state.code.validation_issues == []
+
+    broken = {**FILES, "app/models.py": MODELS.replace("class TaskList", "class Other")}
+    state = orch.resume("d6", {"action": "edit", "edited": GeneratedCode(files=broken).model_dump()})
+    assert not state.code.validation_ok
+    assert any("TaskList" in issue for issue in state.code.validation_issues)

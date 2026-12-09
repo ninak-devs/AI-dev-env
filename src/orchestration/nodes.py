@@ -24,7 +24,7 @@ from pydantic import BaseModel, Field
 from src.agents.p1_requirements.agent import RequirementsAgent
 from src.agents.p2_p3_design.agent import DesignAgent
 from src.agents.p2_p3_design.exporter import export_left_wing_artefacts, save_state
-from src.agents.p4_codegen.agent import CodeGenerationAgent
+from src.agents.p4_codegen.agent import CodeGenerationAgent, validate_against_design
 from src.agents.p4_codegen.exporter import (
     export_code_artefacts,
     export_deployment_artefacts,
@@ -509,6 +509,8 @@ class PhaseNodes:
             changed.append("code")
             notes = f"Code updated from the class diagram. {model_note}".strip()
 
+        # The code may come from disk or a repair: give it a current P4 check.
+        code = validate_against_design(code, design)
         report = recheck(design, code)
         message = format_report(report)
         if notes:
