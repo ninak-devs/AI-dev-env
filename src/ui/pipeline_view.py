@@ -193,7 +193,7 @@ def render_pipeline_tab(renderers: Dict[str, Callable[..., None]]) -> None:
 def _render_start_tab(orch: Orchestrator) -> None:
     thread = st.session_state.pl_thread_id
     if thread is None:
-        st.header("Start a pipeline run")
+        st.header("Start a project")
         _render_start(orch)
         return
     state = orch.get_state(thread)
@@ -268,13 +268,13 @@ def _render_phase_reports(state: ProjectState, label: str) -> None:
 # ---------------------------------------------------------------------------
 def _render_start(orch: Orchestrator) -> None:
     st.checkbox(
-        "Allow Docker execution (P5 test run, P6 verification)",
+        "Allow tests and startup checks in Docker",
         value=st.session_state.pl_docker_allowed,
         key="pl_docker_choice",
-        help="Off: both steps are skipped and marked as skipped.",
+        help="Requires Docker Desktop or a running Docker engine. Turn this off to review generated files without running them.",
     )
     st.checkbox(
-        "P6: also start the generated Dockerfile and compose file (docker compose)",
+        "Also check the generated Docker Compose setup",
         value=st.session_state.pl_compose_allowed,
         key="pl_compose_choice",
         disabled=not st.session_state.get("pl_docker_choice", True),
@@ -285,7 +285,8 @@ def _render_start(orch: Orchestrator) -> None:
     new_col, showcase_col = st.columns(2, gap="large")
 
     with new_col:
-        st.subheader("New project")
+        st.subheader("Build from an idea")
+        st.caption("Describe what users should be able to do. The first step drafts requirements for you to review.")
         name = st.text_input("Project name", value="ui_project", key="pl_project_name")
         prompt = st.text_area(
             "Describe the software you want to build",
@@ -304,32 +305,32 @@ def _render_start(orch: Orchestrator) -> None:
                 st.rerun()
 
     with showcase_col:
-        st.subheader("Loaded showcase")
+        st.subheader("Use an example project")
         req = st.session_state.get("req_doc")
         design = st.session_state.get("design")
         project = st.session_state.get("project_name")
         ready = req is not None and design is not None and bool(design.class_diagram)
         if ready:
-            st.caption(f"`{project}`: requirements and design are loaded. Start at P4.")
+            st.caption(f"Loaded: `{project}`")
         else:
-            st.caption("Load a showcase in the sidebar to start directly at P4.")
-        if st.button("Start from showcase at P4", disabled=not ready, key="pl_start_showcase"):
+            st.info("Select an example in the sidebar and click Load to enable these actions.")
+        st.caption("Generate fresh Python code from the saved design in a separate project.")
+        if st.button("Generate code from design", disabled=not ready, key="pl_start_showcase"):
+            thread = _new_thread()
             state = ProjectState(
-                project_name=project or "ui_project",
+                project_name=f"{project}_p4_{thread[:12]}",
                 current_phase=P4,
                 requirements=req.model_copy(deep=True, update={"is_approved": True}),
                 design=design.model_copy(deep=True, update={"is_approved": True}),
             )
-            thread = _new_thread()
-            _chat("user", f"Start from showcase `{state.project_name}` at P4.")
+            _chat("user", f"Start from showcase `{project}` at P4. Save as `{state.project_name}`.")
             _run(lambda: orch.start(thread, state), orch, thread, before=0)
             st.rerun()
 
         project_dir = _project_dir(orch, project)
         has_code = ready and project_dir is not None and (project_dir / "p4_code").is_dir()
         st.caption(
-            "Drift check: compares the class diagram with the exported code in "
-            "`p4_code/` (edit it in your IDE first for the demo)."
+            "Compare the saved class diagram with the code, then review differences or start a change request."
         )
         if st.button("Start drift check (P7)", disabled=not has_code, key="pl_start_p7"):
             state = _maintenance_state(project, req, design, project_dir)
@@ -443,6 +444,7 @@ def _render_controls(orch: Orchestrator, thread: str, state: ProjectState) -> No
 
     pending = state.pending_review
     phase = state.current_phase
+    st.subheader(f"Review · {PHASE_LABELS.get(phase, phase)}")
     if pending is not None and pending.review_prompt:
         st.info(pending.review_prompt)
 
@@ -467,6 +469,19 @@ def _render_controls(orch: Orchestrator, thread: str, state: ProjectState) -> No
                     st.warning("Answer at least one question.")
 
     failed = pending is not None and pending.status == "FAILED"
+    approve_label = {
+        P4: "Approve code & generate tests",
+        P5_GEN: (
+            "Approve tests & run in Docker" if orch.allow_docker
+            else "Approve tests & prepare deployment files"
+        ),
+        P5_RUN: "Accept test result & prepare deployment files",
+        P6: (
+            "Approve files & check startup in Docker" if orch.allow_docker
+            else "Approve files & check design drift"
+        ),
+        P6_VERIFY: "Accept deployment result & check design drift",
+    }.get(phase, "Approve & continue")
     # An alternative chosen in the design discussion lands in the feedback
     # field; the developer still has to press "Request change" to apply it.
     prefill = st.session_state.pop("pl_feedback_prefill", None)
@@ -485,11 +500,11 @@ def _render_controls(orch: Orchestrator, thread: str, state: ProjectState) -> No
             )
             if blocker else False
         )
-        c1, c2, c3 = st.columns(3)
-        approve = c1.form_submit_button("Approve & continue", type="primary", disabled=failed)
+        approve = st.form_submit_button(approve_label, type="primary", disabled=failed, width="stretch")
+        c1, c2 = st.columns(2)
         change_label = "Retry" if failed else ("Check drift again" if phase == P7 else "Request change")
-        change = c2.form_submit_button(change_label)
-        edit = c3.form_submit_button("Edit manually", disabled=failed)
+        change = c1.form_submit_button(change_label)
+        edit = c2.form_submit_button("Edit manually", disabled=failed)
         bugfix = (
             st.form_submit_button("Send failures to P4 (bugfix)")
             if phase == P5_RUN else False

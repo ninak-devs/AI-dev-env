@@ -125,10 +125,15 @@ def test_pipeline_view_runs_p1_to_end_without_docker(monkeypatch):
 
     # Each approval opens the tab of the next phase, where the buttons are.
     opened = []
-    for _ in range(7):  # P1, P2, P3, P4, P5 generation, P6, P7
+    approval_labels = [
+        "Approve & continue", "Approve & continue", "Approve & continue",
+        "Approve code & generate tests", "Approve tests & prepare deployment files",
+        "Approve files & check design drift", "Approve & continue",
+    ]
+    for label in approval_labels:
         if any("The design audit found" in w.value for w in page.warning):
             page.checkbox(key="pl_force").check()  # the stub design fails the P3 audit
-        _button(page, "Approve & continue").click().run()
+        _button(page, label).click().run()
         assert not page.exception
         opened.append(page.session_state["main_tabs"])
     assert opened == ["P2-P3 Design", "P2-P3 Design", "P4 Code", "P5 Tests",
@@ -183,20 +188,20 @@ def test_full_app_starts_showcase_at_p4_in_phase_tabs(monkeypatch):
         "P6 Deployment", "P7 Maintenance", "Traceability", "Standalone tools",
     ]
 
-    _button(page, "Start from showcase at P4").click().run()
+    _button(page, "Generate code from design").click().run()
     assert not page.exception
     state = orch.get_state(page.session_state.pl_thread_id)
     assert state.current_phase == "P4_CODE"
-    assert state.project_name == "01_small_task_tracker"
+    assert state.project_name.startswith("01_small_task_tracker_p4_")
     assert "Task" in stub.calls[0]["user"]
     assert page.session_state["main_tabs"] == "P4 Code"
-    assert any(b.label == "Approve & continue" for b in page.button)
+    assert any(b.label == "Approve code & generate tests" for b in page.button)
 
     # The design tab shows the loaded diagrams; the review stays in P4.
     page.session_state["main_tabs"] = "P2-P3 Design"
     page.run()
     assert not page.exception
-    assert not any(b.label == "Approve & continue" for b in page.button)
+    assert not any(b.label == "Approve code & generate tests" for b in page.button)
 
     # The original phase tools are still there, grouped in one tab.
     page.session_state["main_tabs"] = "Standalone tools"
@@ -205,6 +210,41 @@ def test_full_app_starts_showcase_at_p4_in_phase_tabs(monkeypatch):
     assert [t.label for t in page.tabs][-4:] == [
         "Requirements", "Design", "Refinement", "Code, Testing & Deployment",
     ]
+
+
+def test_approving_showcase_p4_saves_to_a_separate_project(monkeypatch, tmp_path):
+    from src.ui import app
+
+    showcase = "01_small_task_tracker"
+    original = tmp_path / showcase / "project_state.json"
+    original.parent.mkdir()
+    saved = b'{"version":"1.1.0","maintenance_records":[{"id":"CR-1"}]}'
+    original.write_bytes(saved)
+    stub = StubClient({
+        _GeneratedCodePayload: [{"files": dict(CODE)}],
+        _TestPayload: [{"test_files": {"tests/test_m.py": "def test_done():\n    assert True\n"}}],
+    })
+    orch = Orchestrator(stub, export_dir=tmp_path)
+    monkeypatch.setattr(pipeline_view, "get_orchestrator", lambda: orch)
+    monkeypatch.setattr(app, "SHOWCASE_DIR", tmp_path)
+    monkeypatch.setattr(
+        app, "load_showcase",
+        lambda name: (_requirements(False), UMLDiagrams(class_diagram=CLASS_DIAGRAM)),
+    )
+    page = AppTest.from_string("from src.ui.app import main\nmain()\n", default_timeout=60)
+    page.session_state["pending_load"] = showcase
+    page.run()
+    page.checkbox(key="pl_docker_choice").uncheck()
+    _button(page, "Generate code from design").click().run()
+    _button(page, "Approve code & generate tests").click().run()
+
+    assert not page.exception
+    state = orch.get_state(page.session_state.pl_thread_id)
+    assert original.read_bytes() == saved
+    assert state.project_name in app.list_showcases()
+    assert (tmp_path / state.project_name / "p2_design" / "design.json").is_file()
+    assert (tmp_path / state.project_name / "project_state.json").is_file()
+    assert (tmp_path / state.project_name / "p4_code" / "app" / "models.py").is_file()
 
 
 def test_loading_a_showcase_is_confirmed_in_the_sidebar():

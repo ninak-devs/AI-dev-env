@@ -391,13 +391,13 @@ def render_audit(audit) -> None:
 def render_sidebar(showcases) -> None:
     """Project picker, cache toggle, and where to go next."""
     st.sidebar.title("Project Workspace")
-    st.sidebar.caption("Requirements, design, code, tests, deployment and maintenance")
+    st.sidebar.caption("Build a project from an idea or try a prepared example.")
 
     st.sidebar.checkbox(
-        "Use LLM Cache (.llm_cache/)",
+        "Reuse saved AI responses",
         value=True,
         key="use_cache",
-        help="ON reuses cached responses and costs nothing. OFF makes live LLM calls.",
+        help="Reuses matching responses from the local cache. A cache miss makes a live model call and can incur costs.",
     )
 
     st.sidebar.markdown("---")
@@ -424,9 +424,8 @@ def render_sidebar(showcases) -> None:
 
     st.sidebar.markdown("---")
     st.sidebar.caption(
-        "After loading, open the **Start** tab: *Start from showcase at P4* runs code, "
-        "tests and deployment; *Start drift check (P7)* opens drift repair and maintenance. "
-        "Each phase has its own tab, which opens when the phase waits for your review."
+        "After loading an example, choose what to do with it in **Start**. "
+        "The app opens the relevant tab when your review is needed."
     )
 
 

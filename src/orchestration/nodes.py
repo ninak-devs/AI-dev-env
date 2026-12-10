@@ -814,6 +814,9 @@ class PhaseNodes:
         if phase == P3 and state.design is not None:
             export_left_wing_artefacts(base, state.requirements, state.design)
         elif phase == P4:
+            # A run started from an approved showcase skips the P3 export.
+            if state.design is not None and not (base / "p1_requirements" / "requirements.json").is_file():
+                export_left_wing_artefacts(base, state.requirements, state.design)
             export_code_artefacts(base, state.code)
         elif phase == P5_GEN:
             # Without Docker the run step is skipped; the suite must still reach disk.

@@ -261,11 +261,16 @@ change, so the live demo can replay that change from red to green (see
 
 Open <http://localhost:8501>.
 
-**Sidebar:** *Use LLM Cache* (default ON: reuses `.llm_cache/`, costs nothing)
-and *Load a showcase* (pulls a project from `showcases/`).
+On Windows PowerShell, run `.\.venv\Scripts\python.exe -m streamlit run src/ui/app.py`
+from the repository root.
 
-**Tab "Start":** a new project from a one-line description (P1), a loaded
-showcase at P4, or a drift check at P7. Docker execution can be switched off
+**Sidebar:** *Reuse saved AI responses* reuses matching responses from
+`.llm_cache/`. A cache miss can incur model costs. *Load a showcase* opens
+an example from `showcases/`.
+
+**Tab "Start":** build from a description, select *Generate code from design*
+to start a separate project from a loaded example, or start a drift check.
+Docker execution can be switched off
 here; a second box adds the [compose check](#p6-the-compose-check) to P6.
 Once a run is going, the tab shows the progress (P1 to P7, with approved /
 failed / skipped) and the whole chat with the agents.
@@ -275,7 +280,8 @@ failed / skipped) and the whole chat with the agents.
 the next phase opens by itself. Each phase tab has two columns:
 
 - *Left:* while the phase waits for your review, the chat, the feedback field
-  and the buttons **Approve & continue**, **Request change**, **Edit manually**
+  and an approval button that names the next action for code, tests or
+  deployment. You can also **Request change** or **Edit manually**
   (plus *Send failures to P4* after a test run, the P7 repair buttons and the
   *Maintenance* form). Otherwise the agents' reports for this phase.
 - *Right:* the phase's artefacts (requirements; diagrams with the audit and
