@@ -9,6 +9,7 @@ from html import escape
 from pathlib import Path
 
 import streamlit as st
+from src.ui.status_widget import hide_status_widget  # first: hides the running figure
 from src.ui.components.diagram import TAB_OPEN_KEY, show_mermaid
 
 from src.agents.p1_requirements.agent import RequirementsAgent
@@ -918,19 +919,9 @@ def _p4_p6_tab() -> None:
             st.error(f"Export failed: {exc}")
 
 
-# Streamlit's status widget animates the running person (and its exercise
-# variants) in the top-right. There is no configuration option for that icon,
-# so hide the widget; the `st.spinner` calls still report progress in place.
-_HIDE_STATUS_WIDGET = """
-<style>
-    [data-testid="stStatusWidget"] {display: none;}
-</style>
-"""
-
-
 def main() -> None:
     st.set_page_config(page_title="AI SE Environment", layout="wide")
-    st.markdown(_HIDE_STATUS_WIDGET, unsafe_allow_html=True)
+    hide_status_widget()  # every rerun; the spinners still report progress
     _init_state()
     _apply_pending_load()  # before the sidebar, which confirms the load
     render_sidebar(list_showcases())
