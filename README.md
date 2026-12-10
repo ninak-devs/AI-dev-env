@@ -169,6 +169,9 @@ flowchart LR
   (corrective, preventive, adaptive, additive, perfective, emergency; the SemVer
   bump is at least what the public API diff demands) and *Align design*
   (requirements and all seven diagrams refined, class diagram aligned to the code).
+  After *Align design* the pipeline returns to P6: the deployment is generated
+  again for the changed code, reviewed, verified in the container, and the
+  drift check runs once more.
 - The system **never commits**. It writes `CHANGELOG.md`, a protocol
   `p7_maintenance/changes/CR-n.md` and a commit message; the developer commits
   design, code and tests together.
@@ -320,7 +323,7 @@ relations look alike and stereotypes are hidden, so Mermaid stays the default.
 .venv/bin/python scripts/run_pipeline_showcase.py 01_small_task_tracker --strict-p6-review
 ```
 
-The runs of showcases 2 and 3, with every review decision and feedback text
+The runs of showcases 1 (P7), 2 and 3, with every review decision and feedback text
 given at the gates, are in [`scripts/showcase_runs/`](scripts/showcase_runs/README.md).
 
 ### Run a generated deployment
@@ -361,8 +364,8 @@ with a cached base image.
 All four showcases pass it. A Sea Battle Dockerfile whose `CMD` starts a
 module that does not exist passes the locked-down check (which uses `run.sh`)
 and fails the compose check (`container ... is unhealthy`). After a change
-request (P7) the pipeline returns to the P6 verification, so with the box on
-the generated deployment is started again with the changed code.
+request (P7) the pipeline returns to P6, which generates the deployment again
+for the changed code; with the box on, that new deployment is then started.
 
 The left-wing CLI is still available:
 `python -m src.cli_left_wing --project showcases/my_project`
@@ -484,7 +487,7 @@ docker/sandbox/                 # image for P5 test runs
 scripts/
   run_pipeline_showcase.py      # run a showcase through the graph from P4
   run_showcase.py, run_showcase_from_file.py, inspect_design.py   # left-wing helpers
-  showcase_runs/                # drivers and review decisions for showcases 2 and 3
+  showcase_runs/                # drivers and review decisions for showcases 1 (P7), 2 and 3
 showcases/
   01_small_task_tracker/        # P1-P7
   02_medium_booking/            # P1-P7, maintenance CR-1 (2.0.0)

@@ -14,7 +14,7 @@ import pytest
 from streamlit.testing.v1 import AppTest
 
 from src.agents.p5_testing.sandbox import RunOutcome
-from src.agents.p6_deployment.agent import DeploymentAgent
+from src.agents.p6_deployment.agent import DeploymentAgent, _DeploymentPayload
 from src.agents.p7_maintenance.maintenance import (
     MaintenanceWorkflow,
     _ClassifyPayload,
@@ -37,7 +37,7 @@ from src.core.state import (
     UMLDiagrams,
 )
 from src.orchestration.graph import Orchestrator
-from src.orchestration.nodes import M1, M2, M3, M4, M5, P6_VERIFY, P7
+from src.orchestration.nodes import M1, M2, M3, M4, M5, P6, P6_VERIFY, P7
 from src.ui import pipeline_view
 
 CLASS_DIAGRAM = """classDiagram
@@ -146,6 +146,13 @@ def _cycle_payloads(classify=None):
                                      rationale="Fixes a defect without API change."),
         refined_req,
         UMLDiagrams(class_diagram=CLASS_DIAGRAM),
+        _DeploymentPayload(
+            dockerfile="FROM python:3.12-slim\nWORKDIR /app\nCOPY . /app\nUSER 10001\n"
+                       'CMD ["python", "-m", "app"]\n',
+            docker_compose="services:\n  app:\n    build: .\n",
+            run_script="#!/bin/sh\nexec python -m app\n",
+            healthcheck_script="#!/bin/sh\npython -c 'import app'\n",
+            env_template="# The app reads no environment variables.\n"),
     ]
 
 
@@ -214,9 +221,16 @@ def test_corrective_bug_full_cycle(tmp_path, verified):
     assert "1.0.0 -> 1.0.1" in record.commit_message
     assert any("case-insensitive" in c for c in state.requirements.system_requirements[0].acceptance_criteria)
 
-    # Approve: version applied, container verified again, drift check, done.
+    assert "deployment (regenerated in P6)" in record.commit_message
+
+    # Approve: version applied, deployment regenerated for the changed code,
+    # container verified again, drift check, done.
     state = orch.resume("m1", {"action": "approve"})
     assert state.version == "1.0.1"
+    assert state.current_phase == P6
+    assert stub.calls[-1]["model"] is _DeploymentPayload
+    assert "app/models.py" in stub.calls[-1]["user"]
+    state = orch.resume("m1", {"action": "approve"})
     assert state.current_phase == P6_VERIFY
     state = orch.resume("m1", {"action": "approve"})
     assert state.current_phase == P7

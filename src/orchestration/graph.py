@@ -137,8 +137,9 @@ def _next_phase(state: OrchestrationState, allow_docker: bool) -> str:
         M2: M3,
         M3: M4,
         M4: M5,
-        # Tests already ran green in M3; verify the container, then drift check.
-        M5: P6_VERIFY if allow_docker else P7,
+        # Tests already ran green in M3. The changed code needs a fresh
+        # deployment: regenerate it (P6), verify it, then the drift check.
+        M5: P6,
     }
     return following[phase]
 

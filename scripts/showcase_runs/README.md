@@ -1,7 +1,7 @@
-# Showcase runs 2 and 3 (Person 3)
+# Showcase runs 1, 2 and 3 (Person 3)
 
-Drivers used on 2026-12-04 to run showcases 2 and 3 through the LangGraph
-orchestrator. They replay the developer's review decisions in order, so every
+Drivers used from 2026-12-04 to run showcases 2 and 3 (P1 to P7) and
+showcase 1 (P7) through the LangGraph orchestrator. They replay the developer's review decisions in order, so every
 piece of feedback given at a review gate is recorded here verbatim. LLM calls
 are cached in `.llm_cache/`; scratch output goes to `debug/` (gitignored).
 

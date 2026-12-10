@@ -709,7 +709,7 @@ class PhaseNodes:
             aligned.append(f"class diagram (aligned to code: {', '.join(fixed)})")
             design = DesignAgent.recheck_after_change(
                 design, "the class diagram was aligned to the code")
-        aligned += ["code", "tests", "CHANGELOG.md"]
+        aligned += ["code", "tests", "CHANGELOG.md", "deployment (regenerated in P6)"]
         record = record.model_copy(update={"aligned_artefacts": aligned, "status": "closed"})
         record = record.model_copy(update={
             "changelog_entry": changelog_entry(record),
@@ -725,7 +725,7 @@ class PhaseNodes:
         )
         result = self.report(state, M5, changed=["requirements", "design", "maintenance"],
                              message=message,
-                             prompt="Approve to close the change request and export all artefacts.")
+                             prompt="Approve to close the change request; P6 then regenerates the deployment for the changed code.")
         return self._finish(state, result, requirements=req, design=design,
                             drift_report=report, drift_detected=report.has_drift,
                             maintenance_records=self._store(state, record))
