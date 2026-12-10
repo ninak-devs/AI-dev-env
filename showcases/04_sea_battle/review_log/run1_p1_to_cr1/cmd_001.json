@@ -1,6 +1,0 @@
-{"action": "refine", "answers": {
- "Q1": "No timeout. A game stays open until it is won or one of the players resigns; add a resign action that ends the game and makes the other player the winner.",
- "Q2": "Keep all games; no automatic deletion is needed for this version.",
- "Q3": "Yes. Every action on a game runs in one SQLite transaction; exactly one of two concurrent shots is accepted and the other gets a 409 'not your turn' with the game unchanged.",
- "Q4": "The page polls every 2 seconds, so the opponent sees a shot within about 3 seconds.",
- "Q5": "Localhost or a trusted local network over plain HTTP only. No TLS. Tokens must still never be shown to the other player or written to logs."}}

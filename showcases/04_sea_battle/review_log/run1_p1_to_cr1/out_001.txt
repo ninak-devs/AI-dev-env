@@ -1,5 +1,0 @@
-STEP 1  phase=P1_REQUIREMENTS  status=AWAITING_REVIEW  (74s)  finished=False  version=1.0.0
---- agent message ---
-8 user requirements, 21 system requirements, 8 NFRs. Open clarifying questions: 0.
---- prompt ---
-Approve the requirements or request changes.

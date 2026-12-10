@@ -123,8 +123,9 @@ def test_no_diagrams_no_warnings():
     assert "Sequence and state machine" not in format_report(report)
 
 
-def _sea_battle():
-    state = json.loads((ROOT / "showcases/04_sea_battle/project_state.json").read_text(encoding="utf-8"))
+def _task_tracker():
+    state = json.loads((ROOT / "showcases/01_small_task_tracker/project_state.json")
+                       .read_text(encoding="utf-8"))
     return UMLDiagrams(**state["design"]), GeneratedCode(**state["code"])
 
 
@@ -138,10 +139,10 @@ def test_the_showcases_have_no_sequence_call_warnings():
 def test_stale_sequence_diagram_after_a_rename_in_the_code():
     """A method renamed in the code: the class diagram is repaired, the
     sequence diagram still calls the old name and is flagged."""
-    design, code = _sea_battle()
+    design, code = _task_tracker()
     files = dict(code.files)
-    files["app/service.py"] = files["app/service.py"].replace("def join_game(", "def enter_game(")
-    files["app/cli.py"] = files["app/cli.py"].replace(".join_game(", ".enter_game(")
+    files["app/service.py"] = files["app/service.py"].replace("def createTask(", "def addTask(")
+    files["app/cli.py"] = files["app/cli.py"].replace(".createTask(", ".addTask(")
     code = code.model_copy(update={"files": files})
 
     before = recheck(design, code)
@@ -152,7 +153,7 @@ def test_stale_sequence_diagram_after_a_rename_in_the_code():
     after = recheck(design, code)
     assert not after.has_drift
     calls = _by_kind(after.diagram_items, "sequence_call")
-    assert ("GameService", "joinGame") in calls
+    assert ("TaskService", "createTask") in calls
 
 
 def test_drift_view_shows_the_warnings():

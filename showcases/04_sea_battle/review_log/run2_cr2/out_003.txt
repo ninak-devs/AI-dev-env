@@ -1,7 +1,0 @@
-STEP 3  phase=P7_FIX  status=AWAITING_REVIEW  (21s)  finished=False  version=1.1.0
---- agent message ---
-Updated renderOwnGrid in the static page to iterate each ship's cells and add the 'sunk' class when the ship's status is 'sunk', so all cells of a sunk own ship display as sunk.
-Changed: app/static_page.py
-GREEN: all 5 test files pass, coverage 92%, self-healing attempts 0.
---- prompt ---
-Review the diff. Approve to classify and version the change.

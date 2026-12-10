@@ -104,22 +104,6 @@ MUTATIONS: List[Mutation] = [
             "            if not self.ruleEngine.evaluate(rule, measurement):\n"
         ),
     ),
-    Mutation(
-        showcase="04_sea_battle",
-        bug_id="BUG-1",
-        requirement="REQ-4.2 No peeking or shooting out of turn",
-        description=(
-            "The turn check in `Game.fire` is removed, so a player can fire "
-            "again before the opponent has had a turn."
-        ),
-        file="app/models.py",
-        find=(
-            "        player = self.playerById(playerId)\n"
-            "        if self.currentTurnPlayerNumber != player.playerNumber:\n"
-            "            raise ConflictError(\"not your turn\")\n"
-        ),
-        replace="        player = self.playerById(playerId)\n",
-    ),
 ]
 
 

@@ -1,7 +1,0 @@
-STEP 4  phase=P7_CLASSIFY  status=AWAITING_REVIEW  (2s)  finished=False  version=1.1.0
---- agent message ---
-Category: corrective. SemVer: patch (1.1.0 -> 1.1.1).
-The change fixes a defect in own-grid rendering so all cells of a sunk ship are marked sunk, restoring REQ-8.2/NFR-10 behavior without altering the public API. Since it is a backwards-compatible bug fix with no new functionality or breaking changes, a patch bump is appropriate.
-Public API changes: none
---- prompt ---
-Approve the classification, or edit category/bump manually.

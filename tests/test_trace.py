@@ -115,7 +115,6 @@ def test_code_symbols_skip_unparsable_files():
 @pytest.mark.parametrize("showcase, requirement, element, test_name", [
     ("01_small_task_tracker", "REQ-1.4", "Task.reopen", "test_reopen_clears_completed_at"),
     ("02_medium_booking", "REQ-3.2", "Booking", "test_double_booking_sequential_conflict"),
-    ("04_sea_battle", "REQ-3.3", "Game.fire", "test_duplicate_shot_rejected_and_turn_unchanged"),
 ])
 def test_showcase_traces(showcase, requirement, element, test_name):
     path = Path(__file__).resolve().parents[1] / "showcases" / showcase / "project_state.json"
@@ -133,8 +132,8 @@ import streamlit as st
 from src.ui.app import load_showcase
 from src.ui import trace_view
 if "req_doc" not in st.session_state:
-    st.session_state.req_doc, st.session_state.design = load_showcase("04_sea_battle")
-    st.session_state.project_name = "04_sea_battle"
+    st.session_state.req_doc, st.session_state.design = load_showcase("01_small_task_tracker")
+    st.session_state.project_name = "01_small_task_tracker"
 trace_view.render_trace_tab()
 """
 
@@ -145,13 +144,13 @@ def test_trace_tab_for_a_loaded_showcase():
     root = Path(__file__).resolve().parents[1]
     page = AppTest.from_string(_UI_SCRIPT.format(root=root), default_timeout=30).run()
     assert not page.exception
-    page.selectbox(key="trace_req").set_value("REQ-3.3").run()
+    page.selectbox(key="trace_req").set_value("REQ-1.4").run()
     assert not page.exception
     text = " ".join(e.value for e in page.markdown) + " ".join(str(c.value) for c in page.code)
-    assert "Game.fire" in text  # named element and its code
-    assert "test_duplicate_shot_rejected_and_turn_unchanged" in text
-    assert any("Game.fire" in e.label and "app/models.py" in e.label for e in page.expander)
+    assert "Task.reopen" in text  # named element and its code
+    assert "test_reopen_clears_completed_at" in text
+    assert any("Task.reopen" in e.label and "app/models.py" in e.label for e in page.expander)
 
-    page.selectbox(key="trace_symbol").set_value("Game.resign").run()
+    page.selectbox(key="trace_symbol").set_value("Task.reopen").run()
     assert not page.exception
-    assert any("REQ-5.1" in e.value for e in page.markdown)
+    assert any("REQ-5.2" in e.value for e in page.markdown)

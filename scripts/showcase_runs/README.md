@@ -18,10 +18,6 @@ Usage: `python scripts/showcase_runs/<script>.py "$PWD" [stage]` from the repo r
 | `s3_p7.py` | Showcase 3, P7: drift repair, bug report (startup race), step 2 feedback |
 | `s1_p7.py` | Showcase 1, P7 (2026-12-05): drift repair, change request "overdue warning" verbatim from `docs/demo_p7.md` (additive, 1.0.0 to 1.1.0) |
 | `race_stress.py` | Stress test that reproduces the startup race outside the pipeline |
-| `s4_run.py` | Showcase 4 (2026-12-09), P1 to P7 and CR-1, one decision at a time: reads `cmd_NNN.json`, writes `out_NNN.txt` (`python s4_run.py <dir>`, `<dir>` holds `prompt.txt`). The decisions are in `showcases/04_sea_battle/review_log/` |
-| `s4_p7.py` | Showcase 4, CR-2: starts at P7 from an exported `project_state.json` (`python s4_p7.py <dir> <project folder>`) |
-| `s4_play_api.py` | Showcase 4: two scripted players play a full game against the running compose deployment (27 checks, includes a mid-game restart); argument: the bundle folder |
-| `s4_play_browser.py` | Showcase 4: the same in two Chrome windows via Playwright (not in `requirements.txt`; arguments: Playwright's install folder, a screenshot folder) |
 
 Notes:
 

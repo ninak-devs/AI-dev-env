@@ -212,10 +212,10 @@ def test_loading_a_showcase_is_confirmed_in_the_sidebar():
     page.run()
     assert not page.sidebar.success
 
-    page.session_state["pending_load"] = "04_sea_battle"
+    page.session_state["pending_load"] = "03_large_alerting"
     page.run()
     assert not page.exception
     confirmed = [s.value for s in page.sidebar.success]
     assert len(confirmed) == 1
-    assert confirmed[0].startswith("Loaded **04_sea_battle**:")
+    assert confirmed[0].startswith("Loaded **03_large_alerting**:")
     assert "7 diagrams, code on disk" in confirmed[0]

@@ -29,27 +29,14 @@ disciplined maintenance, with a human review gate after every phase.
 
 All showcases have been run end to end (P1 to P7) with DeepSeek and Docker,
 each from the first description to a tested, verified container plus at least
-one maintenance change. The first three are the required small, medium and
-larger projects; the fourth is an extra, made with the final version of the
-environment and play-tested in the browser:
+one maintenance change. They are the required small, medium and larger
+projects:
 
 | Showcase | Scope | Tests | Maintenance change | Limit found |
 | :--- | :--- | :--- | :--- | :--- |
 | `01_small_task_tracker` | CLI + SQLite | 66 tests, 90 % coverage | overdue warning, additive, 1.0.0 to 1.1.0 | first P6 repair weakened the smoke checks |
 | `02_medium_booking` | web API + HTML page + SQLite, standard library only | 73 tests, 92 % coverage | 2 h cancellation notice, additive, 1.0.0 to 2.0.0 (breaking) | a bugfix regenerates all code; a class the tests import vanished |
 | `03_large_alerting` | collector, evaluator, web server, SQLite event queue, frontend | 56 tests, 83 % coverage | startup race "database is locked", corrective, 1.0.0 to 1.0.1 | 32k token cap; the race was reproduced only with a developer hint |
-| `04_sea_battle` (extra) | two-player browser game: JSON API, polling HTML page, per-player tokens, SQLite transactions | 34 tests, 92 % coverage | CR-1 shot feedback, additive, 1.0.0 to 1.1.0; CR-2 sunk ship on own grid, corrective, 1.1.0 to 1.1.1 | P5 answer cut off once (too long); M2 checks the page's JavaScript only as text, so the CR-1 tests missed a display bug that browser play-testing found |
-
-Showcase 4 (Sea Battle) started from one paragraph (`review_log/prompt.txt`).
-`review_log/` holds every review decision (`cmd_NNN.json`) and the agent's
-report after it (`out_NNN.txt`): P1 questions answered plus one refinement,
-one P3 refinement (12 audit issues down to 2), a P5 retry after the answer was
-cut off, and the drift repair. The deployed game was then played over the API
-and in two Chrome windows (`scripts/showcase_runs/s4_play_*.py`). Play-testing
-led to CR-1; the browser test then showed that the loser's own grid marked only
-the last cell of a sunk ship, which CR-2 fixed as a patch. The change request
-test files are named `test_cr1_cr1_*` and `test_cr2_cr2_*` because of a naming
-bug that was fixed afterwards.
 
 Showcase 2 uses only the standard library instead of FastAPI because the P5
 sandbox and the P6 verifier run without network and install no packages. The
@@ -361,7 +348,7 @@ afterwards. A failure blocks the approval. The check needs network for the
 base image and `pip install`, and takes about 20 seconds per showcase
 with a cached base image.
 
-All four showcases pass it. A Sea Battle Dockerfile whose `CMD` starts a
+All three showcases pass it. A Dockerfile whose `CMD` starts a
 module that does not exist passes the locked-down check (which uses `run.sh`)
 and fails the compose check (`container ... is unhealthy`). After a change
 request (P7) the pipeline returns to P6, which generates the deployment again
@@ -400,7 +387,7 @@ machine first** (`.llm_cache/` is gitignored). Approvals write into
 Offline, no API key, no network, no Docker:
 
 ```bash
-.venv/bin/python -m pytest -q          # 250 tests, 1 opt-in Docker test skipped
+.venv/bin/python -m pytest -q          # 245 tests, 1 opt-in Docker test skipped
 ```
 
 Live Docker fixture of Person 2 (no LLM):
@@ -448,7 +435,6 @@ No LLM is involved, so the run is free and reproducible (needs Docker):
 | `01_small_task_tracker` | `markDone()` leaves the task open | REQ-1.4 | 6 failed, 60 passed | 66 passed |
 | `02_medium_booking` | `UNIQUE (room_id, slot_start)` dropped | REQ-3.2 | 5 failed, 68 passed | 73 passed |
 | `03_large_alerting` | `Armed` guard removed, rule re-fires | REQ-2.3 | 3 failed, 53 passed | 56 passed |
-| `04_sea_battle` | turn check removed, a player fires twice in a row | REQ-4.2 | 3 failed, 31 passed | 34 passed |
 
 The evidence, including the diff and the names of the failing tests, is in
 `showcases/<name>/p5_tests/injected_bug.md` (and `.json`).
@@ -492,7 +478,6 @@ showcases/
   01_small_task_tracker/        # P1-P7
   02_medium_booking/            # P1-P7, maintenance CR-1 (2.0.0)
   03_large_alerting/            # P1-P7, maintenance CR-1 (1.0.1)
-  04_sea_battle/                # extra: P1-P7, CR-1 (1.1.0) and CR-2 (1.1.1), review_log/
 tests/                          # offline suite and opt-in Docker smoke test
 docs/                           # course brief, plan, per-person notes, AI log, demo
 ```
