@@ -111,8 +111,30 @@ def test_phase_tab_shows_what_changed_after_feedback(monkeypatch):
     assert page.session_state["main_tabs"] == "P4 Code"
     assert any("1 part(s) changed" in m.value for m in page.markdown)
     assert any("+# due date" in c.value for c in page.code)
-    assert page.selectbox(key="pl_changes_P4 Code_code_version").value.startswith("v1")
+    assert page.selectbox(key="pl_changes_P4 Code_code_version_2").value.startswith("v1")
 
     orch.resume("d2", APPROVE)  # the approved code stays the same version
     page.run()
     assert any("1 part(s) changed" in m.value for m in page.markdown)
+
+
+def test_a_new_version_resets_the_comparison_to_the_previous_one(monkeypatch):
+    v2 = dict(CODE_FILES, **{"app/models.py": CODE_FILES["app/models.py"] + "\n# v2\n"})
+    v3 = dict(v2, **{"app/models.py": v2["app/models.py"] + "# v3\n"})
+    stub = StubClient({_GeneratedCodePayload: [{"files": dict(CODE_FILES)}, {"files": v2}, {"files": v3}]})
+    orch = Orchestrator(stub)
+    monkeypatch.setattr(pipeline_view, "get_orchestrator", lambda: orch)
+    orch.start("d3", _approved_state(P4))
+    orch.resume("d3", {"action": "refine", "feedback": "v2"})
+    page = AppTest.from_string(_SCRIPT, default_timeout=30)
+    page.session_state["pl_thread_id"] = "d3"
+    page.session_state["pl_chat"] = []
+    page.session_state["main_tabs"] = "P4 Code"
+    page.run()
+    page.selectbox(key="pl_changes_P4 Code_code_version_2").set_value("v1 · P4 Code, for review").run()
+    orch.resume("d3", {"action": "refine", "feedback": "v3"})
+    page.run()
+    # Three versions now: the comparison starts at v2, the one before the current.
+    assert page.selectbox(key="pl_changes_P4 Code_code_version_3").value.startswith("v2")
+    assert any("+# v3" in c.value for c in page.code)
+    assert not any("+# v2" in c.value for c in page.code)

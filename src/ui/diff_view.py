@@ -148,7 +148,9 @@ def render_changes(history: Sequence[ProjectState], fields: Sequence[str], key: 
             return
         if len(available) > 1:
             names = [FIELD_LABELS[f] for f, _ in available]
-            chosen = st.radio("Artefact", names, horizontal=True, key=f"{key}_field")
+            # The key names the options: a new artefact gets a fresh widget.
+            chosen = st.radio("Artefact", names, horizontal=True,
+                              key=f"{key}_field_{'_'.join(names)}")
             field, found = available[names.index(chosen)]
         else:
             field, found = available[0]
@@ -156,7 +158,8 @@ def render_changes(history: Sequence[ProjectState], fields: Sequence[str], key: 
         old_label = st.selectbox(
             f"Compare the current {FIELD_LABELS[field].lower()} ({found[-1][0]}) with",
             list(reversed(labels)),
-            key=f"{key}_{field}_version",
+            # A new version resets the choice to the version right before it.
+            key=f"{key}_{field}_version_{len(found)}",
         )
         old = found[labels.index(old_label)][1]
         changes = diff_texts(old, found[-1][1])
