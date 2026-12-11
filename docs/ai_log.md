@@ -296,3 +296,20 @@ einer mit "database is locked" ab (Schema anlegen, WAL-Modus setzen).
 Lehre: DeepSeek versteht und behebt die Race Condition, kann sie aber nicht allein zuverlässig
 reproduzieren. Ein Test für Nebenläufigkeit braucht Wissen über Timing, das erst Experimente
 liefern. Der Ablauf "erst rot, dann Fix" hat zweimal einen wertlosen Test aufgehalten.
+
+### 2026-12-11 | UI-Test Showcase 1, P5 Self-Healing | System | DeepSeek V4.1 Flash
+Manueller UI-Test auf main ("Generate code from design" für Showcase 1, Docker an).
+- P5 Testgenerierung, Versuch 1: leere Antwort, `finish_reason=length`. Das Reasoning hat alle
+  32k Tokens verbraucht. Retry ohne Änderung erzeugte 12 Testdateien.
+- Testlauf: 1 Test rot (`test_migration_adds_due_date`). Self-Healing sollte laut Prompt den
+  vollständigen Satz Quelldateien zurückgeben. DeepSeek lieferte nur die geänderte Datei.
+- Folge: Der Agent ersetzte alle Dateien durch diese eine, die UML-Prüfung meldete 6 von 7
+  Klassen als fehlend ("repair rejected"), und die Reparatur wurde verworfen. Im UI wirkte das,
+  als sei der Code kaputt.
+- Korrektur (Claude Code, mit Zustimmung der Entwicklerin): `_heal` führt die zurückgegebenen
+  Dateien mit den bestehenden zusammen. Neuer Regressionstest
+  `test_partial_healing_keeps_untouched_files_and_passes_uml_check`, ohne den Fix rot.
+- Showcase 3 über "Generate code from design": P4 zweimal abgeschnittenes JSON bei 32k Tokens
+  (63 000 Zeichen). Bekannte Grenze, im Skript lief es mit `max_tokens=96000`.
+Lehre: DeepSeek hält Formatvorgaben wie "gib alle Dateien zurück" nicht zuverlässig ein. Der
+Code muss Teilantworten abfangen, statt dem Prompt zu vertrauen.

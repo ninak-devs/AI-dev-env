@@ -158,6 +158,56 @@ def test_self_healing_fixes_code_and_reruns_until_green():
     assert stub.calls[1]["model"] is _HealingPayload
 
 
+# -- 3b. A partial repair keeps the files the model left out ----------------
+def test_partial_healing_keeps_untouched_files_and_passes_uml_check():
+    """The model returns only the changed file (seen live with DeepSeek).
+
+    The other files must stay, and the UML check must not reject the repair
+    for classes that live in those files.
+    """
+    from src.agents.p4_codegen.uml_parser import parse_class_model
+
+    code = GeneratedCode(
+        files={
+            "app/__init__.py": "",
+            "app/models.py": "class Task:\n    pass\n",
+            "app/calc.py": "class Calc:\n    def add(self, a, b):\n        return a - b\n",
+        },
+        class_model=parse_class_model(
+            "classDiagram\n    class Task\n    class Calc {\n        +add(a, b) int\n    }\n"
+        ),
+    )
+    stub = StubClient(
+        [
+            {"test_files": dict(_TEST_FILES)},
+            {
+                "files": {
+                    "app/calc.py": "class Calc:\n    def add(self, a, b):\n        return a + b\n"
+                },
+                "test_files": {},
+                "reason": "fix add()",
+            },
+        ]
+    )
+    sandbox = FakeSandbox(
+        [
+            RunOutcome(executed=True, passed=False, returncode=1,
+                       failures=["FAILED tests/test_app.py::test_add"]),
+            RunOutcome(executed=True, passed=True, returncode=0, coverage_percent=80.0),
+        ]
+    )
+
+    result = P5Agent(llm_client=stub, sandbox=sandbox).generate_and_test(
+        _req(), code, allow_execution=True
+    )
+
+    assert result.passed is True
+    assert not any("rejected" in entry for entry in result.healing_log)
+    assert set(code.files) == {"app/__init__.py", "app/models.py", "app/calc.py"}
+    assert "return a + b" in code.files["app/calc.py"]
+    assert set(sandbox.runs[1]["code"]) == set(code.files)
+
+
 # -- 4. Healing stops when the model declines ------------------------------
 def test_healing_stops_when_model_declines_to_change_code():
     stub = StubClient(

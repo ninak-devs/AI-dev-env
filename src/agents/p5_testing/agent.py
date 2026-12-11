@@ -223,7 +223,7 @@ class TestingAgent:
         """Ask the model to heal the *code* for the frozen test suite.
 
         Returns ``(healed_code_files, reason)`` or ``None`` when the model
-        declines. Any test content the model returns is ignored, and healed
+        declines. Files the model leaves out are kept unchanged. Any test content the model returns is ignored, and healed
         files that collide with the protected test suite are dropped.
         """
         source_block = "\n\n".join(f"### {p}\n{c}" for p, c in code_files.items())
@@ -257,7 +257,11 @@ class TestingAgent:
         }
         if not healed:
             return None
-        return healed, payload.reason
+        # The prompt asks for the full source set, but models often return only
+        # the files they changed. Keep the untouched files, otherwise the
+        # repair would be checked (and rejected) as if every other class were
+        # missing.
+        return {**code_files, **healed}, payload.reason
 
     @staticmethod
     def _sanitise(
