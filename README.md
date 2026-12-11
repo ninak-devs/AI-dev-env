@@ -393,7 +393,7 @@ machine first** (`.llm_cache/` is gitignored). Approvals write into
 Offline, no API key, no network, no Docker:
 
 ```bash
-.venv/bin/python -m pytest -q          # 245 tests, 1 opt-in Docker test skipped
+.venv/bin/python -m pytest -q          # 247 tests, 1 opt-in Docker test skipped
 ```
 
 Live Docker fixture of Person 2 (no LLM):
