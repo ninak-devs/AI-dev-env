@@ -687,7 +687,7 @@ def _render_code(code) -> None:
 
     st.markdown("### Generated files")
     for path in sorted(code.files):
-        with st.expander(path):
+        with st.expander(f"`{path}`"):  # as code: Markdown would bold __init__
             st.code(code.files[path] or "", language="python" if path.endswith(".py") else "text")
 
 
@@ -709,7 +709,7 @@ def _render_tests(tests) -> None:
 
     st.markdown("### Test files")
     for path in sorted(tests.test_files):
-        with st.expander(path):
+        with st.expander(f"`{path}`"):
             st.code(tests.test_files[path] or "", language="python")
 
     if tests.stdout or tests.stderr:

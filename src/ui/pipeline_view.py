@@ -190,6 +190,14 @@ def render_pipeline_tab(renderers: Dict[str, Callable[..., None]]) -> None:
     render_pipeline_tabs(renderers)
 
 
+_NOT_WAITING_HINT = (
+    "This run is not waiting for your review, so there is nothing to approve here. "
+    "The last step was probably interrupted, for example by a click while the agents "
+    "were working. Press **Start a new pipeline run** below, then start again in the "
+    "**Start** tab: describe your idea or load an example in the sidebar."
+)
+
+
 def _render_start_tab(orch: Orchestrator) -> None:
     thread = st.session_state.pl_thread_id
     if thread is None:
@@ -206,7 +214,9 @@ def _render_start_tab(orch: Orchestrator) -> None:
             st.success("Pipeline finished. Artefacts were exported on every approval.")
         elif orch.is_waiting(thread):
             st.info(f"Waiting for your review in the **{tab_of_phase(state.current_phase)}** tab.")
-        _reset_button()
+        else:
+            st.warning(_NOT_WAITING_HINT)
+        _reset_button(primary=not finished and not orch.is_waiting(thread))
     with right:
         st.subheader("Chat with the agents")
         _render_chat(height=560)
@@ -427,6 +437,11 @@ def _render_progress(state: ProjectState, finished: bool) -> None:
 def _render_chat(height: int = 320) -> None:
     box = st.container(height=height)
     with box:
+        if not st.session_state.pl_chat:
+            st.caption(
+                "No messages yet. When you start a run, your request and the agents' "
+                "reports appear here, one message per step."
+            )
         for message in st.session_state.pl_chat:
             with st.chat_message(message["role"]):
                 st.markdown(message["content"])
@@ -438,8 +453,8 @@ def _render_controls(orch: Orchestrator, thread: str, state: ProjectState) -> No
         _reset_button()
         return
     if not orch.is_waiting(thread):
-        st.warning("The pipeline is not waiting for a review.")
-        _reset_button()
+        st.warning(_NOT_WAITING_HINT)
+        _reset_button(primary=True)
         return
 
     pending = state.pending_review
@@ -635,9 +650,11 @@ def _prefill_feedback(change_request: str) -> None:
     st.rerun()
 
 
-def _reset_button() -> None:
+def _reset_button(primary: bool = False) -> None:
+    """Clear the run. ``primary`` highlights it when it is the only way on."""
     st.divider()
-    if st.button("Start a new pipeline run", key="pl_reset"):
+    if st.button("Start a new pipeline run", key="pl_reset",
+                 type="primary" if primary else "secondary"):
         st.session_state.pl_thread_id = None
         st.session_state.pl_chat = []
         st.session_state.pl_editing = False
@@ -697,6 +714,11 @@ def _render_artefacts(
             renderers["requirements"](state.requirements, editable=False)
         else:
             st.info("No requirements yet.")
+            st.caption(
+                "Requirements are drafted in P1 from a short project description. "
+                "Start a run in the **Start** tab under *Build from an idea*, answer the "
+                "clarifying questions, then approve. Or load an example in the sidebar."
+            )
     elif label == "P2-P3 Design":
         if state.design is None:
             st.info("No design yet.")
