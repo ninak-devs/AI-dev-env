@@ -1,0 +1,485 @@
+{
+  "files": {
+    "app/__init__.py": "\"\"\"Personal to-do application package.\"\"\"\n",
+    "app/models.py": "\"\"\"Domain model for the personal to-do application.\n\nRealises the UML classes Task, TaskStatus, StatusFilter and SearchQuery.\n\"\"\"\nfrom __future__ import annotations\n\nimport enum\nfrom dataclasses import dataclass, field\nfrom datetime import datetime, timezone\nfrom typing import Optional\n\nMAX_TITLE_LENGTH = 100\n\n\nclass TaskStatus(enum.Enum):\n    \"\"\"Completion state of a task.\"\"\"\n\n    Open = \"Open\"\n    Completed = \"Completed\"\n\n\nclass TaskPriority(enum.Enum):\n    \"\"\"Importance of a task.\"\"\"\n\n    Low = \"Low\"\n    Normal = \"Normal\"\n    High = \"High\"\n\n\nclass StatusFilter(enum.Enum):\n    \"\"\"Completion filter applied to a search.\"\"\"\n\n    All = \"All\"\n    OpenOnly = \"OpenOnly\"\n    CompletedOnly = \"CompletedOnly\"\n\n\nclass ValidationError(ValueError):\n    \"\"\"Raised when user supplied data fails validation.\"\"\"\n\n\nclass StorageError(RuntimeError):\n    \"\"\"Raised when the local SQLite store cannot be used.\"\"\"\n\n\nclass TaskNotFoundError(LookupError):\n    \"\"\"Raised when a task id does not exist.\"\"\"\n\n\n@dataclass\nclass ValidationResult:\n    \"\"\"Outcome of validating a task title.\"\"\"\n\n    is_valid: bool\n    message: str = \"\"\n\n\ndef _utcnow() -> datetime:\n    return datetime.now(timezone.utc)\n\n\n@dataclass\nclass Task:\n    \"\"\"A single personal to-do item.\"\"\"\n\n    id: Optional[int] = None\n    title: str = \"\"\n    description: str = \"\"\n    status: TaskStatus = TaskStatus.Open\n    createdAt: datetime = field(default_factory=_utcnow)\n    updatedAt: datetime = field(default_factory=_utcnow)\n    priority: TaskPriority = TaskPriority.Normal\n\n    @staticmethod\n    def isValidTitle(title: str) -> bool:\n        \"\"\"Return True when *title* is 1-100 non-whitespace characters.\"\"\"\n        if not isinstance(title, str):\n            return False\n        if not title.strip():\n            return False\n        return len(title) <= MAX_TITLE_LENGTH\n\n    def toggleStatus(self) -> None:\n        \"\"\"Flip the task between Open and Completed.\"\"\"\n        if self.status is TaskStatus.Open:\n            self.status = TaskStatus.Completed\n        else:\n            self.status = TaskStatus.Open\n        self.updatedAt = _utcnow()\n\n\n@dataclass\nclass SearchQuery:\n    \"\"\"A text query combined with a completion-state filter.\"\"\"\n\n    text: str = \"\"\n    filter: StatusFilter = StatusFilter.All\n\n    def isBlank(self) -> bool:\n        \"\"\"True when the query carries no usable text.\"\"\"\n        return not self.text or not self.text.strip()\n\n    def matches(self, task: Task) -> bool:\n        \"\"\"True when *task* satisfies both the text and the filter.\"\"\"\n        if self.filter is StatusFilter.OpenOnly and task.status is not TaskStatus.Open:\n            return False\n        if self.filter is StatusFilter.CompletedOnly and task.status is not TaskStatus.Completed:\n            return False\n        if self.isBlank():\n            return True\n        needle = self.text.strip().lower()\n        if needle in task.title.lower():\n            return True\n        return needle in (task.description or \"\").lower()\n",
+    "app/repository.py": "\"\"\"Persistence layer: TaskRepository interface and its SQLite implementation.\"\"\"\nfrom __future__ import annotations\n\nimport os\nimport sqlite3\nfrom abc import ABC, abstractmethod\nfrom datetime import datetime, timezone\nfrom typing import Optional\n\nfrom .models import (\n    SearchQuery,\n    StatusFilter,\n    StorageError,\n    Task,\n    TaskNotFoundError,\n    TaskPriority,\n    TaskStatus,\n)\n\n_CREATE_TABLE = \"\"\"\nCREATE TABLE IF NOT EXISTS tasks (\n    id          INTEGER PRIMARY KEY AUTOINCREMENT,\n    title       TEXT    NOT NULL,\n    description TEXT    NOT NULL DEFAULT '',\n    status      TEXT    NOT NULL,\n    priority    TEXT    NOT NULL DEFAULT 'Normal',\n    created_at  TEXT    NOT NULL,\n    updated_at  TEXT    NOT NULL\n)\n\"\"\"\n\n_ORDER_BY = (\n    \" ORDER BY CASE priority\"\n    \" WHEN 'High' THEN 0\"\n    \" WHEN 'Normal' THEN 1\"\n    \" WHEN 'Low' THEN 2\"\n    \" ELSE 1 END, id\"\n)\n\n\ndef _row_to_task(row: sqlite3.Row) -> Task:\n    return Task(\n        id=int(row[\"id\"]),\n        title=row[\"title\"],\n        description=row[\"description\"] or \"\",\n        status=TaskStatus(row[\"status\"]),\n        createdAt=datetime.fromisoformat(row[\"created_at\"]),\n        updatedAt=datetime.fromisoformat(row[\"updated_at\"]),\n        priority=TaskPriority(row[\"priority\"]),\n    )\n\n\nclass TaskRepository(ABC):\n    \"\"\"Abstract persistence contract for tasks.\"\"\"\n\n    @abstractmethod\n    def open(self) -> bool:\n        \"\"\"Open the underlying store. Raises StorageError on failure.\"\"\"\n\n    @abstractmethod\n    def findAll(self) -> list[Task]:\n        \"\"\"Return every stored task.\"\"\"\n\n    @abstractmethod\n    def findById(self, taskId: int) -> Task:\n        \"\"\"Return one task or raise TaskNotFoundError.\"\"\"\n\n    @abstractmethod\n    def save(self, task: Task) -> Task:\n        \"\"\"Insert or update *task* and return it with its id populated.\"\"\"\n\n    @abstractmethod\n    def delete(self, taskId: int) -> None:\n        \"\"\"Delete a task or raise TaskNotFoundError.\"\"\"\n\n    @abstractmethod\n    def search(self, query: SearchQuery) -> list[Task]:\n        \"\"\"Return tasks matching the query text and completion filter.\"\"\"\n\n\nclass SqliteTaskRepository(TaskRepository):\n    \"\"\"Single-file local SQLite implementation of TaskRepository.\"\"\"\n\n    def __init__(self, dbPath: str) -> None:\n        if not isinstance(dbPath, str) or not dbPath.strip():\n            raise ValueError(\"dbPath must be a non-empty string\")\n        self._dbPath = dbPath\n        self._conn: Optional[sqlite3.Connection] = None\n\n    @property\n    def dbPath(self) -> str:\n        return self._dbPath\n\n    def open(self) -> bool:\n        if self._conn is not None:\n            return True\n\n        path = self._dbPath\n        try:\n            if os.path.exists(path):\n                if not os.path.isfile(path):\n                    raise StorageError(\n                        f\"Cannot open data file '{path}': it is not a regular file.\"\n                    )\n                if not os.access(path, os.R_OK | os.W_OK):\n                    raise StorageError(\n                        f\"Cannot open data file '{path}': permission denied.\"\n                    )\n            else:\n                parent = os.path.dirname(os.path.abspath(path))\n                if not os.path.isdir(parent):\n                    raise StorageError(\n                        f\"Cannot open data file '{path}': directory does not exist.\"\n                    )\n        except OSError as exc:\n            raise StorageError(f\"Cannot open data file '{path}': {exc}\") from exc\n\n        conn: Optional[sqlite3.Connection] = None\n        try:\n            conn = sqlite3.connect(path)\n            conn.row_factory = sqlite3.Row\n            conn.execute(_CREATE_TABLE)\n            columns = {row[1] for row in conn.execute(\"PRAGMA table_info(tasks)\")}\n            if \"priority\" not in columns:\n                conn.execute(\n                    \"ALTER TABLE tasks ADD COLUMN priority TEXT NOT NULL DEFAULT 'Normal'\"\n                )\n            conn.commit()\n        except sqlite3.Error as exc:\n            if conn is not None:\n                conn.close()\n            raise StorageError(f\"Cannot open data file '{path}': {exc}\") from exc\n\n        try:\n            os.chmod(path, 0o600)\n        except OSError:\n            pass\n\n        self._conn = conn\n        return True\n\n    def _require_conn(self) -> sqlite3.Connection:\n        if self._conn is None:\n            raise StorageError(\"The task database is not open.\")\n        return self._conn\n\n    def findAll(self) -> list[Task]:\n        conn = self._require_conn()\n        try:\n            rows = conn.execute(\"SELECT * FROM tasks\" + _ORDER_BY).fetchall()\n        except sqlite3.Error as exc:\n            raise StorageError(f\"Could not read tasks: {exc}\") from exc\n        return [_row_to_task(row) for row in rows]\n\n    def findById(self, taskId: int) -> Task:\n        conn = self._require_conn()\n        try:\n            row = conn.execute(\"SELECT * FROM tasks WHERE id = ?\", (taskId,)).fetchone()\n        except sqlite3.Error as exc:\n            raise StorageError(f\"Could not read task {taskId}: {exc}\") from exc\n        if row is None:\n            raise TaskNotFoundError(f\"No task with id {taskId}.\")\n        return _row_to_task(row)\n\n    def save(self, task: Task) -> Task:\n        if not isinstance(task, Task):\n            raise TypeError(\"save() expects a Task instance\")\n        conn = self._require_conn()\n        now = datetime.now(timezone.utc)\n        try:\n            if task.id is None:\n                cursor = conn.execute(\n                    \"INSERT INTO tasks (title, description, status, priority, created_at, updated_at) \"\n                    \"VALUES (?, ?, ?, ?, ?, ?)\",\n                    (\n                        task.title,\n                        task.description,\n                        task.status.value,\n                        task.priority.value,\n                        task.createdAt.isoformat(),\n                        now.isoformat(),\n                    ),\n                )\n                task.id = int(cursor.lastrowid)\n                task.updatedAt = now\n                conn.commit()\n            else:\n                cursor = conn.execute(\n                    \"UPDATE tasks SET title = ?, description = ?, status = ?, priority = ?, updated_at = ? \"\n                    \"WHERE id = ?\",\n                    (\n                        task.title,\n                        task.description,\n                        task.status.value,\n                        task.priority.value,\n                        now.isoformat(),\n                        task.id,\n                    ),\n                )\n                if cursor.rowcount == 0:\n                    conn.rollback()\n                    raise TaskNotFoundError(f\"No task with id {task.id}.\")\n                task.updatedAt = now\n                conn.commit()\n        except sqlite3.Error as exc:\n            conn.rollback()\n            raise StorageError(f\"Could not save task: {exc}\") from exc\n        return task\n\n    def delete(self, taskId: int) -> None:\n        conn = self._require_conn()\n        try:\n            cursor = conn.execute(\"DELETE FROM tasks WHERE id = ?\", (taskId,))\n            if cursor.rowcount == 0:\n                conn.rollback()\n                raise TaskNotFoundError(f\"No task with id {taskId}.\")\n            conn.commit()\n        except sqlite3.Error as exc:\n            conn.rollback()\n            raise StorageError(f\"Could not delete task {taskId}: {exc}\") from exc\n\n    def search(self, query: SearchQuery) -> list[Task]:\n        if not isinstance(query, SearchQuery):\n            raise TypeError(\"search() expects a SearchQuery instance\")\n        conn = self._require_conn()\n\n        sql = \"SELECT * FROM tasks WHERE 1 = 1\"\n        params: list[object] = []\n\n        if not query.isBlank():\n            needle = query.text.strip().lower()\n            escaped = (\n                needle.replace(\"\\\\\", \"\\\\\\\\\")\n                .replace(\"%\", \"\\\\%\")\n                .replace(\"_\", \"\\\\_\")\n            )\n            pattern = f\"%{escaped}%\"\n            sql += (\n                \" AND (lower(title) LIKE ? ESCAPE '\\\\'\"\n                \" OR lower(description) LIKE ? ESCAPE '\\\\')\"\n            )\n            params.extend([pattern, pattern])\n\n        if query.filter is StatusFilter.OpenOnly:\n            sql += \" AND status = ?\"\n            params.append(TaskStatus.Open.value)\n        elif query.filter is StatusFilter.CompletedOnly:\n            sql += \" AND status = ?\"\n            params.append(TaskStatus.Completed.value)\n\n        sql += _ORDER_BY\n\n        try:\n            rows = conn.execute(sql, params).fetchall()\n        except sqlite3.Error as exc:\n            raise StorageError(f\"Could not search tasks: {exc}\") from exc\n        return [_row_to_task(row) for row in rows]\n",
+    "app/service.py": "\"\"\"Business logic: title validation, task commands and search.\"\"\"\nfrom __future__ import annotations\n\nfrom .models import (\n    MAX_TITLE_LENGTH,\n    SearchQuery,\n    StorageError,\n    Task,\n    TaskPriority,\n    TaskStatus,\n    ValidationError,\n    ValidationResult,\n)\nfrom .repository import TaskRepository\n\n\nclass TitleValidator:\n    \"\"\"Validates task titles according to REQ-1.1 / REQ-4.1.\"\"\"\n\n    def validate(self, title: str) -> ValidationResult:\n        if not isinstance(title, str):\n            return ValidationResult(False, \"Title must be text.\")\n        if not title.strip():\n            return ValidationResult(False, \"Title must not be empty.\")\n        if len(title) > MAX_TITLE_LENGTH:\n            return ValidationResult(\n                False, f\"Title must be {MAX_TITLE_LENGTH} characters or fewer.\"\n            )\n        return ValidationResult(True, \"\")\n\n\nclass TaskService:\n    \"\"\"Create, edit, complete, delete and list tasks.\"\"\"\n\n    def __init__(\n        self, repository: TaskRepository, validator: TitleValidator | None = None\n    ) -> None:\n        self._repository = repository\n        self._validator = validator if validator is not None else TitleValidator()\n\n    def start(self) -> None:\n        \"\"\"Open the store; raises StorageError when it cannot be opened.\"\"\"\n        if not self._repository.open():\n            raise StorageError(\"The task database could not be opened.\")\n\n    def _validated_title(self, title: str) -> str:\n        result = self._validator.validate(title)\n        if not result.is_valid:\n            raise ValidationError(result.message)\n        return title\n\n    def createTask(\n        self,\n        title: str,\n        description: str = \"\",\n        priority: TaskPriority = TaskPriority.Normal,\n    ) -> Task:\n        self._validated_title(title)\n        if priority is None:\n            priority = TaskPriority.Normal\n        task = Task(\n            title=title,\n            description=description or \"\",\n            status=TaskStatus.Open,\n            priority=priority,\n        )\n        return self._repository.save(task)\n\n    def editTask(\n        self,\n        taskId: int,\n        title: str,\n        description: str = \"\",\n        priority: TaskPriority | None = None,\n    ) -> Task:\n        self._validated_title(title)\n        task = self._repository.findById(taskId)\n        task.title = title\n        task.description = description or \"\"\n        if priority is not None:\n            task.priority = priority\n        return self._repository.save(task)\n\n    def toggleCompletion(self, taskId: int) -> Task:\n        task = self._repository.findById(taskId)\n        task.toggleStatus()\n        return self._repository.save(task)\n\n    def deleteTask(self, taskId: int) -> None:\n        self._repository.delete(taskId)\n\n    def listTasks(self) -> list[Task]:\n        return self._repository.findAll()\n\n\nclass SearchService:\n    \"\"\"Search tasks by text and completion filter.\"\"\"\n\n    def __init__(self, repository: TaskRepository) -> None:\n        self._repository = repository\n\n    def search(self, query: SearchQuery) -> list[Task]:\n        if not isinstance(query, SearchQuery):\n            raise TypeError(\"search() expects a SearchQuery instance\")\n        return self._repository.search(query)\n",
+    "app/cli.py": "\"\"\"Command line entry point for the personal to-do application.\"\"\"\nfrom __future__ import annotations\n\nimport os\n\nfrom .models import (\n    SearchQuery,\n    StatusFilter,\n    StorageError,\n    Task,\n    TaskNotFoundError,\n    TaskPriority,\n    TaskStatus,\n    ValidationError,\n)\nfrom .repository import SqliteTaskRepository\nfrom .service import SearchService, TaskService\n\n_FILTER_CHOICES = {\n    \"1\": StatusFilter.All,\n    \"2\": StatusFilter.OpenOnly,\n    \"3\": StatusFilter.CompletedOnly,\n}\n\n_PRIORITY_CHOICES = {\n    \"low\": TaskPriority.Low,\n    \"normal\": TaskPriority.Normal,\n    \"high\": TaskPriority.High,\n}\n\n\nclass TaskCli:\n    \"\"\"Interactive text interface for the to-do application.\"\"\"\n\n    def __init__(self, taskService: TaskService, searchService: SearchService) -> None:\n        self._taskService = taskService\n        self._searchService = searchService\n\n    def run(self) -> None:\n        try:\n            self._taskService.start()\n        except StorageError as exc:\n            print(f\"Storage error: {exc}\")\n            print(\"The application will now stop. Existing tasks were not modified.\")\n            return\n\n        print(\"Personal To-Do List\")\n        while True:\n            self.showMenu()\n            try:\n                choice = input(\"Choose an option: \").strip()\n            except (EOFError, KeyboardInterrupt, StopIteration):\n                print(\"\\nGoodbye.\")\n                return\n\n            if choice == \"1\":\n                self._showTasks()\n            elif choice == \"2\":\n                self.promptForTask()\n            elif choice == \"3\":\n                self._editTask()\n            elif choice == \"4\":\n                self._toggleTask()\n            elif choice == \"5\":\n                self._deleteTask()\n            elif choice == \"6\":\n                self.promptForSearch()\n            elif choice == \"0\":\n                print(\"Goodbye.\")\n                return\n            else:\n                print(\"Unknown option. Please choose 0-6.\")\n\n    def showMenu(self) -> None:\n        print(\"\")\n        print(\"1) List tasks\")\n        print(\"2) Create task\")\n        print(\"3) Edit task\")\n        print(\"4) Toggle completion\")\n        print(\"5) Delete task\")\n        print(\"6) Search tasks\")\n        print(\"0) Quit\")\n\n    def promptForTask(self) -> None:\n        title = input(\"Title: \")\n        description = input(\"Description (optional): \")\n        priority = self._promptPriority(TaskPriority.Normal)\n        try:\n            task = self._taskService.createTask(title, description, priority=priority)\n        except ValidationError as exc:\n            print(f\"Cannot create task: {exc}\")\n            return\n        except StorageError as exc:\n            print(f\"Storage error: {exc}\")\n            return\n        print(f\"Created task #{task.id}: {task.title} [{task.status.value}]\")\n\n    def promptForSearch(self) -> None:\n        text = input(\"Search text (blank for all): \")\n        print(\"Filter: 1) All  2) Open only  3) Completed only\")\n        raw = input(\"Filter choice [1]: \").strip() or \"1\"\n        if raw not in _FILTER_CHOICES:\n            print(\"Invalid filter choice; using All.\")\n        query = SearchQuery(text=text, filter=_FILTER_CHOICES.get(raw, StatusFilter.All))\n        try:\n            tasks = self._searchService.search(query)\n        except StorageError as exc:\n            print(f\"Storage error: {exc}\")\n            return\n        if not tasks:\n            print(\"No tasks found.\")\n            return\n        self._printTasks(tasks)\n\n    def _showTasks(self) -> None:\n        try:\n            tasks = self._taskService.listTasks()\n        except StorageError as exc:\n            print(f\"Storage error: {exc}\")\n            return\n        if not tasks:\n            print(\"No tasks yet.\")\n            return\n        self._printTasks(tasks)\n\n    def _editTask(self) -> None:\n        taskId = self._promptTaskId(\"Task id to edit: \")\n        if taskId is None:\n            return\n        title = input(\"New title: \")\n        description = input(\"New description (optional): \")\n        priority = self._promptPriority(None)\n        try:\n            task = self._taskService.editTask(\n                taskId, title, description, priority=priority\n            )\n        except ValidationError as exc:\n            print(f\"Cannot edit task: {exc}\")\n            return\n        except TaskNotFoundError as exc:\n            print(f\"Cannot edit task: {exc}\")\n            return\n        except StorageError as exc:\n            print(f\"Storage error: {exc}\")\n            return\n        print(f\"Updated task #{task.id}: {task.title}\")\n\n    def _toggleTask(self) -> None:\n        taskId = self._promptTaskId(\"Task id to toggle: \")\n        if taskId is None:\n            return\n        try:\n            task = self._taskService.toggleCompletion(taskId)\n        except TaskNotFoundError as exc:\n            print(f\"Cannot toggle task: {exc}\")\n            return\n        except StorageError as exc:\n            print(f\"Storage error: {exc}\")\n            return\n        print(f\"Task #{task.id} is now {task.status.value}.\")\n\n    def _deleteTask(self) -> None:\n        taskId = self._promptTaskId(\"Task id to delete: \")\n        if taskId is None:\n            return\n        try:\n            self._taskService.deleteTask(taskId)\n        except TaskNotFoundError as exc:\n            print(f\"Cannot delete task: {exc}\")\n            return\n        except StorageError as exc:\n            print(f\"Storage error: {exc}\")\n            return\n        print(f\"Deleted task #{taskId}.\")\n\n    @staticmethod\n    def _promptTaskId(prompt: str) -> int | None:\n        raw = input(prompt).strip()\n        try:\n            return int(raw)\n        except ValueError:\n            print(\"Please enter a numeric task id.\")\n            return None\n\n    @staticmethod\n    def _promptPriority(default: TaskPriority | None) -> TaskPriority | None:\n        if default is TaskPriority.Normal:\n            prompt = \"Priority (low/normal/high) [normal]: \"\n        elif default is None:\n            prompt = \"Priority (low/normal/high) [keep current]: \"\n        else:\n            prompt = \"Priority (low/normal/high): \"\n        raw = input(prompt).strip().lower()\n        if not raw:\n            return default\n        priority = _PRIORITY_CHOICES.get(raw)\n        if priority is None:\n            print(\"Invalid priority; using default.\")\n            return default\n        return priority\n\n    @staticmethod\n    def _printTasks(tasks: list[Task]) -> None:\n        for task in tasks:\n            marker = \"x\" if task.status is TaskStatus.Completed else \" \"\n            print(f\"[{marker}] #{task.id} {task.title}\")\n            if task.description:\n                print(f\"      {task.description}\")\n\n\ndef main() -> None:\n    dbPath = os.environ.get(\"TODO_DB_PATH\", \"todo.db\")\n    repository = SqliteTaskRepository(dbPath)\n    taskService = TaskService(repository)\n    searchService = SearchService(repository)\n    TaskCli(taskService, searchService).run()\n\n\nif __name__ == \"__main__\":\n    main()\n",
+    "requirements.txt": ""
+  },
+  "is_approved": true,
+  "class_model": {
+    "classes": [
+      {
+        "name": "Task",
+        "attributes": [
+          {
+            "name": "id",
+            "type": "int",
+            "visibility": "+"
+          },
+          {
+            "name": "title",
+            "type": "str",
+            "visibility": "+"
+          },
+          {
+            "name": "description",
+            "type": "str",
+            "visibility": "+"
+          },
+          {
+            "name": "status",
+            "type": "TaskStatus",
+            "visibility": "+"
+          },
+          {
+            "name": "priority",
+            "type": "TaskPriority",
+            "visibility": "+"
+          },
+          {
+            "name": "createdAt",
+            "type": "datetime",
+            "visibility": "+"
+          },
+          {
+            "name": "updatedAt",
+            "type": "datetime",
+            "visibility": "+"
+          }
+        ],
+        "methods": [
+          {
+            "name": "isValidTitle",
+            "parameters": [
+              "String"
+            ],
+            "return_type": "bool",
+            "visibility": "+"
+          },
+          {
+            "name": "toggleStatus",
+            "parameters": [],
+            "return_type": "None",
+            "visibility": "+"
+          }
+        ],
+        "is_enumeration": false,
+        "enum_values": []
+      },
+      {
+        "name": "TaskStatus",
+        "attributes": [],
+        "methods": [],
+        "is_enumeration": true,
+        "enum_values": [
+          "Open",
+          "Completed"
+        ]
+      },
+      {
+        "name": "TaskPriority",
+        "attributes": [],
+        "methods": [],
+        "is_enumeration": true,
+        "enum_values": [
+          "Low",
+          "Normal",
+          "High"
+        ]
+      },
+      {
+        "name": "StatusFilter",
+        "attributes": [],
+        "methods": [],
+        "is_enumeration": true,
+        "enum_values": [
+          "All",
+          "OpenOnly",
+          "CompletedOnly"
+        ]
+      },
+      {
+        "name": "SearchQuery",
+        "attributes": [
+          {
+            "name": "text",
+            "type": "str",
+            "visibility": "+"
+          },
+          {
+            "name": "filter",
+            "type": "StatusFilter",
+            "visibility": "+"
+          }
+        ],
+        "methods": [
+          {
+            "name": "isBlank",
+            "parameters": [],
+            "return_type": "bool",
+            "visibility": "+"
+          },
+          {
+            "name": "matches",
+            "parameters": [
+              "Task"
+            ],
+            "return_type": "bool",
+            "visibility": "+"
+          }
+        ],
+        "is_enumeration": false,
+        "enum_values": []
+      },
+      {
+        "name": "TaskRepository",
+        "attributes": [],
+        "methods": [
+          {
+            "name": "open",
+            "parameters": [],
+            "return_type": "bool",
+            "visibility": "+"
+          },
+          {
+            "name": "findAll",
+            "parameters": [],
+            "return_type": "list[Task]",
+            "visibility": "+"
+          },
+          {
+            "name": "findById",
+            "parameters": [
+              "int"
+            ],
+            "return_type": "Task",
+            "visibility": "+"
+          },
+          {
+            "name": "save",
+            "parameters": [
+              "Task"
+            ],
+            "return_type": "Task",
+            "visibility": "+"
+          },
+          {
+            "name": "delete",
+            "parameters": [
+              "int"
+            ],
+            "return_type": "None",
+            "visibility": "+"
+          },
+          {
+            "name": "search",
+            "parameters": [
+              "SearchQuery"
+            ],
+            "return_type": "list[Task]",
+            "visibility": "+"
+          }
+        ],
+        "is_enumeration": false,
+        "enum_values": []
+      },
+      {
+        "name": "SqliteTaskRepository",
+        "attributes": [
+          {
+            "name": "dbPath",
+            "type": "str",
+            "visibility": "-"
+          }
+        ],
+        "methods": [
+          {
+            "name": "open",
+            "parameters": [],
+            "return_type": "bool",
+            "visibility": "+"
+          },
+          {
+            "name": "findAll",
+            "parameters": [],
+            "return_type": "list[Task]",
+            "visibility": "+"
+          },
+          {
+            "name": "findById",
+            "parameters": [
+              "int"
+            ],
+            "return_type": "Task",
+            "visibility": "+"
+          },
+          {
+            "name": "save",
+            "parameters": [
+              "Task"
+            ],
+            "return_type": "Task",
+            "visibility": "+"
+          },
+          {
+            "name": "delete",
+            "parameters": [
+              "int"
+            ],
+            "return_type": "None",
+            "visibility": "+"
+          },
+          {
+            "name": "search",
+            "parameters": [
+              "SearchQuery"
+            ],
+            "return_type": "list[Task]",
+            "visibility": "+"
+          }
+        ],
+        "is_enumeration": false,
+        "enum_values": []
+      },
+      {
+        "name": "TitleValidator",
+        "attributes": [],
+        "methods": [
+          {
+            "name": "validate",
+            "parameters": [
+              "String"
+            ],
+            "return_type": "ValidationResult",
+            "visibility": "+"
+          }
+        ],
+        "is_enumeration": false,
+        "enum_values": []
+      },
+      {
+        "name": "TaskService",
+        "attributes": [
+          {
+            "name": "repository",
+            "type": "TaskRepository",
+            "visibility": "-"
+          },
+          {
+            "name": "validator",
+            "type": "TitleValidator",
+            "visibility": "-"
+          }
+        ],
+        "methods": [
+          {
+            "name": "start",
+            "parameters": [],
+            "return_type": "None",
+            "visibility": "+"
+          },
+          {
+            "name": "createTask",
+            "parameters": [
+              "String",
+              "String",
+              "TaskPriority"
+            ],
+            "return_type": "Task",
+            "visibility": "+"
+          },
+          {
+            "name": "editTask",
+            "parameters": [
+              "int",
+              "String",
+              "String",
+              "TaskPriority"
+            ],
+            "return_type": "Task",
+            "visibility": "+"
+          },
+          {
+            "name": "toggleCompletion",
+            "parameters": [
+              "int"
+            ],
+            "return_type": "Task",
+            "visibility": "+"
+          },
+          {
+            "name": "deleteTask",
+            "parameters": [
+              "int"
+            ],
+            "return_type": "None",
+            "visibility": "+"
+          },
+          {
+            "name": "listTasks",
+            "parameters": [],
+            "return_type": "list[Task]",
+            "visibility": "+"
+          }
+        ],
+        "is_enumeration": false,
+        "enum_values": []
+      },
+      {
+        "name": "SearchService",
+        "attributes": [
+          {
+            "name": "repository",
+            "type": "TaskRepository",
+            "visibility": "-"
+          }
+        ],
+        "methods": [
+          {
+            "name": "search",
+            "parameters": [
+              "SearchQuery"
+            ],
+            "return_type": "list[Task]",
+            "visibility": "+"
+          }
+        ],
+        "is_enumeration": false,
+        "enum_values": []
+      },
+      {
+        "name": "TaskCli",
+        "attributes": [],
+        "methods": [
+          {
+            "name": "run",
+            "parameters": [],
+            "return_type": "None",
+            "visibility": "+"
+          },
+          {
+            "name": "showMenu",
+            "parameters": [],
+            "return_type": "None",
+            "visibility": "+"
+          },
+          {
+            "name": "promptForTask",
+            "parameters": [],
+            "return_type": "None",
+            "visibility": "+"
+          },
+          {
+            "name": "promptForSearch",
+            "parameters": [],
+            "return_type": "None",
+            "visibility": "+"
+          }
+        ],
+        "is_enumeration": false,
+        "enum_values": []
+      },
+      {
+        "name": "ValidationResult",
+        "attributes": [
+          {
+            "name": "is_valid",
+            "type": "Any",
+            "visibility": "+"
+          },
+          {
+            "name": "message",
+            "type": "Any",
+            "visibility": "+"
+          }
+        ],
+        "methods": [],
+        "is_enumeration": false,
+        "enum_values": []
+      }
+    ],
+    "relations": [
+      {
+        "source": "Task",
+        "target": "TaskStatus",
+        "label": "has status",
+        "left_multiplicity": "1",
+        "right_multiplicity": "1"
+      },
+      {
+        "source": "Task",
+        "target": "TaskPriority",
+        "label": "has priority",
+        "left_multiplicity": "1",
+        "right_multiplicity": "1"
+      },
+      {
+        "source": "SearchQuery",
+        "target": "StatusFilter",
+        "label": "uses filter",
+        "left_multiplicity": "1",
+        "right_multiplicity": "1"
+      },
+      {
+        "source": "TaskRepository",
+        "target": "Task",
+        "label": "persists",
+        "left_multiplicity": "1",
+        "right_multiplicity": "0..*"
+      },
+      {
+        "source": "SqliteTaskRepository",
+        "target": "TaskRepository",
+        "label": "implements",
+        "left_multiplicity": "",
+        "right_multiplicity": ""
+      },
+      {
+        "source": "TaskService",
+        "target": "TaskRepository",
+        "label": "writes through",
+        "left_multiplicity": "1",
+        "right_multiplicity": "1"
+      },
+      {
+        "source": "TaskService",
+        "target": "TitleValidator",
+        "label": "validates titles with",
+        "left_multiplicity": "1",
+        "right_multiplicity": "1"
+      },
+      {
+        "source": "SearchService",
+        "target": "TaskRepository",
+        "label": "queries",
+        "left_multiplicity": "1",
+        "right_multiplicity": "1"
+      },
+      {
+        "source": "TaskCli",
+        "target": "TaskService",
+        "label": "delegates commands and startup to",
+        "left_multiplicity": "1",
+        "right_multiplicity": "1"
+      },
+      {
+        "source": "TaskCli",
+        "target": "SearchService",
+        "label": "delegates searches to",
+        "left_multiplicity": "1",
+        "right_multiplicity": "1"
+      },
+      {
+        "source": "SearchQuery",
+        "target": "Task",
+        "label": "matches",
+        "left_multiplicity": "1",
+        "right_multiplicity": "0..*"
+      }
+    ]
+  },
+  "validation_ok": true,
+  "validation_issues": []
+}

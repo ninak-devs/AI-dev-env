@@ -1,0 +1,5 @@
+STEP 3  phase=P2_DESIGN  status=AWAITING_REVIEW  (52s)  finished=False  version=1.0.0
+--- agent message ---
+7/7 diagrams, 6 architectural decisions, audit: 1 consistency issues: Entity 'Stale' has a lifecycle (status enumeration or start/end dates) but is not modelled in the State Machine Diagram. Add its states, or declare the intended scope with a '%% entities: ...' line in the state machine..
+--- prompt ---
+Review the seven diagrams. Approve to run the P3 audit, or request changes.

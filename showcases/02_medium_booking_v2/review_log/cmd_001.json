@@ -1,0 +1,9 @@
+{"action": "refine",
+ "feedback": "Please build it with the Python standard library only (http.server and sqlite3), so it runs in the sandbox without installing packages, and add a small HTML page for booking next to the JSON API.",
+ "answers": {
+ "Q1": "A booking always covers whole hours between 07:00 and 20:00 on weekdays, lasts at most four hours, can be made up to 30 days ahead but never for an hour that has already started, and recurring bookings are not needed.",
+ "Q2": "The first request wins and the second one is rejected with a clear 'room already booked' message that also names the next free hour of that room.",
+ "Q3": "Bookings older than one year are deleted automatically, and an administrator can delete a staff member on request, which also removes all of that person's future bookings.",
+ "Q4": "It serves about 200 staff and 20 rooms with up to 500 bookings per day, and a booking request should be answered within one second.",
+ "Q5": "Every staff member sends a personal API token in a request header; room administrators can additionally create, rename and close rooms, while normal staff can only book and cancel their own bookings."
+}}

@@ -1,0 +1,63 @@
+{
+  "version": "1.1.0",
+  "records": [
+    {
+      "id": "CR-1",
+      "request": "Staff should be able to give a booking a short title such as Team meeting of at most 60 characters, which the API returns with the booking and the HTML page shows in the room schedule next to the time.",
+      "status": "closed",
+      "summary": "CR-1 requests adding a short booking title of at most 60 characters that is stored, returned by the API, and displayed next to the time in the HTML room schedule.",
+      "affected_requirements": [
+        "REQ-2.1",
+        "REQ-4.4",
+        "REQ-4.5"
+      ],
+      "affected_classes": [
+        "Booking",
+        "BookingService",
+        "SqliteRepository",
+        "BookingHttpHandler"
+      ],
+      "reproduction_steps": [
+        "Start the application and authenticate as an administrator using a valid API token.",
+        "Create an open room via POST /rooms with a unique name.",
+        "Create a booking via POST /bookings with JSON fields roomId, date, startHour, endHour, and title set to 'Team meeting'.",
+        "Call GET /bookings with the same staff token and inspect the returned booking JSON for a title field.",
+        "Open GET / in a browser or HTTP client, sign in with the staff token, and inspect the room schedule for the booking title next to the booked time.",
+        "Submit another booking with a title longer than 60 characters and observe whether it is rejected with HTTP 400."
+      ],
+      "expected_behaviour": "A booking accepts a short title of at most 60 characters, stores it persistently, returns it in booking API responses, and displays it in the HTML room schedule next to the booked time; titles longer than 60 characters are rejected with a clear validation error.",
+      "actual_behaviour": "Bookings have no title field in the model, database schema, API response, or HTML form; any supplied title is ignored, no title is returned by the API, and the HTML room schedule shows only free hours and booking times without titles.",
+      "new_test_files": {
+        "tests/test_cr1_booking_title.py": "import json\n\nfrom app.repository import SqliteRepository\nfrom tests.helpers import make_staff, make_room, req, valid_weekday, login\n\n\ndef _book_with_title(app, token, room_id, d, sh, eh, title):\n    return app.handleRequest(req('POST', '/bookings', token=token, body={\n        'roomId': room_id, 'date': d.isoformat(), 'startHour': sh, 'endHour': eh, 'title': title,\n    }))\n\n\ndef test_booking_title_returned_in_api(app, repo):\n    staff, token = make_staff(repo)\n    room = make_room(repo)\n    d = valid_weekday()\n    title = 'Team meeting'\n    status, _, out = _book_with_title(app, token, room.id, d, 7, 8, title)\n    assert status == 201\n    data = json.loads(out)\n    assert data.get('title') == title\n\n    status2, _, out2 = app.handleRequest(req('GET', '/bookings', token=token))\n    assert status2 == 200\n    bookings = json.loads(out2)\n    assert len(bookings) == 1\n    assert bookings[0].get('title') == title\n\n\ndef test_booking_title_too_long_rejected(app, repo):\n    staff, token = make_staff(repo)\n    room = make_room(repo)\n    d = valid_weekday()\n    title = 'x' * 61\n    status, _, out = _book_with_title(app, token, room.id, d, 7, 8, title)\n    assert status == 400\n    data = json.loads(out)\n    assert data['code'] == 'VALIDATION_ERROR'\n\n    status2, _, out2 = app.handleRequest(req('GET', '/bookings', token=token))\n    assert status2 == 200\n    assert json.loads(out2) == []\n\n\ndef test_booking_title_exactly_60_accepted(app, repo):\n    staff, token = make_staff(repo)\n    room = make_room(repo)\n    d = valid_weekday()\n    title = 'a' * 60\n    status, _, out = _book_with_title(app, token, room.id, d, 7, 8, title)\n    assert status == 201\n    data = json.loads(out)\n    assert data.get('title') == title\n\n\ndef test_html_page_shows_booking_title(app, repo):\n    staff, token = make_staff(repo)\n    room = make_room(repo)\n    d = valid_weekday()\n    title = 'Team meeting'\n    _book_with_title(app, token, room.id, d, 7, 8, title)\n    cookie = login(app, token)\n    status, _, out = app.handleRequest(req('GET', '/', cookie=cookie))\n    assert status == 200\n    text = out.decode()\n    assert title in text\n    idx = text.find('7:00')\n    assert idx != -1\n    window = text[max(0, idx - 500):idx + 500]\n    assert title in window\n\n\ndef test_html_form_accepts_title(app, repo):\n    staff, token = make_staff(repo)\n    room = make_room(repo)\n    cookie = login(app, token)\n    d = valid_weekday()\n    title = 'Team meeting'\n    body = f'roomId={room.id}&date={d.isoformat()}&startHour=7&endHour=8&title={title}'.encode()\n    r = {'method': 'POST', 'path': '/bookings', 'headers': {'cookie': cookie}, 'body': body, 'content_type': 'application/x-www-form-urlencoded'}\n    status, _, out = app.handleRequest(r)\n    assert status == 201\n    assert b'Booking confirmed' in out\n\n    status2, _, out2 = app.handleRequest(req('GET', '/bookings', token=token))\n    assert status2 == 200\n    bookings = json.loads(out2)\n    assert len(bookings) == 1\n    assert bookings[0].get('title') == title\n\n    status3, _, out3 = app.handleRequest(req('GET', '/', cookie=cookie))\n    assert status3 == 200\n    assert title.encode() in out3\n\n\ndef test_html_form_has_title_input(app, repo):\n    staff, token = make_staff(repo)\n    cookie = login(app, token)\n    status, _, out = app.handleRequest(req('GET', '/', cookie=cookie))\n    assert status == 200\n    assert b'name=title' in out or b'name=\"title\"' in out or b\"name='title'\" in out\n\n\ndef test_booking_title_persisted(app, repo):\n    staff, token = make_staff(repo)\n    room = make_room(repo)\n    d = valid_weekday()\n    title = 'Team meeting'\n    status, _, out = _book_with_title(app, token, room.id, d, 7, 8, title)\n    assert status == 201\n    bid = json.loads(out)['id']\n\n    path = repo.path\n    repo.conn.close()\n    repo2 = SqliteRepository(path)\n    b = repo2.findBooking(bid)\n    assert b is not None\n    assert getattr(b, 'title', None) == title\n"
+      },
+      "red_confirmed": true,
+      "red_run": "RED as expected: 7 new test(s) fail.\nFAILED tests/test_cr1_booking_title.py::test_booking_title_returned_in_api - ...\nFAILED tests/test_cr1_booking_title.py::test_booking_title_too_long_rejected\nFAILED tests/test_cr1_booking_title.py::test_booking_title_exactly_60_accepted\nFAILED tests/test_cr1_booking_title.py::test_html_page_shows_booking_title - ...\nFAILED tests/test_cr1_booking_title.py::test_html_form_accepts_title - Assert...",
+      "fix_summary": "Added a persisted booking title of at most 60 characters, validated it, returned it in API responses, and displayed it in the HTML booking schedule and form.",
+      "changed_files": [
+        "app/models.py",
+        "app/repository.py",
+        "app/service.py",
+        "app/web.py"
+      ],
+      "green_confirmed": true,
+      "green_run": "GREEN: all 11 test files pass, coverage 90%, self-healing attempts 0.",
+      "category": "additive",
+      "bump": "minor",
+      "rationale": "CR-1 adds new booking-title functionality (storage, validation, API return, and HTML display), which is additive rather than corrective or perfective. The change is backwards-compatible new functionality, so it warrants a minor SemVer bump.",
+      "api_changes": [],
+      "version_before": "1.0.0",
+      "version_after": "1.1.0",
+      "aligned_artefacts": [
+        "requirements",
+        "all seven diagrams (P3 refine)",
+        "class diagram (aligned to code: Booking.anonymizedStaffRef, BookingService.listFreeHours, Session)",
+        "code",
+        "tests",
+        "CHANGELOG.md",
+        "deployment (regenerated in P6)"
+      ],
+      "changelog_entry": "## [1.1.0] - 2026-12-12\n\n### Additive (CR-1)\n- Added a persisted booking title of at most 60 characters, validated it, returned it in API responses, and displayed it in the HTML booking schedule and form.\n- Tests: tests/test_cr1_booking_title.py\n",
+      "commit_message": "feat: added a persisted booking title of at most 60 characters, valid...\n\nMaintenance CR-1 (additive, minor): 1.0.0 -> 1.1.0\n\nRequest: Staff should be able to give a booking a short title such as Team meeting of at most 60 characters, which the API returns with the booking and the HTML page shows in the room schedule next to the time.\nFix: Added a persisted booking title of at most 60 characters, validated it, returned it in API responses, and displayed it in the HTML booking schedule and form.\nAligned in this commit: requirements, all seven diagrams (P3 refine), class diagram (aligned to code: Booking.anonymizedStaffRef, BookingService.listFreeHours, Session), code, tests, CHANGELOG.md, deployment (regenerated in P6)\nNew tests: tests/test_cr1_booking_title.py\n"
+    }
+  ]
+}

@@ -1,0 +1,7 @@
+{"action": "refine", "feedback": "", "answers": {
+ "Q1": "Search should look through the title and the description of a task, match parts of words regardless of upper or lower case, and let the user narrow the results to only open or only completed tasks.",
+ "Q2": "All tasks are kept in a single local SQLite file on the user's own computer so they survive restarts of the app, and no synchronisation between devices is needed.",
+ "Q3": "It is a personal app for one person on one computer, so there are no user accounts, logins or permissions.",
+ "Q4": "An empty search should print a friendly 'no tasks found' message, a title that is empty or longer than 100 characters should be rejected with a short explanation, and if the data file cannot be opened the app should say so and stop without damaging the existing tasks.",
+ "Q5": "No task content ever leaves the computer: the app has no AI feature and makes no network calls at all."
+}}

@@ -1,0 +1,11 @@
+STEP 0  phase=P1_REQUIREMENTS  status=AWAITING_REVIEW  (12s)  finished=False  version=1.0.0
+--- agent message ---
+5 user requirements, 7 system requirements, 5 NFRs. Open clarifying questions: 5.
+--- prompt ---
+Answer the open questions ('refine' with answers) or approve anyway.
+--- BLOCKER --- Clarifying questions are still open.
+QUESTION Q1: Which concrete data sources must the first release integrate (named weather provider(s) and market data provider(s)), and which locations/instruments must be covered?
+QUESTION Q2: What exactly may a user express in a rule: which comparison operators, threshold values, time windows or aggregation periods, and may several conditions be combined (AND/OR)?
+QUESTION Q3: How long must collected weather/market data points, user rules and triggered-alert history be retained, and must they survive a restart of the service?
+QUESTION Q4: When a data provider is unreachable, rate-limited or returns stale data, should the system suppress alerts, retry, or notify the user about the degraded data state?
+QUESTION Q5: What is the maximum acceptable delay between a data point becoming available at the provider and the corresponding alert being delivered to the user?

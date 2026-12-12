@@ -1,0 +1,5 @@
+STEP 8  phase=P4_CODE  status=FAILED  (171s)  finished=False  version=1.0.0
+--- agent message ---
+P4_CODE failed: LLMError: LLM did not return parseable JSON: Unterminated string starting at: line 6 column 23 (char 17252) (finish_reason=length, chars=36765, raw saved to debug\bad_json__GeneratedCodePayload_attempt2.txt)
+--- prompt ---
+Retry with 'refine' (optionally with feedback).

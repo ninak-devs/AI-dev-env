@@ -1,0 +1,1 @@
+{"action":"refine","feedback":"Keep the SessionStore in-process as AD-7 says and remove its dependency on SqliteRepository from the component diagram, and since staff members are created by an administrator in this version, add a create-staff use case, endpoint and flow so the Active state of Staff is reachable; fix the last finding consistently as well."}

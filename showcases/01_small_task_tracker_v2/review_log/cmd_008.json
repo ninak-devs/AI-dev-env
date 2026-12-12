@@ -1,0 +1,1 @@
+{"action":"refine","feedback":"Show the blank search case in the behaviour diagrams: when SearchQuery.isBlank() is true, the search skips the text match and returns all tasks that match the selected completion filter, both in the activity diagram and as an alt branch in the sequence diagram."}

@@ -1,0 +1,1 @@
+{"action":"refine","feedback":"docker compose up fails because the compose file requires a .env file that the deployment does not ship: put the settings with sensible defaults directly into the environment section of the compose file, or mark the env_file as optional, so the service starts without any extra file."}

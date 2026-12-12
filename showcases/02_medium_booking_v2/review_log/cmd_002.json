@@ -1,0 +1,1 @@
+{"action":"refine","feedback":"Remove the TLS requirement from NFR-2: the service runs behind the company reverse proxy, which terminates HTTPS, so the application itself serves plain HTTP inside its container; keep the token check as the security requirement."}

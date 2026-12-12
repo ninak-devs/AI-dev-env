@@ -1,0 +1,1 @@
+{"action":"refine","feedback":"Make the storage failure handling agree across the diagrams: add the open-failure branch at app start to the sequence diagram, where the app shows the error and stops, and add the write-failure branch to the activity diagram, where the user sees an error and the existing tasks stay unchanged."}

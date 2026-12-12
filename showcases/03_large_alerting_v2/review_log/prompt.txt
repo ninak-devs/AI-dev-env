@@ -1,0 +1,1 @@
+A service that watches weather and stock market data and alerts users when their rules are triggered. It needs a background worker that collects the data, an event queue between the components, a web frontend and a Docker deployment.

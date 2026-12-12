@@ -1,0 +1,17 @@
+STEP 16  phase=P7_REPRODUCE  status=AWAITING_REVIEW  (9s)  finished=False  version=1.0.0
+--- agent message ---
+CR-1: CR-1 requests adding a low/normal/high priority attribute that defaults to normal, can be chosen when creating or editing a task, is persisted, and causes the task list to show high-priority tasks first.
+
+Affected: REQ-1.1, REQ-1.2, REQ-1.3, REQ-3.1, Task, TaskService, TaskCli, TaskRepository, SqliteTaskRepository
+Expected: Each task should have a priority of low, normal, or high; new tasks should default to normal; the user should be able to choose or change priority during create and edit; the priority should be persisted; and the task list should display high-priority tasks before normal and low-priority tasks.
+Actual: The Task model has no priority attribute, the CLI has no priority prompt on create or edit, the SQLite schema has no priority column, and listTasks/findAll returns tasks ordered by id, so priority cannot be set, persisted, or used for sorting.
+Steps:
+1. Start the app with a fresh local SQLite database and choose 'Create task'.
+2. Enter a title and description; observe that the CLI prompts only for title and description and offers no priority choice.
+3. Create three tasks in this order: 'Normal task', 'High task', 'Low task'.
+4. Choose 'List tasks'; observe that tasks are displayed in id/insertion order rather than high-priority first.
+5. Inspect the SQLite 'tasks' table schema; observe that there is no priority column.
+6. Choose 'Edit task' for an existing task; observe that the CLI prompts only for a new title and description and offers no priority change.
+Preliminary category: additive
+--- prompt ---
+Approve the analysis to write a failing test, or correct it.

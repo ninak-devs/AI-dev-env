@@ -1,0 +1,10 @@
+STEP 27  phase=P7_DRIFT  status=AWAITING_REVIEW  (0s)  finished=False  version=1.1.0
+--- agent message ---
+No drift between the class diagram and the code.
+Info only: 19 implementation detail(s), e.g. exception classes.
+Sequence and state machine diagrams: 3 warning(s), not counted as drift:
+- sequence_call BookingService.listFreeHours() (sequence diagram, line 181)
+- state Confirmed (state machine diagram)
+- state Active (state machine diagram)
+--- prompt ---
+Approve to finish.

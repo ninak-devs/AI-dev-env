@@ -1,0 +1,1 @@
+{"action":"maintain","feedback":"Staff should be able to give a booking a short title such as Team meeting of at most 60 characters, which the API returns with the booking and the HTML page shows in the room schedule next to the time."}

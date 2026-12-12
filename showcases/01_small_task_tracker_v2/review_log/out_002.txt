@@ -1,0 +1,5 @@
+STEP 2  phase=P2_DESIGN  status=AWAITING_REVIEW  (21s)  finished=False  version=1.0.0
+--- agent message ---
+7/7 diagrams, 5 architectural decisions, audit: consistent.
+--- prompt ---
+Review the seven diagrams. Approve to run the P3 audit, or request changes.

@@ -1,0 +1,9 @@
+{"action": "refine",
+ "feedback": "Build it with the Python standard library only: a collector worker, an evaluator worker and a web server (http.server) that talk through an event queue table in SQLite, deployed with docker compose as three services sharing one volume, with all intervals configurable through environment variables so the tests can run fast.",
+ "answers": {
+ "Q1": "The first release uses built-in simulated providers, one producing temperature and wind for Zurich, Berlin and London and one producing prices for five stock symbols, behind an adapter so a real API can be plugged in later without any network calls today.",
+ "Q2": "A rule compares one metric with a threshold using above or below, either on the latest value or on the average of the last 5 to 60 minutes, and a user may combine at most two such conditions with AND.",
+ "Q3": "Measurements are kept for 48 hours, rules until the user deletes them and the alert history for 30 days, all in a SQLite file on a Docker volume so everything survives a restart.",
+ "Q4": "The collector retries three times with a short backoff, then marks the metric as stale, suppresses alerts on stale data and shows a 'data delayed' badge for that metric in the web frontend.",
+ "Q5": "An alert must appear in the web frontend at most 30 seconds after the data point was collected, and a rule fires only once per crossing until its condition has been false again."
+}}

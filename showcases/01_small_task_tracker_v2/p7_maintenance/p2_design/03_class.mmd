@@ -1,0 +1,93 @@
+classDiagram
+  class Task {
+    +int id
+    +String title
+    +String description
+    +TaskStatus status
+    +TaskPriority priority
+    +DateTime createdAt
+    +DateTime updatedAt
+    +isValidTitle(String title) bool
+    +toggleStatus() void
+  }
+  class TaskStatus {
+    <<enumeration>>
+    Open
+    Completed
+  }
+  class TaskPriority {
+    <<enumeration>>
+    Low
+    Normal
+    High
+  }
+  class StatusFilter {
+    <<enumeration>>
+    All
+    OpenOnly
+    CompletedOnly
+  }
+  class SearchQuery {
+    +String text
+    +StatusFilter filter
+    +isBlank() bool
+    +matches(Task task) bool
+  }
+  class TaskRepository {
+    <<interface>>
+    +open() bool
+    +findAll() List~Task~
+    +findById(int id) Task
+    +save(Task task) Task
+    +delete(int id) void
+    +search(SearchQuery query) List~Task~
+  }
+  class SqliteTaskRepository {
+    -String dbPath
+    +open() bool
+    +findAll() List~Task~
+    +findById(int id) Task
+    +save(Task task) Task
+    +delete(int id) void
+    +search(SearchQuery query) List~Task~
+  }
+  class TitleValidator {
+    +validate(String title) ValidationResult
+  }
+  class TaskService {
+    -TaskRepository repository
+    -TitleValidator validator
+    +start() void
+    +createTask(String title, String description, TaskPriority priority) Task
+    +editTask(int id, String title, String description, TaskPriority priority) Task
+    +toggleCompletion(int id) Task
+    +deleteTask(int id) void
+    +listTasks() List~Task~
+  }
+  class SearchService {
+    -TaskRepository repository
+    +search(SearchQuery query) List~Task~
+  }
+  class TaskCli {
+    +run() void
+    +showMenu() void
+    +promptForTask() void
+    +promptForSearch() void
+  }
+  class ValidationResult {
+    +is_valid
+    +message
+  }
+  Task "1" --> "1" TaskStatus : has status
+  Task "1" --> "1" TaskPriority : has priority
+  SearchQuery "1" --> "1" StatusFilter : uses filter
+  TaskRepository "1" --> "0..*" Task : persists
+  SqliteTaskRepository ..|> TaskRepository : implements
+  TaskService "1" --> "1" TaskRepository : writes through
+  TaskService "1" --> "1" TitleValidator : validates titles with
+  SearchService "1" --> "1" TaskRepository : queries
+  TaskCli "1" --> "1" TaskService : delegates commands and startup to
+  TaskCli "1" --> "1" SearchService : delegates searches to
+  SearchQuery "1" ..> "0..*" Task : matches
+  note for Task "priority defaults to Normal when not chosen"
+  note for TaskService "listTasks() returns tasks ordered High, then Normal, then Low"

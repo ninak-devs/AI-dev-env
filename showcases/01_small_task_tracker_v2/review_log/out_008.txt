@@ -1,0 +1,5 @@
+STEP 8  phase=P3_REFINEMENT  status=AWAITING_REVIEW  (31s)  finished=False  version=1.0.0
+--- agent message ---
+7/7 diagrams, 8 architectural decisions, audit: consistent.
+--- prompt ---
+Approve the design for code generation, or request a refinement.

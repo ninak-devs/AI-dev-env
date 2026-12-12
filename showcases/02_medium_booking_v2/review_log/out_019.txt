@@ -1,0 +1,11 @@
+STEP 19  phase=P7_FAILING_TEST  status=AWAITING_REVIEW  (53s)  finished=False  version=1.0.0
+--- agent message ---
+New test module(s): tests/test_cr1_booking_title.py
+RED as expected: 7 new test(s) fail.
+FAILED tests/test_cr1_booking_title.py::test_booking_title_returned_in_api - ...
+FAILED tests/test_cr1_booking_title.py::test_booking_title_too_long_rejected
+FAILED tests/test_cr1_booking_title.py::test_booking_title_exactly_60_accepted
+FAILED tests/test_cr1_booking_title.py::test_html_page_shows_booking_title - ...
+FAILED tests/test_cr1_booking_title.py::test_html_form_accepts_title - Assert...
+--- prompt ---
+Approve the failing test to implement the fix, or refine the test.

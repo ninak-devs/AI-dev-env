@@ -1,0 +1,8 @@
+feat: added a Paused rule status with pause/resume endpoints and repo...
+
+Maintenance CR-1 (additive, minor): 1.0.0 -> 1.1.0
+
+Request: Users should be able to pause a rule and resume it later: a paused rule keeps all its settings and stays in the list marked as paused, but it is not evaluated and never fires until it is resumed.
+Fix: Added a Paused rule status with pause/resume endpoints and repository support so paused rules remain visible but are excluded from evaluation until resumed.
+Aligned in this commit: requirements, all seven diagrams (P3 refine), code, tests, CHANGELOG.md, deployment (regenerated in P6)
+New tests: tests/test_cr1_pause_resume.py

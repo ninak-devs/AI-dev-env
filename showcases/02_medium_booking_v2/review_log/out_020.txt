@@ -1,0 +1,7 @@
+STEP 20  phase=P7_FIX  status=AWAITING_REVIEW  (42s)  finished=False  version=1.0.0
+--- agent message ---
+Added a persisted booking title of at most 60 characters, validated it, returned it in API responses, and displayed it in the HTML booking schedule and form.
+Changed: app/models.py, app/repository.py, app/service.py, app/web.py
+GREEN: all 11 test files pass, coverage 90%, self-healing attempts 0.
+--- prompt ---
+Review the diff. Approve to classify and version the change.

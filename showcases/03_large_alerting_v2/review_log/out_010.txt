@@ -1,0 +1,5 @@
+STEP 10  phase=P5_TEST_RUN  status=AWAITING_REVIEW  (26s)  finished=False  version=1.0.0
+--- agent message ---
+Tests passed. Coverage 87%. Self-healing attempts: 1. Self-healing changed the source code, review it before approving.
+--- prompt ---
+Approve to continue to deployment, 'bugfix' to send the failures back to P4, or 'refine' to regenerate the tests.

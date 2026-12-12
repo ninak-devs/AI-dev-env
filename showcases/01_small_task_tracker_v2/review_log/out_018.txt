@@ -1,0 +1,7 @@
+STEP 18  phase=P7_FIX  status=AWAITING_REVIEW  (58s)  finished=False  version=1.0.0
+--- agent message ---
+Added persisted low/normal/high task priority with normal default, create/edit support, CLI prompts, and high-priority-first ordering.
+Changed: app/cli.py, app/models.py, app/repository.py, app/service.py
+GREEN: all 11 test files pass, coverage 94%, self-healing attempts 0.
+--- prompt ---
+Review the diff. Approve to classify and version the change.

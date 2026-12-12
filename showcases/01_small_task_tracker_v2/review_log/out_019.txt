@@ -1,0 +1,7 @@
+STEP 19  phase=P7_CLASSIFY  status=AWAITING_REVIEW  (1s)  finished=False  version=1.0.0
+--- agent message ---
+Category: additive. SemVer: minor (1.0.0 -> 1.1.0).
+The change adds new task priority functionality, including a new public TaskPriority API, without altering existing behavior in a breaking way. This is backwards-compatible new functionality, so it warrants a minor version bump.
+Public API changes: added TaskPriority
+--- prompt ---
+Approve the classification, or edit category/bump manually.

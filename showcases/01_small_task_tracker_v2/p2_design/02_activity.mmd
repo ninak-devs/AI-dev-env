@@ -1,0 +1,63 @@
+flowchart TD
+  subgraph UserLane["User"]
+    Start([Start])
+    Menu["Open app and view task list"]
+    Choice{"Which action?"}
+    Input["Enter title and description"]
+    Query["Enter search text and completion filter"]
+    ReadMsg["Read message"]
+    End([End])
+  end
+  subgraph SystemLane["System"]
+    StartSvc["TaskService.start()"]
+    OpenDB["Open SQLite data file via TaskRepository.open()"]
+    DBOK{"Data file opened?"}
+    ErrDB["Show clear storage error message"]
+    Stop([Stop app without touching the file])
+    Valid{"Title non-blank, not whitespace-only, and <= 100 chars?"}
+    ErrTitle["Show short validation explanation"]
+    WriteOK{"Write succeeded?"}
+    ErrWrite["Show short storage error message; existing tasks unchanged"]
+    Apply["Refresh displayed task list"]
+    Blank{"SearchQuery.isBlank()?"}
+    FilterOnly["Skip text match: select all tasks matching the completion filter"]
+    Search["Match query as case-insensitive substring in title or description, then apply completion filter"]
+    Results{"Any matching tasks?"}
+    NoRes["Show 'No tasks found' message"]
+    Show["Display matching tasks"]
+  end
+  subgraph StorageLane["Storage (SQLite file)"]
+    ReadTasks["Read all tasks"]
+    WriteTask["Insert / update / delete task"]
+  end
+  Start --> StartSvc
+  StartSvc --> OpenDB
+  OpenDB --> DBOK
+  DBOK -->|no| ErrDB
+  ErrDB --> Stop
+  DBOK -->|yes| ReadTasks
+  ReadTasks --> Menu
+  Menu --> Choice
+  Choice -->|create or edit| Input
+  Choice -->|toggle or delete| WriteTask
+  Choice -->|search| Query
+  Choice -->|exit| End
+  Input --> Valid
+  Valid -->|no| ErrTitle
+  ErrTitle --> ReadMsg
+  ReadMsg --> Menu
+  Valid -->|yes| WriteTask
+  WriteTask --> WriteOK
+  WriteOK -->|no| ErrWrite
+  ErrWrite --> ReadMsg
+  WriteOK -->|yes| Apply
+  Apply --> Menu
+  Query --> Blank
+  Blank -->|yes| FilterOnly
+  Blank -->|no| Search
+  FilterOnly --> Results
+  Search --> Results
+  Results -->|no| NoRes
+  NoRes --> ReadMsg
+  Results -->|yes| Show
+  Show --> Menu

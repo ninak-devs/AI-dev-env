@@ -1,0 +1,23 @@
+flowchart TB
+  Browser(["<<device>>\nUser Browser"])
+  subgraph DockerHost["<<device>>\nDocker Host"]
+    subgraph CollectorEnv["<<executionEnvironment>>\ncollector container"]
+      CollectorArt["<<artifact>>\ncollector.py"]
+    end
+    subgraph EvaluatorEnv["<<executionEnvironment>>\nevaluator container"]
+      EvaluatorArt["<<artifact>>\nevaluator.py"]
+    end
+    subgraph WebEnv["<<executionEnvironment>>\nweb container"]
+      WebArt["<<artifact>>\nweb_server.py"]
+    end
+    subgraph VolumeNode["<<device>>\nDocker named volume alertdata"]
+      DBArt["<<artifact>>\nalerts.sqlite3"]
+    end
+  end
+  Browser -->|"HTTP: HTML pages, rule forms, alert list"| WebArt
+  CollectorEnv -->|"mounts named volume alertdata"| VolumeNode
+  EvaluatorEnv -->|"mounts named volume alertdata"| VolumeNode
+  WebEnv -->|"mounts named volume alertdata"| VolumeNode
+  CollectorArt -->|"SQLite file I/O: measurements and measurement events (no PII)"| DBArt
+  EvaluatorArt -->|"SQLite file I/O: queue events, rules, alerts"| DBArt
+  WebArt -->|"SQLite file I/O: rules, metrics, alerts and alert queue events"| DBArt

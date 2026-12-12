@@ -1,0 +1,17 @@
+STEP 18  phase=P7_REPRODUCE  status=AWAITING_REVIEW  (6s)  finished=False  version=1.0.0
+--- agent message ---
+CR-1: CR-1 requests adding a short booking title of at most 60 characters that is stored, returned by the API, and displayed next to the time in the HTML room schedule.
+
+Affected: REQ-2.1, REQ-4.4, REQ-4.5, Booking, BookingService, SqliteRepository, BookingHttpHandler
+Expected: A booking accepts a short title of at most 60 characters, stores it persistently, returns it in booking API responses, and displays it in the HTML room schedule next to the booked time; titles longer than 60 characters are rejected with a clear validation error.
+Actual: Bookings have no title field in the model, database schema, API response, or HTML form; any supplied title is ignored, no title is returned by the API, and the HTML room schedule shows only free hours and booking times without titles.
+Steps:
+1. Start the application and authenticate as an administrator using a valid API token.
+2. Create an open room via POST /rooms with a unique name.
+3. Create a booking via POST /bookings with JSON fields roomId, date, startHour, endHour, and title set to 'Team meeting'.
+4. Call GET /bookings with the same staff token and inspect the returned booking JSON for a title field.
+5. Open GET / in a browser or HTTP client, sign in with the staff token, and inspect the room schedule for the booking title next to the booked time.
+6. Submit another booking with a title longer than 60 characters and observe whether it is rejected with HTTP 400.
+Preliminary category: additive
+--- prompt ---
+Approve the analysis to write a failing test, or correct it.

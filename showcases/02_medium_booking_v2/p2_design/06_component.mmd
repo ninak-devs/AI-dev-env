@@ -1,0 +1,25 @@
+flowchart LR
+  Proxy(["Company Reverse Proxy"])
+  subgraph App["Booking Application (single Python process)"]
+    HTTP["<<component>>\nBookingHttpHandler"]
+    AUTH["<<component>>\nTokenAuthenticator"]
+    SESS["<<component>>\nSessionStore"]
+    BOOK["<<component>>\nBookingService"]
+    ROOMS["<<component>>\nRoomService"]
+    STAFFS["<<component>>\nStaffService"]
+    RET["<<component>>\nRetentionJob"]
+    REPO["<<component>>\nSqliteRepository"]
+  end
+  DB[("<<component>>\nSQLite Database")]
+  Proxy -.->|"<<use>> health probe, JSON API, HTML forms"| HTTP
+  HTTP -.->|"<<use>>"| AUTH
+  HTTP -.->|"<<use>>"| SESS
+  HTTP -.->|"<<use>>"| BOOK
+  HTTP -.->|"<<use>>"| ROOMS
+  HTTP -.->|"<<use>>"| STAFFS
+  AUTH -.->|"<<use>>"| REPO
+  BOOK -.->|"<<use>>"| REPO
+  ROOMS -.->|"<<use>>"| REPO
+  STAFFS -.->|"<<use>>"| REPO
+  RET -.->|"<<use>>"| REPO
+  REPO -.->|"<<use>>"| DB

@@ -1,0 +1,7 @@
+STEP 22  phase=P7_ALIGN  status=AWAITING_REVIEW  (88s)  finished=False  version=1.0.0
+--- agent message ---
+Requirements updated (+1 system requirements), diagrams refined. No drift between the class diagram and the code.
+Design audit: consistent.
+Version after approval: 1.1.0. The commit message is ready in the Maintenance view.
+--- prompt ---
+Approve to close the change request; P6 then regenerates the deployment for the changed code.

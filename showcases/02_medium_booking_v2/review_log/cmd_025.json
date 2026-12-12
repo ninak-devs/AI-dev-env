@@ -1,0 +1,1 @@
+{"action":"refine","feedback":"Same problem as before the change request: the compose file again requires a .env file that is not shipped; put the settings with defaults into the environment section of the compose file so the service starts without any extra file."}

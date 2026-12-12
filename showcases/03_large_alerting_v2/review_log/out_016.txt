@@ -1,0 +1,10 @@
+STEP 16  phase=P7_FAILING_TEST  status=AWAITING_REVIEW  (78s)  finished=False  version=1.0.0
+--- agent message ---
+New test module(s): tests/test_cr1_pause_resume.py
+RED as expected: 4 new test(s) fail.
+FAILED tests/test_cr1_pause_resume.py::test_pause_rule_keeps_settings_and_status
+FAILED tests/test_cr1_pause_resume.py::test_paused_rule_not_evaluated_and_no_alert
+FAILED tests/test_cr1_pause_resume.py::test_resume_rule_evaluates_and_fires_on_crossing
+FAILED tests/test_cr1_pause_resume.py::test_resume_preserves_last_result - As...
+--- prompt ---
+Approve the failing test to implement the fix, or refine the test.

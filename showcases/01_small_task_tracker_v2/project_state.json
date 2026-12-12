@@ -1,0 +1,1426 @@
+{
+  "project_name": "01_small_task_tracker_v2",
+  "current_phase": "P7_DRIFT",
+  "human_feedback": null,
+  "requirements": {
+    "raw_prompt": "A small to-do app to manage and search tasks.",
+    "is_ambiguous": false,
+    "clarification_questions": [
+      {
+        "id": "Q1",
+        "category": "Scope",
+        "question": "Which task attributes must be searchable (for example title only, or also description, due date, priority, tags, completion state), and must search support partial-word matching, exact phrases, or filtering combined with search?",
+        "answer": "Search should look through the title and the description of a task, match parts of words regardless of upper or lower case, and let the user narrow the results to only open or only completed tasks."
+      },
+      {
+        "id": "Q2",
+        "category": "Data Persistence",
+        "question": "Where must task data be stored and for how long (for example local device only, or a server-side database), and must data survive app reinstall or be synchronised across multiple devices?",
+        "answer": "All tasks are kept in a single local SQLite file on the user's own computer so they survive restarts of the app, and no synchronisation between devices is needed."
+      },
+      {
+        "id": "Q3",
+        "category": "Scope",
+        "question": "Is the app single-user on one device, or must multiple users have separate accounts with isolated task lists and role-based permissions?",
+        "answer": "It is a personal app for one person on one computer, so there are no user accounts, logins or permissions."
+      },
+      {
+        "id": "Q4",
+        "category": "Error Handling",
+        "question": "What must happen when a search returns no results, when input is invalid (for example an empty or over-long task title), or when the storage layer is unavailable?",
+        "answer": "An empty search should print a friendly 'no tasks found' message, a title that is empty or longer than 100 characters should be rejected with a short explanation, and if the data file cannot be opened the app should say so and stop without damaging the existing tasks."
+      },
+      {
+        "id": "Q5",
+        "category": "AI Boundary",
+        "question": "Does any part of the app send task content to an external service (for example an AI-based search, summarisation or prioritisation feature), and if so which data may leave the system?",
+        "answer": "No task content ever leaves the computer: the app has no AI feature and makes no network calls at all."
+      }
+    ],
+    "user_requirements": [
+      "UR-1: A single user can manage a personal to-do list by creating, viewing, editing, completing/uncompleting, and deleting tasks.",
+      "UR-2: The user can search tasks by title and description using case-insensitive partial-word matching and can filter results to open or completed tasks.",
+      "UR-3: Task data persists locally across app restarts in a single SQLite file on the user's computer, with no accounts, logins, permissions, or device synchronisation.",
+      "UR-4: The app handles invalid task titles, zero search results, and unavailable storage with clear messages and without damaging existing tasks.",
+      "UR-5: The app operates fully offline and never sends task content to any external service or makes network calls.",
+      "UR-6: Each task carries a priority of low, normal, or high that defaults to normal, can be chosen when creating or editing a task, and the task list shows high-priority tasks first."
+    ],
+    "system_requirements": [
+      {
+        "id": "REQ-1.1",
+        "user_requirement_ref": "UR-1",
+        "title": "Create a task",
+        "specification": "The app shall allow the user to create a task with a required title and an optional description. A new task shall default to open (not completed). The title shall be accepted only if it is not empty, not whitespace-only, and not longer than 100 characters. If the title is invalid, the app shall reject the creation with a short explanation and shall not save the task.",
+        "acceptance_criteria": [
+          "A title of 1 to 100 non-whitespace characters creates a task with the entered title and description.",
+          "A new task is stored with completion state open.",
+          "An empty title is rejected with a short explanation and no task is saved.",
+          "A whitespace-only title is rejected with a short explanation and no task is saved.",
+          "A title of 101 characters is rejected with a short explanation and no task is saved."
+        ]
+      },
+      {
+        "id": "REQ-1.2",
+        "user_requirement_ref": "UR-1",
+        "title": "View task list",
+        "specification": "The app shall display all stored tasks with at least the title, description, completion state, and priority. After a task is created, edited, completed, uncompleted, or deleted, the displayed list shall reflect the current stored state.",
+        "acceptance_criteria": [
+          "After creating a task, the task appears in the displayed list with its title, description, and completion state.",
+          "After editing a task title or description, the displayed list shows the updated values.",
+          "After toggling completion, the displayed list shows the updated completion state.",
+          "After deleting a task, the task no longer appears in the displayed list.",
+          "Each task in the displayed list shows its priority (low, normal, or high).",
+          "After editing a task's priority, the displayed list shows the updated priority."
+        ]
+      },
+      {
+        "id": "REQ-1.3",
+        "user_requirement_ref": "UR-1",
+        "title": "Edit a task",
+        "specification": "The app shall allow the user to change the title and description of an existing task. The title validation rules from REQ-1.1 shall apply. Valid changes shall be persisted; invalid changes shall be rejected with a short explanation and the existing task shall remain unchanged.",
+        "acceptance_criteria": [
+          "Editing a task to a valid title and description persists the new values.",
+          "Editing a task to an empty title is rejected with a short explanation and the original title remains stored.",
+          "Editing a task to a title longer than 100 characters is rejected with a short explanation and the original title remains stored.",
+          "After a rejected edit, the task still appears in the list with its previous values."
+        ]
+      },
+      {
+        "id": "REQ-1.4",
+        "user_requirement_ref": "UR-1",
+        "title": "Toggle task completion",
+        "specification": "The app shall allow the user to mark an open task as completed and a completed task as open. The change shall be persisted immediately and reflected in the task list and in search filters.",
+        "acceptance_criteria": [
+          "Marking an open task completed changes its stored completion state to completed.",
+          "Marking a completed task open changes its stored completion state to open.",
+          "The updated completion state is visible in the task list after the toggle.",
+          "The updated completion state affects whether the task appears under the open-only or completed-only filter."
+        ]
+      },
+      {
+        "id": "REQ-1.5",
+        "user_requirement_ref": "UR-1",
+        "title": "Delete a task",
+        "specification": "The app shall allow the user to delete an existing task. After deletion, the task shall no longer appear in the task list or in any search result, and the deletion shall be persisted.",
+        "acceptance_criteria": [
+          "Deleting a task removes it from the displayed task list.",
+          "A deleted task does not appear in any subsequent search result.",
+          "After restarting the app, the deleted task is still absent."
+        ]
+      },
+      {
+        "id": "REQ-1.6",
+        "user_requirement_ref": "UR-6",
+        "title": "Task priority attribute",
+        "specification": "Each task shall have exactly one priority with the allowed values low, normal, and high. A task created without an explicit priority choice shall be stored with priority normal. The user shall be able to choose the priority when creating a task and when editing an existing task. The chosen priority shall be persisted with the task and shall survive app restarts. A priority value outside the allowed set shall be rejected with a short explanation and shall not create or modify a task.",
+        "acceptance_criteria": [
+          "Creating a task without choosing a priority stores the task with priority normal.",
+          "Creating a task with priority low, normal, or high stores exactly that priority.",
+          "Editing a task's priority to low, normal, or high persists the new priority.",
+          "After restarting the app, a task's stored priority is unchanged.",
+          "A priority value outside {low, normal, high} is rejected with a short explanation and no task is created or modified.",
+          "The priority of a task is independent of its completion state: toggling completion does not change the stored priority."
+        ]
+      },
+      {
+        "id": "REQ-1.7",
+        "user_requirement_ref": "UR-6",
+        "title": "Task list ordering by priority",
+        "specification": "The displayed task list shall be ordered by priority so that all high-priority tasks appear before all normal-priority tasks, and all normal-priority tasks appear before all low-priority tasks. Tasks with the same priority shall keep a stable relative order between displays. The ordering shall be recomputed from the stored priority after any create, edit, or delete operation and after an app restart.",
+        "acceptance_criteria": [
+          "With tasks of all three priorities present, every high-priority task is listed before every normal-priority task, and every normal-priority task before every low-priority task.",
+          "After editing a low-priority task to high priority, that task appears in the high-priority group on the next display of the list.",
+          "After editing a high-priority task to low priority, that task appears in the low-priority group on the next display of the list.",
+          "After creating a new high-priority task, it appears before all normal- and low-priority tasks in the list.",
+          "After restarting the app, the task list is still ordered high, then normal, then low.",
+          "Tasks sharing the same priority keep the same relative order across consecutive displays without intervening changes."
+        ]
+      },
+      {
+        "id": "REQ-2.1",
+        "user_requirement_ref": "UR-2",
+        "title": "Search title and description",
+        "specification": "For a non-empty search query, the app shall return tasks whose title or description contains the query as a case-insensitive substring, including partial-word matches. Matching shall not require whole words or exact phrases.",
+        "acceptance_criteria": [
+          "A query of 'rep' matches a task titled 'Report'.",
+          "A query of 'REP' matches a task titled 'Report'.",
+          "A query of 'port' matches a task titled 'Report'.",
+          "A query that appears only in a task description matches that task.",
+          "A query that appears in neither title nor description does not match the task."
+        ]
+      },
+      {
+        "id": "REQ-2.2",
+        "user_requirement_ref": "UR-2",
+        "title": "Filter search results by completion state",
+        "specification": "The app shall allow the user to filter search results by completion state: all tasks, only open tasks, or only completed tasks. The filter shall combine with the text query using logical AND.",
+        "acceptance_criteria": [
+          "With the all-tasks filter, matching open and completed tasks are both returned.",
+          "With the open-only filter, matching completed tasks are excluded.",
+          "With the completed-only filter, matching open tasks are excluded.",
+          "A text query and a completion filter applied together return only tasks that satisfy both conditions."
+        ]
+      },
+      {
+        "id": "REQ-2.3",
+        "user_requirement_ref": "UR-2",
+        "title": "No search results message",
+        "specification": "When a search or filtered search returns zero matching tasks, the app shall display a friendly message containing 'No tasks found' and shall not display an error or crash.",
+        "acceptance_criteria": [
+          "A search with no matching tasks displays a message containing 'No tasks found'.",
+          "A filtered search with no matching tasks displays a message containing 'No tasks found'.",
+          "The app remains running and usable after displaying the no-results message."
+        ]
+      },
+      {
+        "id": "REQ-2.4",
+        "user_requirement_ref": "UR-2",
+        "title": "Blank search query",
+        "specification": "When the search query is empty or whitespace-only, the app shall apply no text filter and shall return all tasks that match the selected completion filter.",
+        "acceptance_criteria": [
+          "A blank query with the all-tasks filter displays all stored tasks.",
+          "A blank query with the open-only filter displays all open tasks.",
+          "A blank query with the completed-only filter displays all completed tasks."
+        ]
+      },
+      {
+        "id": "REQ-3.1",
+        "user_requirement_ref": "UR-3",
+        "title": "Local SQLite persistence",
+        "specification": "The app shall store all tasks in a single local SQLite database file on the user's computer. Task data, including each task's priority, shall survive normal app restarts. The app shall not require or provide synchronisation between devices.",
+        "acceptance_criteria": [
+          "After creating a task and restarting the app, the task is still present.",
+          "After editing, completing, or deleting a task and restarting the app, the change is still present.",
+          "After setting a task's priority and restarting the app, the priority is still present.",
+          "All tasks are stored in one local SQLite database file.",
+          "No device-synchronisation feature or configuration is present."
+        ]
+      },
+      {
+        "id": "REQ-3.2",
+        "user_requirement_ref": "UR-3",
+        "title": "Single-user operation without accounts",
+        "specification": "The app shall operate as a single-user personal app with no user accounts, login, logout, roles, or permissions. All tasks belong to the one local user.",
+        "acceptance_criteria": [
+          "The app opens and provides task management without requiring credentials.",
+          "No account creation, login, logout, role, or permission screens are present.",
+          "All stored tasks are visible to the single local user."
+        ]
+      },
+      {
+        "id": "REQ-4.1",
+        "user_requirement_ref": "UR-4",
+        "title": "Invalid title error handling",
+        "specification": "When a create or edit operation receives an empty, whitespace-only, or longer-than-100-character title, the app shall reject the operation and display a short explanation. No task shall be created or modified by the rejected operation.",
+        "acceptance_criteria": [
+          "An empty title on create is rejected with a short explanation and no task is created.",
+          "A whitespace-only title on create is rejected with a short explanation and no task is created.",
+          "A title longer than 100 characters on create is rejected with a short explanation and no task is created.",
+          "An invalid title on edit is rejected with a short explanation and the existing task remains unchanged."
+        ]
+      },
+      {
+        "id": "REQ-4.2",
+        "user_requirement_ref": "UR-4",
+        "title": "Storage open failure handling",
+        "specification": "If the SQLite data file cannot be opened, the app shall display a clear error message and stop. It shall not create, overwrite, truncate, or delete the existing data file.",
+        "acceptance_criteria": [
+          "When the data file cannot be opened, the app displays a clear error message.",
+          "After displaying the error, the app stops and does not continue normal operation.",
+          "The existing data file remains byte-for-byte unchanged after the app stops, verified by an unchanged checksum."
+        ]
+      },
+      {
+        "id": "REQ-5.1",
+        "user_requirement_ref": "UR-5",
+        "title": "No AI and no network calls",
+        "specification": "The app shall have no AI features and shall make no network calls. Task content, including task priority, shall never be sent to any external service.",
+        "acceptance_criteria": [
+          "Network monitoring during create, list, edit, complete, delete, and search operations shows zero outbound network connections.",
+          "No AI feature, external-service configuration, or network configuration is present in the app.",
+          "Task content remains only in the local SQLite database file and is not transmitted externally."
+        ]
+      }
+    ],
+    "non_functional_requirements": [
+      {
+        "id": "NFR-1",
+        "category": "Performance",
+        "constraint": "Search over a database of up to 10,000 tasks returns and displays results within 1 second on a typical personal computer."
+      },
+      {
+        "id": "NFR-2",
+        "category": "Privacy/GDPR",
+        "constraint": "Zero outbound network connections and zero transmission of task content during all app operations."
+      },
+      {
+        "id": "NFR-3",
+        "category": "Security",
+        "constraint": "The SQLite data file is accessible only to the local OS user account running the app; no other user account has read/write access by default."
+      },
+      {
+        "id": "NFR-4",
+        "category": "Availability",
+        "constraint": "100% of core task operations (create, list, edit, complete, delete, search) work without network connectivity."
+      },
+      {
+        "id": "NFR-5",
+        "category": "Usability",
+        "constraint": "All validation and storage error messages are displayed within 1 second of the triggering action and are no longer than 200 characters."
+      },
+      {
+        "id": "NFR-6",
+        "category": "Security",
+        "constraint": "On storage open failure, the existing SQLite file remains byte-for-byte unchanged (same checksum) after the app stops."
+      },
+      {
+        "id": "NFR-7",
+        "category": "Performance",
+        "constraint": "Priority-based ordering of the task list for up to 10,000 tasks is computed and displayed within 1 second on a typical personal computer."
+      }
+    ],
+    "is_approved": true
+  },
+  "design": {
+    "use_case_diagram": "flowchart LR\n  User([\"User\"])\n  subgraph SystemBoundary[\"To-Do App\"]\n    UC1([\"Create Task\"])\n    UC2([\"View Task List\"])\n    UC3([\"Edit Task\"])\n    UC4([\"Toggle Task Completion\"])\n    UC5([\"Delete Task\"])\n    UC6([\"Search Tasks\"])\n    UC7([\"Filter Tasks by Completion State\"])\n    UC8([\"Validate Task Title\"])\n    UC9([\"Show No Tasks Found Message\"])\n    UC10([\"Report Storage Failure\"])\n    UC11([\"Set Task Priority\"])\n    UC12([\"Order Task List by Priority\"])\n  end\n  User --> UC1\n  User --> UC2\n  User --> UC3\n  User --> UC4\n  User --> UC5\n  User --> UC6\n  UC1 -.->|\"<<include>>\"| UC8\n  UC3 -.->|\"<<include>>\"| UC8\n  UC1 -.->|\"<<include>>\"| UC11\n  UC3 -.->|\"<<include>>\"| UC11\n  UC1 -.->|\"<<include>>\"| UC2\n  UC3 -.->|\"<<include>>\"| UC2\n  UC4 -.->|\"<<include>>\"| UC2\n  UC5 -.->|\"<<include>>\"| UC2\n  UC2 -.->|\"<<include>>\"| UC12\n  UC7 -.->|\"<<extend>>\"| UC6\n  UC9 -.->|\"<<extend>>\"| UC6\n  UC10 -.->|\"<<extend>>\"| UC2",
+    "activity_diagram": "flowchart TD\n  subgraph UserLane[\"User\"]\n    Start([Start])\n    Menu[\"Open app and view task list\"]\n    Choice{\"Which action?\"}\n    Input[\"Enter title, description, and priority (default Normal)\"]\n    Query[\"Enter search text and completion filter\"]\n    ReadMsg[\"Read message\"]\n    End([End])\n  end\n  subgraph SystemLane[\"System\"]\n    StartSvc[\"TaskService.start()\"]\n    OpenDB[\"Open SQLite data file via TaskRepository.open()\"]\n    DBOK{\"Data file opened?\"}\n    ErrDB[\"Show clear storage error message\"]\n    Stop([Stop app without touching the file])\n    Valid{\"Title non-blank, not whitespace-only, and <= 100 chars?\"}\n    ErrTitle[\"Show short validation explanation\"]\n    PriorityValid{\"Priority in {Low, Normal, High}?\"}\n    ErrPriority[\"Show short priority explanation\"]\n    WriteOK{\"Write succeeded?\"}\n    ErrWrite[\"Show short storage error message; existing tasks unchanged\"]\n    Apply[\"Refresh displayed task list\"]\n    Order[\"Order tasks High, then Normal, then Low; stable within same priority\"]\n    Blank{\"SearchQuery.isBlank()?\"}\n    FilterOnly[\"Skip text match: select all tasks matching the completion filter\"]\n    Search[\"Match query as case-insensitive substring in title or description, then apply completion filter\"]\n    Results{\"Any matching tasks?\"}\n    NoRes[\"Show 'No tasks found' message\"]\n    Show[\"Display matching tasks\"]\n  end\n  subgraph StorageLane[\"Storage (SQLite file)\"]\n    ReadTasks[\"Read all tasks\"]\n    WriteTask[\"Insert / update / delete task\"]\n  end\n  Start --> StartSvc\n  StartSvc --> OpenDB\n  OpenDB --> DBOK\n  DBOK -->|no| ErrDB\n  ErrDB --> Stop\n  DBOK -->|yes| ReadTasks\n  ReadTasks --> Order\n  Order --> Menu\n  Menu --> Choice\n  Choice -->|create or edit| Input\n  Choice -->|toggle or delete| WriteTask\n  Choice -->|search| Query\n  Choice -->|exit| End\n  Input --> Valid\n  Valid -->|no| ErrTitle\n  ErrTitle --> ReadMsg\n  ReadMsg --> Menu\n  Valid -->|yes| PriorityValid\n  PriorityValid -->|no| ErrPriority\n  ErrPriority --> ReadMsg\n  PriorityValid -->|yes| WriteTask\n  WriteTask --> WriteOK\n  WriteOK -->|no| ErrWrite\n  ErrWrite --> ReadMsg\n  WriteOK -->|yes| Apply\n  Apply --> Order\n  Query --> Blank\n  Blank -->|yes| FilterOnly\n  Blank -->|no| Search\n  FilterOnly --> Results\n  Search --> Results\n  Results -->|no| NoRes\n  NoRes --> ReadMsg\n  Results -->|yes| Show\n  Show --> Menu",
+    "class_diagram": "classDiagram\n  class Task {\n    +int id\n    +String title\n    +String description\n    +TaskStatus status\n    +TaskPriority priority\n    +DateTime createdAt\n    +DateTime updatedAt\n    +isValidTitle(String title) bool\n    +toggleStatus() void\n  }\n  class TaskStatus {\n    <<enumeration>>\n    Open\n    Completed\n  }\n  class TaskPriority {\n    <<enumeration>>\n    Low\n    Normal\n    High\n  }\n  class StatusFilter {\n    <<enumeration>>\n    All\n    OpenOnly\n    CompletedOnly\n  }\n  class SearchQuery {\n    +String text\n    +StatusFilter filter\n    +isBlank() bool\n    +matches(Task task) bool\n  }\n  class TaskRepository {\n    <<interface>>\n    +open() bool\n    +findAll() List~Task~\n    +findById(int id) Task\n    +save(Task task) Task\n    +delete(int id) void\n    +search(SearchQuery query) List~Task~\n  }\n  class SqliteTaskRepository {\n    -String dbPath\n    +open() bool\n    +findAll() List~Task~\n    +findById(int id) Task\n    +save(Task task) Task\n    +delete(int id) void\n    +search(SearchQuery query) List~Task~\n  }\n  class TitleValidator {\n    +validate(String title) ValidationResult\n  }\n  class TaskService {\n    -TaskRepository repository\n    -TitleValidator validator\n    +start() void\n    +createTask(String title, String description, TaskPriority priority) Task\n    +editTask(int id, String title, String description, TaskPriority priority) Task\n    +toggleCompletion(int id) Task\n    +deleteTask(int id) void\n    +listTasks() List~Task~\n  }\n  class SearchService {\n    -TaskRepository repository\n    +search(SearchQuery query) List~Task~\n  }\n  class TaskCli {\n    +run() void\n    +showMenu() void\n    +promptForTask() void\n    +promptForSearch() void\n  }\n  class ValidationResult {\n    +is_valid\n    +message\n  }\n  Task \"1\" --> \"1\" TaskStatus : has status\n  Task \"1\" --> \"1\" TaskPriority : has priority\n  SearchQuery \"1\" --> \"1\" StatusFilter : uses filter\n  TaskRepository \"1\" --> \"0..*\" Task : persists\n  SqliteTaskRepository ..|> TaskRepository : implements\n  TaskService \"1\" --> \"1\" TaskRepository : writes through\n  TaskService \"1\" --> \"1\" TitleValidator : validates titles with\n  SearchService \"1\" --> \"1\" TaskRepository : queries\n  TaskCli \"1\" --> \"1\" TaskService : delegates commands and startup to\n  TaskCli \"1\" --> \"1\" SearchService : delegates searches to\n  SearchQuery \"1\" ..> \"0..*\" Task : matches\n  note for Task \"priority defaults to Normal when not chosen\"\n  note for TaskService \"listTasks() returns tasks ordered High, then Normal, then Low\"",
+    "state_machine_diagram": "stateDiagram-v2\n  %% entities: Task\n  [*] --> Open : create task with valid title and priority\n  Open --> Completed : mark completed\n  Completed --> Open : mark open\n  Open --> [*] : delete task\n  Completed --> [*] : delete task\n  note right of Open : Priority (Low, Normal, High) is orthogonal to status\n  note right of Completed : Priority (Low, Normal, High) is orthogonal to status",
+    "sequence_diagram": "sequenceDiagram\n  actor User\n  participant CLI as TaskCli\n  participant TaskService\n  participant Validator as TitleValidator\n  participant Repository as TaskRepository\n  participant SqliteRepo as SqliteTaskRepository\n  participant SearchService\n\n  User->>CLI: start app\n  CLI->>TaskService: start()\n  TaskService->>Repository: open()\n  Repository->>SqliteRepo: open()\n  alt data file cannot be opened\n    SqliteRepo-->>Repository: StorageError\n    Repository-->>TaskService: StorageError\n    TaskService-->>CLI: StorageError\n    CLI-->>User: show clear storage error message\n    CLI->>CLI: stop app without modifying the file\n  else data file opened\n    SqliteRepo-->>Repository: opened\n    Repository-->>TaskService: opened\n    TaskService->>Repository: findAll()\n    Repository->>SqliteRepo: SELECT tasks ORDER BY priority rank (High, Normal, Low)\n    SqliteRepo-->>Repository: tasks ordered High, then Normal, then Low\n    Repository-->>TaskService: ordered task list\n    TaskService-->>CLI: ordered task list\n    CLI-->>User: show task list ordered High, then Normal, then Low\n  end\n\n  User->>CLI: choose \"create task\" and submit title, description, and priority (default Normal)\n  CLI->>TaskService: createTask(title, description, priority)\n  TaskService->>Validator: validate(title)\n  Validator-->>TaskService: valid or invalid\n  alt title invalid (blank, whitespace-only, or > 100 chars)\n    TaskService-->>CLI: ValidationError(\"Title must be 1-100 characters\")\n    CLI-->>User: show short explanation, no task saved\n  else title valid\n    TaskService->>TaskService: priority in {Low, Normal, High}?\n    alt priority invalid\n      TaskService-->>CLI: ValidationError(\"Priority must be Low, Normal, or High\")\n      CLI-->>User: show short explanation, no task saved\n    else priority valid\n      TaskService->>Repository: save(Task(status = Open, priority = priority))\n      Repository->>SqliteRepo: save(task)\n      SqliteRepo->>SqliteRepo: INSERT task row with priority\n      alt write fails\n        SqliteRepo-->>Repository: SQLite error\n        Repository-->>TaskService: StorageError\n        TaskService-->>CLI: StorageError\n        CLI-->>User: show storage error message; existing tasks unchanged\n      else write succeeds\n        SqliteRepo-->>Repository: saved Task with new id\n        Repository-->>TaskService: saved Task\n        TaskService-->>CLI: saved Task\n        CLI-->>User: refreshed list shows new open task with its priority, ordered High first\n      end\n    end\n  end\n\n  User->>CLI: choose \"search\" and submit query and completion filter\n  CLI->>SearchService: search(SearchQuery)\n  SearchService->>SearchService: query.isBlank()?\n  alt query is blank or whitespace-only\n    SearchService->>Repository: search(query) with text predicate dropped\n    Repository->>SqliteRepo: search(query): SELECT rows WHERE status filter only\n    SqliteRepo-->>Repository: rows matching the completion filter\n    Repository-->>SearchService: List~Task~\n  else query has text\n    SearchService->>Repository: search(query)\n    Repository->>SqliteRepo: search(query): SELECT rows WHERE lower(title/description) LIKE query AND status filter\n    SqliteRepo-->>Repository: matching rows\n    Repository-->>SearchService: List~Task~\n  end\n  alt no matching tasks\n    SearchService-->>CLI: empty list\n    CLI-->>User: show \"No tasks found\"\n  else matches found\n    SearchService-->>CLI: matching tasks\n    CLI-->>User: display matching tasks\n  end",
+    "component_diagram": "flowchart LR\n  CLI[\"<<component>>\\nTaskCli\"]\n  TaskService[\"<<component>>\\nTaskService\"]\n  SearchService[\"<<component>>\\nSearchService\"]\n  Validator[\"<<component>>\\nTitleValidator\"]\n  Repo[\"<<interface>>\\nTaskRepository\\n+open()\\n+search()\\n+save()\\n+delete()\"]\n  SqliteRepo[\"<<component>>\\nSqliteTaskRepository\"]\n  Store[(\"SQLite data file\\ntodo.db\")]\n  CLI -.->|\"<<use>>\"| TaskService\n  CLI -.->|\"<<use>>\"| SearchService\n  TaskService -.->|\"<<use>>\"| Validator\n  TaskService -.->|\"<<use>>\"| Repo\n  SearchService -.->|\"<<use>>\"| Repo\n  SqliteRepo -.->|\"implements\"| Repo\n  SqliteRepo -.->|\"local file I/O: SQL statements and rows\"| Store",
+    "deployment_diagram": "flowchart TB\n  subgraph PC[\"<<device>>\\nUser Personal Computer\"]\n    subgraph OSUser[\"<<executionEnvironment>>\\nDesktop OS user account\"]\n      subgraph AppProc[\"<<executionEnvironment>>\\nToDoApp process\"]\n        CLIArt[\"<<artifact>>\\nTaskCli\"]\n        SvcArt[\"<<artifact>>\\nTaskService\"]\n        SearchArt[\"<<artifact>>\\nSearchService\"]\n        ValidatorArt[\"<<artifact>>\\nTitleValidator\"]\n        RepoArt[\"<<artifact>>\\nSqliteTaskRepository\"]\n        RepoIface[\"<<interface>>\\nTaskRepository\\n(compile-time only, not deployed)\"]\n      end\n      FileArt[(\"<<artifact>>\\ntodo.db (single SQLite file)\")]\n    end\n  end\n  CLIArt -->|\"in-process call: start() and task commands\"| SvcArt\n  CLIArt -->|\"in-process call: search query and filter\"| SearchArt\n  SvcArt -->|\"in-process call: validate title\"| ValidatorArt\n  SvcArt -->|\"in-process call: open() and repository calls via TaskRepository\"| RepoArt\n  SearchArt -->|\"in-process call: SQL SELECT with optional LIKE and status filter via TaskRepository\"| RepoArt\n  RepoArt -.->|\"realizes\"| RepoIface\n  RepoArt -->|\"local file I/O: SQLite pages (no network, no PII leaves the device)\"| FileArt",
+    "architectural_decisions": [
+      {
+        "id": "AD-1",
+        "title": "Closed, offline system boundary with no external actors",
+        "decision": "The system boundary contains only the To-Do App; the single human actor is the local User. No AI service, no external API, no payment provider and no remote database is modelled as an actor, because REQ-5.1 and NFR-2 forbid network calls and any transmission of task content.",
+        "rationale": "UR-5 and REQ-5.1 state the app has no AI features and makes no network calls, and NFR-2 requires zero outbound connections. Placing any external service inside or outside the boundary would contradict the approved requirements, so the boundary is deliberately closed and the only crossing is the human user."
+      },
+      {
+        "id": "AD-2",
+        "title": "Single local SQLite file behind a repository/adapter pair",
+        "decision": "All task data lives in one SQLite database file on the user's computer. Domain code talks to a TaskRepository interface, which declares the full persistence contract including open(), findAll(), findById(), save(), delete() and search(). SqliteTaskRepository implements that interface and is the only class that opens or touches the file. TaskRepository is a compile-time interface only and is therefore not deployed as an artifact: the deployed SqliteTaskRepository realizes it inside the ToDoApp process, and the deployment view records it as a non-deployed interface.",
+        "rationale": "REQ-3.1 requires exactly one local SQLite file and survival across restarts, and REQ-3.2 forbids accounts and synchronisation. Isolating file access in one implementing class keeps the persistence rule in a single place and makes the storage-failure rule (REQ-4.2, NFR-6: file must stay byte-for-byte unchanged) enforceable without touching domain logic. Declaring open() on the interface means callers never depend on the concrete adapter, so the sequence diagram only uses operations the class diagram declares. Declaring the interface as non-deployed keeps the deployed artifact set (TaskCli, TaskService, SearchService, TitleValidator, SqliteTaskRepository) exactly aligned with the sequence lifelines and the component view, so Rule 2 holds without inventing a phantom artifact."
+      },
+      {
+        "id": "AD-3",
+        "title": "Validation in the service layer before any write",
+        "decision": "Title validation (non-blank, not whitespace-only, at most 100 characters) is performed by a TitleValidator invoked by TaskService before any repository write, for both create and edit. Priority validation (value in {Low, Normal, High}) is performed by TaskService before the same write.",
+        "rationale": "REQ-1.1, REQ-1.3, REQ-1.6 and REQ-4.1 require rejected operations to leave stored data untouched. Validating before the write guarantees 'no task created or modified' and keeps the error message within the 1-second, 200-character usability limit of NFR-5."
+      },
+      {
+        "id": "AD-4",
+        "title": "Search executed in SQLite with case-insensitive substring matching plus status filter, blank query handled explicitly",
+        "decision": "Search is pushed down to SQLite as a case-insensitive substring match over title and description (LIKE with lower-cased operands) combined by AND with the completion-state filter. SearchService evaluates SearchQuery.isBlank() first: when the query is empty or whitespace-only the text predicate is dropped entirely and only the completion filter is applied, returning all tasks that match the selected filter (REQ-2.4); otherwise the substring predicate is applied together with the filter. Both branches are modelled as an explicit decision in the Activity Diagram ('SearchQuery.isBlank()?') and as an alt branch in the Sequence Diagram, and both delegate to TaskRepository.search(query).",
+        "rationale": "REQ-2.1 requires partial-word, case-insensitive matching, REQ-2.2 requires AND-combination with the open/completed filter, and REQ-2.4 requires a blank query to return everything matching the filter. Doing this in the database keeps the whole result set on the local machine (NFR-2) and meets the 1-second budget for 10,000 tasks (NFR-1) without loading all rows into the UI. Making the blank-query case an explicit branch in both behavioural views keeps the guard identical to SearchQuery.isBlank() in the class model, so the behaviour diagrams and the domain model cannot drift apart."
+      },
+      {
+        "id": "AD-5",
+        "title": "Fail-stop on storage open failure and non-destructive write failure",
+        "decision": "If the SQLite file cannot be opened at app start, SqliteTaskRepository reports the failure, the app shows a clear error and stops; it never creates, truncates, overwrites or deletes the file. If a write fails during create, edit, toggle or delete, the app reports a short storage error and leaves the existing tasks unchanged, and the app remains usable.",
+        "rationale": "REQ-4.2 and NFR-6 require the existing file to remain byte-for-byte unchanged (same checksum) after the app stops on open failure. A fail-stop policy with no fallback to an in-memory or new database is the only behaviour that satisfies that constraint and protects the user's only copy of their tasks. REQ-1.1, REQ-1.3 and REQ-4.1 require rejected operations to leave stored data untouched, so a failed write must not partially modify the task list; the activity and sequence diagrams therefore both branch on open failure at start and on write failure after any persistence attempt."
+      },
+      {
+        "id": "AD-6",
+        "title": "Thin CLI presentation layer delegating to services",
+        "decision": "TaskCli owns the menu for creating, editing, completing, deleting and searching tasks and only collects input and renders messages; it delegates startup to TaskService.start(), every command to TaskService and every search to SearchService, and holds no validation or persistence logic. TaskCli prompts for priority on create and edit and passes Normal when the user makes no choice.",
+        "rationale": "Keeping presentation, validation and persistence separate means the title rule (REQ-1.1, REQ-4.1), the priority rule (REQ-1.6) and the storage rule (REQ-4.2) are enforced in exactly one place each, and the CLI can display the required short messages (NFR-5) without duplicating business conditions that the activity and sequence diagrams model. Routing startup through TaskService.start() means the CLI never talks to the repository directly, so the class diagram's associations are sufficient to explain every sequence message."
+      },
+      {
+        "id": "AD-7",
+        "title": "Use case extend relationships point from the optional behaviour to its base use case",
+        "decision": "Filter Tasks by Completion State and Show No Tasks Found Message extend Search Tasks, and Report Storage Failure extends View Task List; the dashed <<extend>> arrow always originates at the extending use case and terminates at the base use case. Mandatory behaviour (Validate Task Title, Set Task Priority, Order Task List by Priority, list refresh) is modelled with <<include>> from the base use case to the included use case.",
+        "rationale": "REQ-2.2, REQ-2.3 and REQ-4.2 describe behaviour that conditionally augments a base flow, which is exactly UML extension semantics. Drawing the arrows in this direction keeps the use case view readable against the activity decision points (Results, DBOK, PriorityValid) and the sequence alt blocks, so the guards in Rule 1 line up with the use case relationships."
+      },
+      {
+        "id": "AD-8",
+        "title": "Startup orchestration owned by TaskService.start()",
+        "decision": "App startup is a service-layer operation: TaskCli calls TaskService.start(), which calls open() on the TaskRepository interface, which is realized by SqliteTaskRepository. The activity diagram models the same order (Start -> TaskService.start() -> open data file -> Data file opened?), and the sequence diagram shows the same call chain with the failure alt block.",
+        "rationale": "REQ-4.2 and NFR-6 make open failure a first-class, fail-stop outcome that must be decided before any task is read or written. Putting the open call behind TaskService.start() keeps that decision in the service layer, gives the CLI a single entry point, and removes the direct TaskCli-to-TaskRepository dependency that previously had no counterpart in the class diagram. Declaring open() on the interface keeps the sequence diagram within the operations the class diagram declares."
+      },
+      {
+        "id": "AD-9",
+        "title": "Persisted task priority with Normal default and high-first ordering",
+        "decision": "Each Task carries exactly one TaskPriority value from the enumeration {Low, Normal, High}. TaskService.createTask and TaskService.editTask accept a TaskPriority argument; when the user does not choose one, TaskCli passes Normal. The priority is stored in the SQLite task row and survives restarts. TaskService.listTasks() returns tasks ordered High, then Normal, then Low, with a stable relative order inside each group; the ordering is recomputed from stored priority after every create, edit, delete and on startup. Priority is independent of TaskStatus and is never changed by toggleCompletion.",
+        "rationale": "REQ-1.6 requires exactly one priority per task, a Normal default, create/edit selection, persistence across restarts, rejection of values outside the allowed set, and independence from completion state. REQ-1.7 and NFR-7 require high-before-normal-before-low ordering recomputed after every mutation and after restart within the 1-second budget. Keeping the ordering in the repository query (ORDER BY priority rank) and the default in the CLI-to-service call keeps the rule in one place and matches the activity diagram's Order action and the sequence diagram's ordered findAll() path."
+      }
+    ],
+    "consistency_check": {
+      "is_consistent": true,
+      "checks_performed": [
+        "Mapped every system requirement (REQ-1.1 through REQ-5.1) to at least one use case and at least one activity or sequence path; all 15 requirements are realised.",
+        "Verified REQ-1.1/REQ-1.3/REQ-4.1 title validation is realised by UC8, the Activity 'Valid' decision, and the Sequence 'title invalid' alt block.",
+        "Verified REQ-1.6 priority attribute is realised by UC11, the Class Diagram TaskPriority enumeration and Task.priority, the Activity 'PriorityValid' decision, and the Sequence 'priority invalid' alt block.",
+        "Verified REQ-1.7 priority ordering is realised by UC12, the Activity 'Order' action, the Class Diagram TaskService.listTasks() note, and the Sequence ordered findAll() path.",
+        "Verified REQ-2.1/REQ-2.2 search and filter are realised by UC6/UC7, the Activity 'Search' action, and the Sequence SQL LIKE + status filter path.",
+        "Verified REQ-2.3 no-results is realised by UC9, the Activity 'Results'/'NoRes' branch, and the Sequence 'no matching tasks' alt.",
+        "Verified REQ-2.4 blank query is realised by the Activity 'SearchQuery.isBlank()?' decision and the Sequence 'query is blank or whitespace-only' alt.",
+        "Verified REQ-4.2 storage open failure is realised by UC10, the Activity 'DBOK'/'ErrDB'/'Stop' path, and the Sequence 'data file cannot be opened' alt.",
+        "Compared the title-validation guard across Activity ('Title non-blank, not whitespace-only, and <= 100 chars?'), State Machine ('create task with valid title and priority') and Sequence ('title invalid (blank, whitespace-only, or > 100 chars)') - they agree.",
+        "Compared the priority-validation guard across Activity ('Priority in {Low, Normal, High}?'), Sequence ('priority in {Low, Normal, High}?') and Class Diagram TaskPriority values Low, Normal, High - they agree word for word.",
+        "Compared the blank-query guard across Activity ('SearchQuery.isBlank()?'), Sequence ('query.isBlank()?') and Class Diagram (SearchQuery.isBlank()) - same predicate and semantics.",
+        "Compared the results guard across Activity ('Any matching tasks?') and Sequence ('no matching tasks') - both lead to the 'No tasks found' message.",
+        "Compared the storage-open guard across Activity ('Data file opened?') and Sequence ('data file cannot be opened') - both fail-stop without modifying the file.",
+        "Compared the write-failure guard across Activity ('Write succeeded?') and Sequence ('write fails') - both leave existing tasks unchanged and keep the app usable.",
+        "Verified every Sequence lifeline (TaskCli, TaskService, TitleValidator, TaskRepository, SqliteTaskRepository, SearchService) exists as a class/interface in the Class Diagram and as a component/interface in the Component Diagram.",
+        "Verified concrete components in the Component Diagram are deployed as artifacts in the Deployment Diagram; TaskRepository is explicitly recorded as a non-deployed compile-time interface.",
+        "Traced deployment data paths: the only edge leaving the process is local file I/O to todo.db; no network edge exists, so NFR-2 privacy and NFR-4 offline operation are respected.",
+        "Confirmed the SQLite file sits inside the desktop OS user account execution environment, matching NFR-3 local-account-only access.",
+        "Compared State Machine states Open and Completed word for word against the TaskStatus enumeration values Open and Completed - exact match.",
+        "Confirmed Task is the only domain entity with a lifecycle (status enumeration plus createdAt/updatedAt) and it is modelled in the State Machine Diagram; TaskPriority is recorded as orthogonal to lifecycle state.",
+        "Confirmed the single Use Case actor User appears as the UserLane swimlane in the Activity Diagram and as the actor User lifeline in the Sequence Diagram.",
+        "Verified unhappy paths exist for Activity decision points DBOK, Valid, PriorityValid, WriteOK, Blank, Results and Choice, and for Sequence alt blocks open failure, invalid title, invalid priority, write failure, blank query and no search results.",
+        "Verified the Sequence Diagram calls the declared operation search(query) on TaskRepository in both query branches, matching the Class Diagram signature.",
+        "Verified the Sequence Diagram calls createTask(title, description, priority) and save(Task(status = Open, priority = priority)), matching the Class Diagram signatures and the TaskPriority enumeration.",
+        "Deterministic structural checks re-run after the class diagram was aligned to the code."
+      ],
+      "issues_found": [],
+      "improvement_suggestions": [
+        "Add explicit Sequence flows for edit, toggle, delete and the post-operation list refresh; currently only startup, create and search are sequenced, so those requirements are realised only via the Activity Diagram.",
+        "Add task-selection steps for edit, toggle and delete in the Activity Diagram so the target task is explicitly identified before the write.",
+        "Make the search data path explicit in the Activity Diagram by connecting the FilterOnly and Search actions to a Storage read, matching the Sequence SQL query path.",
+        "Consider anchoring 'Report Storage Failure' to an explicit 'Open App/Startup' use case rather than 'View Task List', since REQ-4.2 triggers before the list can be viewed.",
+        "Clarify or remove the duplicate title-validation responsibility between Task.isValidTitle and TitleValidator so the validation rule has one authoritative owner.",
+        "Align the Component Diagram's TaskRepository operation list with the Class Diagram (findAll, findById) or note that the component view intentionally omits them.",
+        "Show an explicit 'display task list' action in the Activity Diagram after ReadTasks, mirroring the Sequence 'show task list' message.",
+        "Search results are not explicitly ordered by priority; REQ-1.7 only mandates the task list, but consider applying the same High/Normal/Low ordering to search results for consistency."
+      ]
+    },
+    "is_approved": true
+  },
+  "code": {
+    "files": {
+      "app/__init__.py": "\"\"\"Personal to-do application package.\"\"\"\n",
+      "app/models.py": "\"\"\"Domain model for the personal to-do application.\n\nRealises the UML classes Task, TaskStatus, StatusFilter and SearchQuery.\n\"\"\"\nfrom __future__ import annotations\n\nimport enum\nfrom dataclasses import dataclass, field\nfrom datetime import datetime, timezone\nfrom typing import Optional\n\nMAX_TITLE_LENGTH = 100\n\n\nclass TaskStatus(enum.Enum):\n    \"\"\"Completion state of a task.\"\"\"\n\n    Open = \"Open\"\n    Completed = \"Completed\"\n\n\nclass TaskPriority(enum.Enum):\n    \"\"\"Importance of a task.\"\"\"\n\n    Low = \"Low\"\n    Normal = \"Normal\"\n    High = \"High\"\n\n\nclass StatusFilter(enum.Enum):\n    \"\"\"Completion filter applied to a search.\"\"\"\n\n    All = \"All\"\n    OpenOnly = \"OpenOnly\"\n    CompletedOnly = \"CompletedOnly\"\n\n\nclass ValidationError(ValueError):\n    \"\"\"Raised when user supplied data fails validation.\"\"\"\n\n\nclass StorageError(RuntimeError):\n    \"\"\"Raised when the local SQLite store cannot be used.\"\"\"\n\n\nclass TaskNotFoundError(LookupError):\n    \"\"\"Raised when a task id does not exist.\"\"\"\n\n\n@dataclass\nclass ValidationResult:\n    \"\"\"Outcome of validating a task title.\"\"\"\n\n    is_valid: bool\n    message: str = \"\"\n\n\ndef _utcnow() -> datetime:\n    return datetime.now(timezone.utc)\n\n\n@dataclass\nclass Task:\n    \"\"\"A single personal to-do item.\"\"\"\n\n    id: Optional[int] = None\n    title: str = \"\"\n    description: str = \"\"\n    status: TaskStatus = TaskStatus.Open\n    createdAt: datetime = field(default_factory=_utcnow)\n    updatedAt: datetime = field(default_factory=_utcnow)\n    priority: TaskPriority = TaskPriority.Normal\n\n    @staticmethod\n    def isValidTitle(title: str) -> bool:\n        \"\"\"Return True when *title* is 1-100 non-whitespace characters.\"\"\"\n        if not isinstance(title, str):\n            return False\n        if not title.strip():\n            return False\n        return len(title) <= MAX_TITLE_LENGTH\n\n    def toggleStatus(self) -> None:\n        \"\"\"Flip the task between Open and Completed.\"\"\"\n        if self.status is TaskStatus.Open:\n            self.status = TaskStatus.Completed\n        else:\n            self.status = TaskStatus.Open\n        self.updatedAt = _utcnow()\n\n\n@dataclass\nclass SearchQuery:\n    \"\"\"A text query combined with a completion-state filter.\"\"\"\n\n    text: str = \"\"\n    filter: StatusFilter = StatusFilter.All\n\n    def isBlank(self) -> bool:\n        \"\"\"True when the query carries no usable text.\"\"\"\n        return not self.text or not self.text.strip()\n\n    def matches(self, task: Task) -> bool:\n        \"\"\"True when *task* satisfies both the text and the filter.\"\"\"\n        if self.filter is StatusFilter.OpenOnly and task.status is not TaskStatus.Open:\n            return False\n        if self.filter is StatusFilter.CompletedOnly and task.status is not TaskStatus.Completed:\n            return False\n        if self.isBlank():\n            return True\n        needle = self.text.strip().lower()\n        if needle in task.title.lower():\n            return True\n        return needle in (task.description or \"\").lower()\n",
+      "app/repository.py": "\"\"\"Persistence layer: TaskRepository interface and its SQLite implementation.\"\"\"\nfrom __future__ import annotations\n\nimport os\nimport sqlite3\nfrom abc import ABC, abstractmethod\nfrom datetime import datetime, timezone\nfrom typing import Optional\n\nfrom .models import (\n    SearchQuery,\n    StatusFilter,\n    StorageError,\n    Task,\n    TaskNotFoundError,\n    TaskPriority,\n    TaskStatus,\n)\n\n_CREATE_TABLE = \"\"\"\nCREATE TABLE IF NOT EXISTS tasks (\n    id          INTEGER PRIMARY KEY AUTOINCREMENT,\n    title       TEXT    NOT NULL,\n    description TEXT    NOT NULL DEFAULT '',\n    status      TEXT    NOT NULL,\n    priority    TEXT    NOT NULL DEFAULT 'Normal',\n    created_at  TEXT    NOT NULL,\n    updated_at  TEXT    NOT NULL\n)\n\"\"\"\n\n_ORDER_BY = (\n    \" ORDER BY CASE priority\"\n    \" WHEN 'High' THEN 0\"\n    \" WHEN 'Normal' THEN 1\"\n    \" WHEN 'Low' THEN 2\"\n    \" ELSE 1 END, id\"\n)\n\n\ndef _row_to_task(row: sqlite3.Row) -> Task:\n    return Task(\n        id=int(row[\"id\"]),\n        title=row[\"title\"],\n        description=row[\"description\"] or \"\",\n        status=TaskStatus(row[\"status\"]),\n        createdAt=datetime.fromisoformat(row[\"created_at\"]),\n        updatedAt=datetime.fromisoformat(row[\"updated_at\"]),\n        priority=TaskPriority(row[\"priority\"]),\n    )\n\n\nclass TaskRepository(ABC):\n    \"\"\"Abstract persistence contract for tasks.\"\"\"\n\n    @abstractmethod\n    def open(self) -> bool:\n        \"\"\"Open the underlying store. Raises StorageError on failure.\"\"\"\n\n    @abstractmethod\n    def findAll(self) -> list[Task]:\n        \"\"\"Return every stored task.\"\"\"\n\n    @abstractmethod\n    def findById(self, taskId: int) -> Task:\n        \"\"\"Return one task or raise TaskNotFoundError.\"\"\"\n\n    @abstractmethod\n    def save(self, task: Task) -> Task:\n        \"\"\"Insert or update *task* and return it with its id populated.\"\"\"\n\n    @abstractmethod\n    def delete(self, taskId: int) -> None:\n        \"\"\"Delete a task or raise TaskNotFoundError.\"\"\"\n\n    @abstractmethod\n    def search(self, query: SearchQuery) -> list[Task]:\n        \"\"\"Return tasks matching the query text and completion filter.\"\"\"\n\n\nclass SqliteTaskRepository(TaskRepository):\n    \"\"\"Single-file local SQLite implementation of TaskRepository.\"\"\"\n\n    def __init__(self, dbPath: str) -> None:\n        if not isinstance(dbPath, str) or not dbPath.strip():\n            raise ValueError(\"dbPath must be a non-empty string\")\n        self._dbPath = dbPath\n        self._conn: Optional[sqlite3.Connection] = None\n\n    @property\n    def dbPath(self) -> str:\n        return self._dbPath\n\n    def open(self) -> bool:\n        if self._conn is not None:\n            return True\n\n        path = self._dbPath\n        try:\n            if os.path.exists(path):\n                if not os.path.isfile(path):\n                    raise StorageError(\n                        f\"Cannot open data file '{path}': it is not a regular file.\"\n                    )\n                if not os.access(path, os.R_OK | os.W_OK):\n                    raise StorageError(\n                        f\"Cannot open data file '{path}': permission denied.\"\n                    )\n            else:\n                parent = os.path.dirname(os.path.abspath(path))\n                if not os.path.isdir(parent):\n                    raise StorageError(\n                        f\"Cannot open data file '{path}': directory does not exist.\"\n                    )\n        except OSError as exc:\n            raise StorageError(f\"Cannot open data file '{path}': {exc}\") from exc\n\n        conn: Optional[sqlite3.Connection] = None\n        try:\n            conn = sqlite3.connect(path)\n            conn.row_factory = sqlite3.Row\n            conn.execute(_CREATE_TABLE)\n            columns = {row[1] for row in conn.execute(\"PRAGMA table_info(tasks)\")}\n            if \"priority\" not in columns:\n                conn.execute(\n                    \"ALTER TABLE tasks ADD COLUMN priority TEXT NOT NULL DEFAULT 'Normal'\"\n                )\n            conn.commit()\n        except sqlite3.Error as exc:\n            if conn is not None:\n                conn.close()\n            raise StorageError(f\"Cannot open data file '{path}': {exc}\") from exc\n\n        try:\n            os.chmod(path, 0o600)\n        except OSError:\n            pass\n\n        self._conn = conn\n        return True\n\n    def _require_conn(self) -> sqlite3.Connection:\n        if self._conn is None:\n            raise StorageError(\"The task database is not open.\")\n        return self._conn\n\n    def findAll(self) -> list[Task]:\n        conn = self._require_conn()\n        try:\n            rows = conn.execute(\"SELECT * FROM tasks\" + _ORDER_BY).fetchall()\n        except sqlite3.Error as exc:\n            raise StorageError(f\"Could not read tasks: {exc}\") from exc\n        return [_row_to_task(row) for row in rows]\n\n    def findById(self, taskId: int) -> Task:\n        conn = self._require_conn()\n        try:\n            row = conn.execute(\"SELECT * FROM tasks WHERE id = ?\", (taskId,)).fetchone()\n        except sqlite3.Error as exc:\n            raise StorageError(f\"Could not read task {taskId}: {exc}\") from exc\n        if row is None:\n            raise TaskNotFoundError(f\"No task with id {taskId}.\")\n        return _row_to_task(row)\n\n    def save(self, task: Task) -> Task:\n        if not isinstance(task, Task):\n            raise TypeError(\"save() expects a Task instance\")\n        conn = self._require_conn()\n        now = datetime.now(timezone.utc)\n        try:\n            if task.id is None:\n                cursor = conn.execute(\n                    \"INSERT INTO tasks (title, description, status, priority, created_at, updated_at) \"\n                    \"VALUES (?, ?, ?, ?, ?, ?)\",\n                    (\n                        task.title,\n                        task.description,\n                        task.status.value,\n                        task.priority.value,\n                        task.createdAt.isoformat(),\n                        now.isoformat(),\n                    ),\n                )\n                task.id = int(cursor.lastrowid)\n                task.updatedAt = now\n                conn.commit()\n            else:\n                cursor = conn.execute(\n                    \"UPDATE tasks SET title = ?, description = ?, status = ?, priority = ?, updated_at = ? \"\n                    \"WHERE id = ?\",\n                    (\n                        task.title,\n                        task.description,\n                        task.status.value,\n                        task.priority.value,\n                        now.isoformat(),\n                        task.id,\n                    ),\n                )\n                if cursor.rowcount == 0:\n                    conn.rollback()\n                    raise TaskNotFoundError(f\"No task with id {task.id}.\")\n                task.updatedAt = now\n                conn.commit()\n        except sqlite3.Error as exc:\n            conn.rollback()\n            raise StorageError(f\"Could not save task: {exc}\") from exc\n        return task\n\n    def delete(self, taskId: int) -> None:\n        conn = self._require_conn()\n        try:\n            cursor = conn.execute(\"DELETE FROM tasks WHERE id = ?\", (taskId,))\n            if cursor.rowcount == 0:\n                conn.rollback()\n                raise TaskNotFoundError(f\"No task with id {taskId}.\")\n            conn.commit()\n        except sqlite3.Error as exc:\n            conn.rollback()\n            raise StorageError(f\"Could not delete task {taskId}: {exc}\") from exc\n\n    def search(self, query: SearchQuery) -> list[Task]:\n        if not isinstance(query, SearchQuery):\n            raise TypeError(\"search() expects a SearchQuery instance\")\n        conn = self._require_conn()\n\n        sql = \"SELECT * FROM tasks WHERE 1 = 1\"\n        params: list[object] = []\n\n        if not query.isBlank():\n            needle = query.text.strip().lower()\n            escaped = (\n                needle.replace(\"\\\\\", \"\\\\\\\\\")\n                .replace(\"%\", \"\\\\%\")\n                .replace(\"_\", \"\\\\_\")\n            )\n            pattern = f\"%{escaped}%\"\n            sql += (\n                \" AND (lower(title) LIKE ? ESCAPE '\\\\'\"\n                \" OR lower(description) LIKE ? ESCAPE '\\\\')\"\n            )\n            params.extend([pattern, pattern])\n\n        if query.filter is StatusFilter.OpenOnly:\n            sql += \" AND status = ?\"\n            params.append(TaskStatus.Open.value)\n        elif query.filter is StatusFilter.CompletedOnly:\n            sql += \" AND status = ?\"\n            params.append(TaskStatus.Completed.value)\n\n        sql += _ORDER_BY\n\n        try:\n            rows = conn.execute(sql, params).fetchall()\n        except sqlite3.Error as exc:\n            raise StorageError(f\"Could not search tasks: {exc}\") from exc\n        return [_row_to_task(row) for row in rows]\n",
+      "app/service.py": "\"\"\"Business logic: title validation, task commands and search.\"\"\"\nfrom __future__ import annotations\n\nfrom .models import (\n    MAX_TITLE_LENGTH,\n    SearchQuery,\n    StorageError,\n    Task,\n    TaskPriority,\n    TaskStatus,\n    ValidationError,\n    ValidationResult,\n)\nfrom .repository import TaskRepository\n\n\nclass TitleValidator:\n    \"\"\"Validates task titles according to REQ-1.1 / REQ-4.1.\"\"\"\n\n    def validate(self, title: str) -> ValidationResult:\n        if not isinstance(title, str):\n            return ValidationResult(False, \"Title must be text.\")\n        if not title.strip():\n            return ValidationResult(False, \"Title must not be empty.\")\n        if len(title) > MAX_TITLE_LENGTH:\n            return ValidationResult(\n                False, f\"Title must be {MAX_TITLE_LENGTH} characters or fewer.\"\n            )\n        return ValidationResult(True, \"\")\n\n\nclass TaskService:\n    \"\"\"Create, edit, complete, delete and list tasks.\"\"\"\n\n    def __init__(\n        self, repository: TaskRepository, validator: TitleValidator | None = None\n    ) -> None:\n        self._repository = repository\n        self._validator = validator if validator is not None else TitleValidator()\n\n    def start(self) -> None:\n        \"\"\"Open the store; raises StorageError when it cannot be opened.\"\"\"\n        if not self._repository.open():\n            raise StorageError(\"The task database could not be opened.\")\n\n    def _validated_title(self, title: str) -> str:\n        result = self._validator.validate(title)\n        if not result.is_valid:\n            raise ValidationError(result.message)\n        return title\n\n    def createTask(\n        self,\n        title: str,\n        description: str = \"\",\n        priority: TaskPriority = TaskPriority.Normal,\n    ) -> Task:\n        self._validated_title(title)\n        if priority is None:\n            priority = TaskPriority.Normal\n        task = Task(\n            title=title,\n            description=description or \"\",\n            status=TaskStatus.Open,\n            priority=priority,\n        )\n        return self._repository.save(task)\n\n    def editTask(\n        self,\n        taskId: int,\n        title: str,\n        description: str = \"\",\n        priority: TaskPriority | None = None,\n    ) -> Task:\n        self._validated_title(title)\n        task = self._repository.findById(taskId)\n        task.title = title\n        task.description = description or \"\"\n        if priority is not None:\n            task.priority = priority\n        return self._repository.save(task)\n\n    def toggleCompletion(self, taskId: int) -> Task:\n        task = self._repository.findById(taskId)\n        task.toggleStatus()\n        return self._repository.save(task)\n\n    def deleteTask(self, taskId: int) -> None:\n        self._repository.delete(taskId)\n\n    def listTasks(self) -> list[Task]:\n        return self._repository.findAll()\n\n\nclass SearchService:\n    \"\"\"Search tasks by text and completion filter.\"\"\"\n\n    def __init__(self, repository: TaskRepository) -> None:\n        self._repository = repository\n\n    def search(self, query: SearchQuery) -> list[Task]:\n        if not isinstance(query, SearchQuery):\n            raise TypeError(\"search() expects a SearchQuery instance\")\n        return self._repository.search(query)\n",
+      "app/cli.py": "\"\"\"Command line entry point for the personal to-do application.\"\"\"\nfrom __future__ import annotations\n\nimport os\n\nfrom .models import (\n    SearchQuery,\n    StatusFilter,\n    StorageError,\n    Task,\n    TaskNotFoundError,\n    TaskPriority,\n    TaskStatus,\n    ValidationError,\n)\nfrom .repository import SqliteTaskRepository\nfrom .service import SearchService, TaskService\n\n_FILTER_CHOICES = {\n    \"1\": StatusFilter.All,\n    \"2\": StatusFilter.OpenOnly,\n    \"3\": StatusFilter.CompletedOnly,\n}\n\n_PRIORITY_CHOICES = {\n    \"low\": TaskPriority.Low,\n    \"normal\": TaskPriority.Normal,\n    \"high\": TaskPriority.High,\n}\n\n\nclass TaskCli:\n    \"\"\"Interactive text interface for the to-do application.\"\"\"\n\n    def __init__(self, taskService: TaskService, searchService: SearchService) -> None:\n        self._taskService = taskService\n        self._searchService = searchService\n\n    def run(self) -> None:\n        try:\n            self._taskService.start()\n        except StorageError as exc:\n            print(f\"Storage error: {exc}\")\n            print(\"The application will now stop. Existing tasks were not modified.\")\n            return\n\n        print(\"Personal To-Do List\")\n        while True:\n            self.showMenu()\n            try:\n                choice = input(\"Choose an option: \").strip()\n            except (EOFError, KeyboardInterrupt, StopIteration):\n                print(\"\\nGoodbye.\")\n                return\n\n            if choice == \"1\":\n                self._showTasks()\n            elif choice == \"2\":\n                self.promptForTask()\n            elif choice == \"3\":\n                self._editTask()\n            elif choice == \"4\":\n                self._toggleTask()\n            elif choice == \"5\":\n                self._deleteTask()\n            elif choice == \"6\":\n                self.promptForSearch()\n            elif choice == \"0\":\n                print(\"Goodbye.\")\n                return\n            else:\n                print(\"Unknown option. Please choose 0-6.\")\n\n    def showMenu(self) -> None:\n        print(\"\")\n        print(\"1) List tasks\")\n        print(\"2) Create task\")\n        print(\"3) Edit task\")\n        print(\"4) Toggle completion\")\n        print(\"5) Delete task\")\n        print(\"6) Search tasks\")\n        print(\"0) Quit\")\n\n    def promptForTask(self) -> None:\n        title = input(\"Title: \")\n        description = input(\"Description (optional): \")\n        priority = self._promptPriority(TaskPriority.Normal)\n        try:\n            task = self._taskService.createTask(title, description, priority=priority)\n        except ValidationError as exc:\n            print(f\"Cannot create task: {exc}\")\n            return\n        except StorageError as exc:\n            print(f\"Storage error: {exc}\")\n            return\n        print(f\"Created task #{task.id}: {task.title} [{task.status.value}]\")\n\n    def promptForSearch(self) -> None:\n        text = input(\"Search text (blank for all): \")\n        print(\"Filter: 1) All  2) Open only  3) Completed only\")\n        raw = input(\"Filter choice [1]: \").strip() or \"1\"\n        if raw not in _FILTER_CHOICES:\n            print(\"Invalid filter choice; using All.\")\n        query = SearchQuery(text=text, filter=_FILTER_CHOICES.get(raw, StatusFilter.All))\n        try:\n            tasks = self._searchService.search(query)\n        except StorageError as exc:\n            print(f\"Storage error: {exc}\")\n            return\n        if not tasks:\n            print(\"No tasks found.\")\n            return\n        self._printTasks(tasks)\n\n    def _showTasks(self) -> None:\n        try:\n            tasks = self._taskService.listTasks()\n        except StorageError as exc:\n            print(f\"Storage error: {exc}\")\n            return\n        if not tasks:\n            print(\"No tasks yet.\")\n            return\n        self._printTasks(tasks)\n\n    def _editTask(self) -> None:\n        taskId = self._promptTaskId(\"Task id to edit: \")\n        if taskId is None:\n            return\n        title = input(\"New title: \")\n        description = input(\"New description (optional): \")\n        priority = self._promptPriority(None)\n        try:\n            task = self._taskService.editTask(\n                taskId, title, description, priority=priority\n            )\n        except ValidationError as exc:\n            print(f\"Cannot edit task: {exc}\")\n            return\n        except TaskNotFoundError as exc:\n            print(f\"Cannot edit task: {exc}\")\n            return\n        except StorageError as exc:\n            print(f\"Storage error: {exc}\")\n            return\n        print(f\"Updated task #{task.id}: {task.title}\")\n\n    def _toggleTask(self) -> None:\n        taskId = self._promptTaskId(\"Task id to toggle: \")\n        if taskId is None:\n            return\n        try:\n            task = self._taskService.toggleCompletion(taskId)\n        except TaskNotFoundError as exc:\n            print(f\"Cannot toggle task: {exc}\")\n            return\n        except StorageError as exc:\n            print(f\"Storage error: {exc}\")\n            return\n        print(f\"Task #{task.id} is now {task.status.value}.\")\n\n    def _deleteTask(self) -> None:\n        taskId = self._promptTaskId(\"Task id to delete: \")\n        if taskId is None:\n            return\n        try:\n            self._taskService.deleteTask(taskId)\n        except TaskNotFoundError as exc:\n            print(f\"Cannot delete task: {exc}\")\n            return\n        except StorageError as exc:\n            print(f\"Storage error: {exc}\")\n            return\n        print(f\"Deleted task #{taskId}.\")\n\n    @staticmethod\n    def _promptTaskId(prompt: str) -> int | None:\n        raw = input(prompt).strip()\n        try:\n            return int(raw)\n        except ValueError:\n            print(\"Please enter a numeric task id.\")\n            return None\n\n    @staticmethod\n    def _promptPriority(default: TaskPriority | None) -> TaskPriority | None:\n        if default is TaskPriority.Normal:\n            prompt = \"Priority (low/normal/high) [normal]: \"\n        elif default is None:\n            prompt = \"Priority (low/normal/high) [keep current]: \"\n        else:\n            prompt = \"Priority (low/normal/high): \"\n        raw = input(prompt).strip().lower()\n        if not raw:\n            return default\n        priority = _PRIORITY_CHOICES.get(raw)\n        if priority is None:\n            print(\"Invalid priority; using default.\")\n            return default\n        return priority\n\n    @staticmethod\n    def _printTasks(tasks: list[Task]) -> None:\n        for task in tasks:\n            marker = \"x\" if task.status is TaskStatus.Completed else \" \"\n            print(f\"[{marker}] #{task.id} {task.title}\")\n            if task.description:\n                print(f\"      {task.description}\")\n\n\ndef main() -> None:\n    dbPath = os.environ.get(\"TODO_DB_PATH\", \"todo.db\")\n    repository = SqliteTaskRepository(dbPath)\n    taskService = TaskService(repository)\n    searchService = SearchService(repository)\n    TaskCli(taskService, searchService).run()\n\n\nif __name__ == \"__main__\":\n    main()\n",
+      "requirements.txt": ""
+    },
+    "is_approved": true,
+    "class_model": {
+      "classes": [
+        {
+          "name": "Task",
+          "attributes": [
+            {
+              "name": "id",
+              "type": "int",
+              "visibility": "+"
+            },
+            {
+              "name": "title",
+              "type": "str",
+              "visibility": "+"
+            },
+            {
+              "name": "description",
+              "type": "str",
+              "visibility": "+"
+            },
+            {
+              "name": "status",
+              "type": "TaskStatus",
+              "visibility": "+"
+            },
+            {
+              "name": "priority",
+              "type": "TaskPriority",
+              "visibility": "+"
+            },
+            {
+              "name": "createdAt",
+              "type": "datetime",
+              "visibility": "+"
+            },
+            {
+              "name": "updatedAt",
+              "type": "datetime",
+              "visibility": "+"
+            }
+          ],
+          "methods": [
+            {
+              "name": "isValidTitle",
+              "parameters": [
+                "String"
+              ],
+              "return_type": "bool",
+              "visibility": "+"
+            },
+            {
+              "name": "toggleStatus",
+              "parameters": [],
+              "return_type": "None",
+              "visibility": "+"
+            }
+          ],
+          "is_enumeration": false,
+          "enum_values": []
+        },
+        {
+          "name": "TaskStatus",
+          "attributes": [],
+          "methods": [],
+          "is_enumeration": true,
+          "enum_values": [
+            "Open",
+            "Completed"
+          ]
+        },
+        {
+          "name": "TaskPriority",
+          "attributes": [],
+          "methods": [],
+          "is_enumeration": true,
+          "enum_values": [
+            "Low",
+            "Normal",
+            "High"
+          ]
+        },
+        {
+          "name": "StatusFilter",
+          "attributes": [],
+          "methods": [],
+          "is_enumeration": true,
+          "enum_values": [
+            "All",
+            "OpenOnly",
+            "CompletedOnly"
+          ]
+        },
+        {
+          "name": "SearchQuery",
+          "attributes": [
+            {
+              "name": "text",
+              "type": "str",
+              "visibility": "+"
+            },
+            {
+              "name": "filter",
+              "type": "StatusFilter",
+              "visibility": "+"
+            }
+          ],
+          "methods": [
+            {
+              "name": "isBlank",
+              "parameters": [],
+              "return_type": "bool",
+              "visibility": "+"
+            },
+            {
+              "name": "matches",
+              "parameters": [
+                "Task"
+              ],
+              "return_type": "bool",
+              "visibility": "+"
+            }
+          ],
+          "is_enumeration": false,
+          "enum_values": []
+        },
+        {
+          "name": "TaskRepository",
+          "attributes": [],
+          "methods": [
+            {
+              "name": "open",
+              "parameters": [],
+              "return_type": "bool",
+              "visibility": "+"
+            },
+            {
+              "name": "findAll",
+              "parameters": [],
+              "return_type": "list[Task]",
+              "visibility": "+"
+            },
+            {
+              "name": "findById",
+              "parameters": [
+                "int"
+              ],
+              "return_type": "Task",
+              "visibility": "+"
+            },
+            {
+              "name": "save",
+              "parameters": [
+                "Task"
+              ],
+              "return_type": "Task",
+              "visibility": "+"
+            },
+            {
+              "name": "delete",
+              "parameters": [
+                "int"
+              ],
+              "return_type": "None",
+              "visibility": "+"
+            },
+            {
+              "name": "search",
+              "parameters": [
+                "SearchQuery"
+              ],
+              "return_type": "list[Task]",
+              "visibility": "+"
+            }
+          ],
+          "is_enumeration": false,
+          "enum_values": []
+        },
+        {
+          "name": "SqliteTaskRepository",
+          "attributes": [
+            {
+              "name": "dbPath",
+              "type": "str",
+              "visibility": "-"
+            }
+          ],
+          "methods": [
+            {
+              "name": "open",
+              "parameters": [],
+              "return_type": "bool",
+              "visibility": "+"
+            },
+            {
+              "name": "findAll",
+              "parameters": [],
+              "return_type": "list[Task]",
+              "visibility": "+"
+            },
+            {
+              "name": "findById",
+              "parameters": [
+                "int"
+              ],
+              "return_type": "Task",
+              "visibility": "+"
+            },
+            {
+              "name": "save",
+              "parameters": [
+                "Task"
+              ],
+              "return_type": "Task",
+              "visibility": "+"
+            },
+            {
+              "name": "delete",
+              "parameters": [
+                "int"
+              ],
+              "return_type": "None",
+              "visibility": "+"
+            },
+            {
+              "name": "search",
+              "parameters": [
+                "SearchQuery"
+              ],
+              "return_type": "list[Task]",
+              "visibility": "+"
+            }
+          ],
+          "is_enumeration": false,
+          "enum_values": []
+        },
+        {
+          "name": "TitleValidator",
+          "attributes": [],
+          "methods": [
+            {
+              "name": "validate",
+              "parameters": [
+                "String"
+              ],
+              "return_type": "ValidationResult",
+              "visibility": "+"
+            }
+          ],
+          "is_enumeration": false,
+          "enum_values": []
+        },
+        {
+          "name": "TaskService",
+          "attributes": [
+            {
+              "name": "repository",
+              "type": "TaskRepository",
+              "visibility": "-"
+            },
+            {
+              "name": "validator",
+              "type": "TitleValidator",
+              "visibility": "-"
+            }
+          ],
+          "methods": [
+            {
+              "name": "start",
+              "parameters": [],
+              "return_type": "None",
+              "visibility": "+"
+            },
+            {
+              "name": "createTask",
+              "parameters": [
+                "String",
+                "String",
+                "TaskPriority"
+              ],
+              "return_type": "Task",
+              "visibility": "+"
+            },
+            {
+              "name": "editTask",
+              "parameters": [
+                "int",
+                "String",
+                "String",
+                "TaskPriority"
+              ],
+              "return_type": "Task",
+              "visibility": "+"
+            },
+            {
+              "name": "toggleCompletion",
+              "parameters": [
+                "int"
+              ],
+              "return_type": "Task",
+              "visibility": "+"
+            },
+            {
+              "name": "deleteTask",
+              "parameters": [
+                "int"
+              ],
+              "return_type": "None",
+              "visibility": "+"
+            },
+            {
+              "name": "listTasks",
+              "parameters": [],
+              "return_type": "list[Task]",
+              "visibility": "+"
+            }
+          ],
+          "is_enumeration": false,
+          "enum_values": []
+        },
+        {
+          "name": "SearchService",
+          "attributes": [
+            {
+              "name": "repository",
+              "type": "TaskRepository",
+              "visibility": "-"
+            }
+          ],
+          "methods": [
+            {
+              "name": "search",
+              "parameters": [
+                "SearchQuery"
+              ],
+              "return_type": "list[Task]",
+              "visibility": "+"
+            }
+          ],
+          "is_enumeration": false,
+          "enum_values": []
+        },
+        {
+          "name": "TaskCli",
+          "attributes": [],
+          "methods": [
+            {
+              "name": "run",
+              "parameters": [],
+              "return_type": "None",
+              "visibility": "+"
+            },
+            {
+              "name": "showMenu",
+              "parameters": [],
+              "return_type": "None",
+              "visibility": "+"
+            },
+            {
+              "name": "promptForTask",
+              "parameters": [],
+              "return_type": "None",
+              "visibility": "+"
+            },
+            {
+              "name": "promptForSearch",
+              "parameters": [],
+              "return_type": "None",
+              "visibility": "+"
+            }
+          ],
+          "is_enumeration": false,
+          "enum_values": []
+        },
+        {
+          "name": "ValidationResult",
+          "attributes": [
+            {
+              "name": "is_valid",
+              "type": "Any",
+              "visibility": "+"
+            },
+            {
+              "name": "message",
+              "type": "Any",
+              "visibility": "+"
+            }
+          ],
+          "methods": [],
+          "is_enumeration": false,
+          "enum_values": []
+        }
+      ],
+      "relations": [
+        {
+          "source": "Task",
+          "target": "TaskStatus",
+          "label": "has status",
+          "left_multiplicity": "1",
+          "right_multiplicity": "1"
+        },
+        {
+          "source": "Task",
+          "target": "TaskPriority",
+          "label": "has priority",
+          "left_multiplicity": "1",
+          "right_multiplicity": "1"
+        },
+        {
+          "source": "SearchQuery",
+          "target": "StatusFilter",
+          "label": "uses filter",
+          "left_multiplicity": "1",
+          "right_multiplicity": "1"
+        },
+        {
+          "source": "TaskRepository",
+          "target": "Task",
+          "label": "persists",
+          "left_multiplicity": "1",
+          "right_multiplicity": "0..*"
+        },
+        {
+          "source": "SqliteTaskRepository",
+          "target": "TaskRepository",
+          "label": "implements",
+          "left_multiplicity": "",
+          "right_multiplicity": ""
+        },
+        {
+          "source": "TaskService",
+          "target": "TaskRepository",
+          "label": "writes through",
+          "left_multiplicity": "1",
+          "right_multiplicity": "1"
+        },
+        {
+          "source": "TaskService",
+          "target": "TitleValidator",
+          "label": "validates titles with",
+          "left_multiplicity": "1",
+          "right_multiplicity": "1"
+        },
+        {
+          "source": "SearchService",
+          "target": "TaskRepository",
+          "label": "queries",
+          "left_multiplicity": "1",
+          "right_multiplicity": "1"
+        },
+        {
+          "source": "TaskCli",
+          "target": "TaskService",
+          "label": "delegates commands and startup to",
+          "left_multiplicity": "1",
+          "right_multiplicity": "1"
+        },
+        {
+          "source": "TaskCli",
+          "target": "SearchService",
+          "label": "delegates searches to",
+          "left_multiplicity": "1",
+          "right_multiplicity": "1"
+        },
+        {
+          "source": "SearchQuery",
+          "target": "Task",
+          "label": "matches",
+          "left_multiplicity": "1",
+          "right_multiplicity": "0..*"
+        }
+      ]
+    },
+    "validation_ok": true,
+    "validation_issues": []
+  },
+  "tests": {
+    "test_files": {
+      "tests/__init__.py": "",
+      "tests/conftest.py": "'''Shared pytest fixtures for the to-do application test suite.'''\nfrom __future__ import annotations\n\nimport pytest\n\nfrom app.repository import SqliteTaskRepository\nfrom app.service import SearchService, TaskService\n\n\n@pytest.fixture\ndef db_path(tmp_path):\n    return str(tmp_path / 'todo.db')\n\n\n@pytest.fixture\ndef repo(db_path):\n    repository = SqliteTaskRepository(db_path)\n    repository.open()\n    return repository\n\n\n@pytest.fixture\ndef service(repo):\n    return TaskService(repo)\n\n\n@pytest.fixture\ndef search_service(repo):\n    return SearchService(repo)\n",
+      "tests/test_models.py": "'''Tests for the domain model (REQ-1.1, REQ-2.1, REQ-2.2, REQ-2.4).'''\nfrom __future__ import annotations\n\nimport pytest\n\nfrom app.models import (\n    MAX_TITLE_LENGTH,\n    SearchQuery,\n    StatusFilter,\n    Task,\n    TaskStatus,\n    ValidationResult,\n)\n\n\ndef test_max_title_length_is_100():\n    assert MAX_TITLE_LENGTH == 100\n\n\n@pytest.mark.parametrize('title', ['a', 'A' * 100, '  padded  ', 'x' * 100])\ndef test_valid_titles(title):\n    assert Task.isValidTitle(title) is True\n\n\n@pytest.mark.parametrize('title', ['', '   ', '\\t\\n', 'A' * 101, 'A' * 200])\ndef test_invalid_titles(title):\n    assert Task.isValidTitle(title) is False\n\n\ndef test_non_string_title_is_invalid():\n    assert Task.isValidTitle(None) is False\n    assert Task.isValidTitle(123) is False\n\n\ndef test_new_task_defaults_to_open():\n    task = Task(title='Something')\n    assert task.status is TaskStatus.Open\n    assert task.id is None\n    assert task.description == ''\n\n\ndef test_toggle_status_round_trip():\n    task = Task(title='Something')\n    task.toggleStatus()\n    assert task.status is TaskStatus.Completed\n    task.toggleStatus()\n    assert task.status is TaskStatus.Open\n\n\ndef test_search_query_blank_detection():\n    assert SearchQuery(text='').isBlank() is True\n    assert SearchQuery(text='   ').isBlank() is True\n    assert SearchQuery(text='\\t\\n').isBlank() is True\n    assert SearchQuery(text='a').isBlank() is False\n\n\ndef test_search_query_matches_title_partial_case_insensitive():\n    task = Task(title='Report', description='')\n    assert SearchQuery(text='rep').matches(task) is True\n    assert SearchQuery(text='REP').matches(task) is True\n    assert SearchQuery(text='port').matches(task) is True\n    assert SearchQuery(text='zzz').matches(task) is False\n\n\ndef test_search_query_matches_description():\n    task = Task(title='Report', description='Quarterly numbers')\n    assert SearchQuery(text='quarter').matches(task) is True\n\n\ndef test_search_query_filter_only():\n    open_task = Task(title='A')\n    done = Task(title='B', status=TaskStatus.Completed)\n    assert SearchQuery(text='', filter=StatusFilter.All).matches(open_task) is True\n    assert SearchQuery(text='', filter=StatusFilter.All).matches(done) is True\n    assert SearchQuery(text='', filter=StatusFilter.OpenOnly).matches(done) is False\n    assert SearchQuery(text='', filter=StatusFilter.CompletedOnly).matches(open_task) is False\n\n\ndef test_search_query_combines_text_and_filter():\n    done = Task(title='Report', status=TaskStatus.Completed)\n    query = SearchQuery(text='rep', filter=StatusFilter.OpenOnly)\n    assert query.matches(done) is False\n\n\ndef test_validation_result_defaults():\n    result = ValidationResult(True)\n    assert result.is_valid is True\n    assert result.message == ''\n",
+      "tests/test_service.py": "'''Tests for TaskService and TitleValidator (REQ-1.1 - REQ-1.5, REQ-4.1).'''\nfrom __future__ import annotations\n\nimport pytest\n\nfrom app.models import (\n    StorageError,\n    Task,\n    TaskNotFoundError,\n    TaskStatus,\n    ValidationError,\n)\nfrom app.repository import TaskRepository\nfrom app.service import TaskService, TitleValidator\n\n\nclass _UnopenableRepository(TaskRepository):\n    '''Repository whose open() reports failure.'''\n\n    def open(self):\n        return False\n\n    def findAll(self):\n        return []\n\n    def findById(self, taskId):\n        raise TaskNotFoundError(taskId)\n\n    def save(self, task):\n        raise StorageError('not available')\n\n    def delete(self, taskId):\n        raise StorageError('not available')\n\n    def search(self, query):\n        return []\n\n\ndef test_validator_accepts_boundary_titles():\n    validator = TitleValidator()\n    assert validator.validate('a').is_valid is True\n    assert validator.validate('x' * 100).is_valid is True\n\n\n@pytest.mark.parametrize('title', ['', '   ', '\\t', 'x' * 101])\ndef test_validator_rejects_bad_titles(title):\n    result = TitleValidator().validate(title)\n    assert result.is_valid is False\n    assert result.message\n    assert len(result.message) <= 200\n\n\ndef test_validator_rejects_non_string():\n    assert TitleValidator().validate(None).is_valid is False\n\n\ndef test_start_raises_storage_error_when_open_fails():\n    with pytest.raises(StorageError):\n        TaskService(_UnopenableRepository()).start()\n\n\ndef test_start_succeeds(repo):\n    TaskService(repo).start()\n\n\ndef test_create_task_happy_path(service):\n    task = service.createTask('Buy milk', 'from the shop')\n    assert task.id is not None\n    assert task.title == 'Buy milk'\n    assert task.description == 'from the shop'\n    assert task.status is TaskStatus.Open\n    stored = service.listTasks()\n    assert len(stored) == 1\n    assert stored[0].id == task.id\n\n\ndef test_create_task_without_description(service):\n    task = service.createTask('Only title')\n    assert task.description == ''\n\n\ndef test_create_task_with_none_description(service):\n    task = service.createTask('Only title', None)\n    assert task.description == ''\n\n\ndef test_create_task_accepts_100_char_title(service):\n    title = 'x' * 100\n    task = service.createTask(title)\n    assert task.title == title\n\n\n@pytest.mark.parametrize('title', ['', '   ', '\\t\\n ', 'x' * 101])\ndef test_create_task_rejects_invalid_title(service, title):\n    with pytest.raises(ValidationError) as excinfo:\n        service.createTask(title, 'desc')\n    assert str(excinfo.value)\n    assert service.listTasks() == []\n\n\ndef test_create_task_rejects_none_title(service):\n    with pytest.raises(ValidationError):\n        service.createTask(None)\n    assert service.listTasks() == []\n\n\ndef test_edit_task_persists_new_values(service):\n    task = service.createTask('Old', 'old desc')\n    updated = service.editTask(task.id, 'New', 'new desc')\n    assert updated.title == 'New'\n    assert updated.description == 'new desc'\n    stored = service.listTasks()[0]\n    assert stored.title == 'New'\n    assert stored.description == 'new desc'\n\n\n@pytest.mark.parametrize('bad', ['', '   ', 'x' * 101])\ndef test_edit_task_rejects_invalid_title(service, bad):\n    task = service.createTask('Original', 'keep')\n    with pytest.raises(ValidationError):\n        service.editTask(task.id, bad, 'changed')\n    stored = service.listTasks()[0]\n    assert stored.title == 'Original'\n    assert stored.description == 'keep'\n\n\ndef test_edit_unknown_task_raises(service):\n    with pytest.raises(TaskNotFoundError):\n        service.editTask(999, 'Title')\n\n\ndef test_toggle_open_to_completed(service):\n    task = service.createTask('Toggle me')\n    toggled = service.toggleCompletion(task.id)\n    assert toggled.status is TaskStatus.Completed\n    assert service.listTasks()[0].status is TaskStatus.Completed\n\n\ndef test_toggle_completed_to_open(service):\n    task = service.createTask('Toggle me')\n    service.toggleCompletion(task.id)\n    back = service.toggleCompletion(task.id)\n    assert back.status is TaskStatus.Open\n    assert service.listTasks()[0].status is TaskStatus.Open\n\n\ndef test_toggle_unknown_task_raises(service):\n    with pytest.raises(TaskNotFoundError):\n        service.toggleCompletion(42)\n\n\ndef test_delete_task_removes_it(service):\n    task = service.createTask('Delete me')\n    service.deleteTask(task.id)\n    assert service.listTasks() == []\n\n\ndef test_delete_unknown_task_raises(service):\n    with pytest.raises(TaskNotFoundError):\n        service.deleteTask(7)\n\n\ndef test_list_tasks_empty(service):\n    assert service.listTasks() == []\n",
+      "tests/test_repository.py": "'''Tests for SqliteTaskRepository (REQ-3.1, REQ-4.2, NFR-3, NFR-6).'''\nfrom __future__ import annotations\n\nimport hashlib\nimport os\nimport stat\n\nimport pytest\n\nfrom app.models import (\n    SearchQuery,\n    StorageError,\n    Task,\n    TaskNotFoundError,\n    TaskStatus,\n)\nfrom app.repository import SqliteTaskRepository\n\n\ndef test_open_creates_database_file(tmp_path):\n    path = tmp_path / 'todo.db'\n    repo = SqliteTaskRepository(str(path))\n    assert repo.open() is True\n    assert path.is_file()\n\n\ndef test_open_is_idempotent(tmp_path):\n    repo = SqliteTaskRepository(str(tmp_path / 'todo.db'))\n    assert repo.open() is True\n    assert repo.open() is True\n\n\ndef test_open_rejects_directory_path(tmp_path):\n    directory = tmp_path / 'adir'\n    directory.mkdir()\n    repo = SqliteTaskRepository(str(directory))\n    with pytest.raises(StorageError):\n        repo.open()\n\n\ndef test_open_rejects_missing_parent_directory(tmp_path):\n    path = tmp_path / 'missing' / 'todo.db'\n    repo = SqliteTaskRepository(str(path))\n    with pytest.raises(StorageError):\n        repo.open()\n    assert not path.exists()\n\n\ndef test_open_failure_leaves_existing_file_unchanged(tmp_path, monkeypatch):\n    path = tmp_path / 'todo.db'\n    repo = SqliteTaskRepository(str(path))\n    repo.open()\n    repo.save(Task(title='Keep me', description='important'))\n    before = hashlib.sha256(path.read_bytes()).hexdigest()\n\n    real_access = os.access\n\n    def fake_access(target, mode, *args, **kwargs):\n        if os.fspath(target) == str(path):\n            return False\n        return real_access(target, mode, *args, **kwargs)\n\n    monkeypatch.setattr(os, 'access', fake_access)\n\n    failing = SqliteTaskRepository(str(path))\n    with pytest.raises(StorageError):\n        failing.open()\n\n    after = hashlib.sha256(path.read_bytes()).hexdigest()\n    assert before == after\n\n    monkeypatch.undo()\n    reopened = SqliteTaskRepository(str(path))\n    reopened.open()\n    assert [t.title for t in reopened.findAll()] == ['Keep me']\n\n\ndef test_operations_before_open_raise_storage_error(tmp_path):\n    repo = SqliteTaskRepository(str(tmp_path / 'todo.db'))\n    with pytest.raises(StorageError):\n        repo.findAll()\n    with pytest.raises(StorageError):\n        repo.findById(1)\n    with pytest.raises(StorageError):\n        repo.save(Task(title='x'))\n    with pytest.raises(StorageError):\n        repo.delete(1)\n    with pytest.raises(StorageError):\n        repo.search(SearchQuery(text='x'))\n\n\ndef test_find_all_empty(repo):\n    assert repo.findAll() == []\n\n\ndef test_save_inserts_and_assigns_id(repo):\n    task = repo.save(Task(title='First', description='d'))\n    assert task.id == 1\n    stored = repo.findAll()\n    assert len(stored) == 1\n    assert stored[0].title == 'First'\n    assert stored[0].description == 'd'\n    assert stored[0].status is TaskStatus.Open\n\n\ndef test_save_updates_existing(repo):\n    task = repo.save(Task(title='First'))\n    task.title = 'Second'\n    task.status = TaskStatus.Completed\n    repo.save(task)\n    stored = repo.findById(task.id)\n    assert stored.title == 'Second'\n    assert stored.status is TaskStatus.Completed\n    assert len(repo.findAll()) == 1\n\n\ndef test_save_update_unknown_id_raises(repo):\n    with pytest.raises(TaskNotFoundError):\n        repo.save(Task(id=999, title='Ghost'))\n\n\ndef test_save_rejects_non_task(repo):\n    with pytest.raises(TypeError):\n        repo.save('not a task')\n\n\ndef test_find_by_id_unknown_raises(repo):\n    with pytest.raises(TaskNotFoundError):\n        repo.findById(123)\n\n\ndef test_delete_removes_task(repo):\n    task = repo.save(Task(title='Gone'))\n    repo.delete(task.id)\n    assert repo.findAll() == []\n    with pytest.raises(TaskNotFoundError):\n        repo.findById(task.id)\n\n\ndef test_delete_unknown_raises(repo):\n    with pytest.raises(TaskNotFoundError):\n        repo.delete(5)\n\n\ndef test_search_rejects_non_query(repo):\n    with pytest.raises(TypeError):\n        repo.search('text')\n\n\ndef test_data_survives_new_repository_instance(tmp_path):\n    path = str(tmp_path / 'todo.db')\n    first = SqliteTaskRepository(path)\n    first.open()\n    task = first.save(Task(title='Persisted', description='still here'))\n\n    second = SqliteTaskRepository(path)\n    second.open()\n    found = second.findById(task.id)\n    assert found.title == 'Persisted'\n    assert found.description == 'still here'\n\n\ndef test_only_one_database_file_is_created(tmp_path):\n    path = tmp_path / 'todo.db'\n    repo = SqliteTaskRepository(str(path))\n    repo.open()\n    repo.save(Task(title='One'))\n    repo.save(Task(title='Two'))\n    assert sorted(p.name for p in tmp_path.iterdir()) == ['todo.db']\n\n\n@pytest.mark.skipif(os.name != 'posix', reason='POSIX file permissions only')\ndef test_database_file_is_private_to_owner(tmp_path):\n    path = tmp_path / 'todo.db'\n    repo = SqliteTaskRepository(str(path))\n    repo.open()\n    mode = stat.S_IMODE(os.stat(path).st_mode)\n    assert mode == 0o600\n\n\ndef test_repository_rejects_blank_path():\n    with pytest.raises(ValueError):\n        SqliteTaskRepository('')\n",
+      "tests/test_search.py": "'''Tests for search behaviour (REQ-2.1 - REQ-2.4).'''\nfrom __future__ import annotations\n\nimport pytest\n\nfrom app.models import SearchQuery, StatusFilter\n\n\ndef _titles(tasks):\n    return [task.title for task in tasks]\n\n\ndef test_partial_word_lowercase(service, search_service):\n    service.createTask('Report')\n    assert _titles(search_service.search(SearchQuery(text='rep'))) == ['Report']\n\n\ndef test_partial_word_uppercase_query(service, search_service):\n    service.createTask('Report')\n    assert _titles(search_service.search(SearchQuery(text='REP'))) == ['Report']\n\n\ndef test_partial_word_suffix(service, search_service):\n    service.createTask('Report')\n    assert _titles(search_service.search(SearchQuery(text='port'))) == ['Report']\n\n\ndef test_match_in_description_only(service, search_service):\n    service.createTask('Groceries', 'buy oat milk')\n    assert _titles(search_service.search(SearchQuery(text='oat'))) == ['Groceries']\n\n\ndef test_no_match(service, search_service):\n    service.createTask('Report')\n    assert search_service.search(SearchQuery(text='zzz')) == []\n\n\ndef test_case_insensitive_against_mixed_case_stored(service, search_service):\n    service.createTask('MiXeD CaSe')\n    assert _titles(search_service.search(SearchQuery(text='mixed case'))) == ['MiXeD CaSe']\n\n\ndef test_filter_all_returns_open_and_completed(service, search_service):\n    service.createTask('Alpha')\n    second = service.createTask('Alphabet')\n    service.toggleCompletion(second.id)\n    results = search_service.search(SearchQuery(text='alpha', filter=StatusFilter.All))\n    assert _titles(results) == ['Alpha', 'Alphabet']\n\n\ndef test_open_only_filter_excludes_completed(service, search_service):\n    service.createTask('Alpha')\n    second = service.createTask('Alphabet')\n    service.toggleCompletion(second.id)\n    results = search_service.search(SearchQuery(text='alpha', filter=StatusFilter.OpenOnly))\n    assert _titles(results) == ['Alpha']\n\n\ndef test_completed_only_filter_excludes_open(service, search_service):\n    service.createTask('Alpha')\n    second = service.createTask('Alphabet')\n    service.toggleCompletion(second.id)\n    results = search_service.search(\n        SearchQuery(text='alpha', filter=StatusFilter.CompletedOnly)\n    )\n    assert _titles(results) == ['Alphabet']\n\n\ndef test_text_and_filter_combined(service, search_service):\n    service.createTask('Report')\n    service.createTask('Report draft')\n    done = service.createTask('Report final')\n    service.toggleCompletion(done.id)\n    results = search_service.search(\n        SearchQuery(text='report', filter=StatusFilter.CompletedOnly)\n    )\n    assert _titles(results) == ['Report final']\n\n\ndef test_blank_query_all(service, search_service):\n    service.createTask('One')\n    service.createTask('Two')\n    assert _titles(search_service.search(SearchQuery(text=''))) == ['One', 'Two']\n\n\ndef test_blank_query_open_only(service, search_service):\n    service.createTask('One')\n    second = service.createTask('Two')\n    service.toggleCompletion(second.id)\n    results = search_service.search(SearchQuery(text='', filter=StatusFilter.OpenOnly))\n    assert _titles(results) == ['One']\n\n\ndef test_blank_query_completed_only(service, search_service):\n    service.createTask('One')\n    second = service.createTask('Two')\n    service.toggleCompletion(second.id)\n    results = search_service.search(\n        SearchQuery(text='', filter=StatusFilter.CompletedOnly)\n    )\n    assert _titles(results) == ['Two']\n\n\ndef test_whitespace_query_treated_as_blank(service, search_service):\n    service.createTask('One')\n    second = service.createTask('Two')\n    service.toggleCompletion(second.id)\n    results = search_service.search(\n        SearchQuery(text='   ', filter=StatusFilter.CompletedOnly)\n    )\n    assert _titles(results) == ['Two']\n\n\ndef test_filtered_search_with_no_matches_returns_empty(service, search_service):\n    service.createTask('Alpha')\n    results = search_service.search(\n        SearchQuery(text='alpha', filter=StatusFilter.CompletedOnly)\n    )\n    assert results == []\n\n\ndef test_percent_is_literal_not_wildcard(service, search_service):\n    service.createTask('50% off')\n    service.createTask('Plain')\n    assert _titles(search_service.search(SearchQuery(text='%'))) == ['50% off']\n\n\ndef test_underscore_is_literal_not_wildcard(service, search_service):\n    service.createTask('snake_case')\n    service.createTask('plain')\n    assert _titles(search_service.search(SearchQuery(text='_'))) == ['snake_case']\n\n\ndef test_results_ordered_by_id(service, search_service):\n    for title in ['Task A', 'Task B', 'Task C']:\n        service.createTask(title)\n    assert _titles(search_service.search(SearchQuery(text='task'))) == [\n        'Task A',\n        'Task B',\n        'Task C',\n    ]\n\n\ndef test_search_service_rejects_non_query(search_service):\n    with pytest.raises(TypeError):\n        search_service.search('nope')\n\n\ndef test_deleted_task_not_in_search(service, search_service):\n    task = service.createTask('Report')\n    service.deleteTask(task.id)\n    assert search_service.search(SearchQuery(text='rep')) == []\n",
+      "tests/test_cli.py": "'''Tests for the command line interface (REQ-1.2, REQ-2.3, REQ-4.1, REQ-4.2).'''\nfrom __future__ import annotations\n\nimport pytest\n\nfrom app.cli import TaskCli\nfrom app.models import TaskStatus\nfrom app.repository import SqliteTaskRepository\nfrom app.service import SearchService, TaskService\n\n\ndef _run(cli, monkeypatch, inputs):\n    iterator = iter(inputs)\n    monkeypatch.setattr('builtins.input', lambda prompt='': next(iterator))\n    cli.run()\n\n\n@pytest.fixture\ndef cli(repo):\n    return TaskCli(TaskService(repo), SearchService(repo))\n\n\ndef test_create_task_through_cli(cli, repo, monkeypatch, capsys):\n    _run(cli, monkeypatch, ['2', 'Buy milk', 'from the shop', '0'])\n    out = capsys.readouterr().out\n    assert 'Created task #1: Buy milk [Open]' in out\n    tasks = repo.findAll()\n    assert len(tasks) == 1\n    assert tasks[0].description == 'from the shop'\n\n\ndef test_create_task_with_invalid_title_through_cli(cli, repo, monkeypatch, capsys):\n    _run(cli, monkeypatch, ['2', '   ', 'desc', '0'])\n    out = capsys.readouterr().out\n    assert 'Cannot create task' in out\n    assert repo.findAll() == []\n\n\ndef test_list_shows_title_description_and_status(cli, service, monkeypatch, capsys):\n    service.createTask('Report', 'quarterly numbers')\n    _run(cli, monkeypatch, ['1', '0'])\n    out = capsys.readouterr().out\n    assert 'Report' in out\n    assert 'quarterly numbers' in out\n    assert '[ ]' in out\n\n\ndef test_list_shows_completed_marker(cli, service, monkeypatch, capsys):\n    task = service.createTask('Done thing')\n    service.toggleCompletion(task.id)\n    _run(cli, monkeypatch, ['1', '0'])\n    assert '[x]' in capsys.readouterr().out\n\n\ndef test_list_empty_message(cli, monkeypatch, capsys):\n    _run(cli, monkeypatch, ['1', '0'])\n    assert 'No tasks yet.' in capsys.readouterr().out\n\n\ndef test_edit_through_cli(cli, service, monkeypatch, capsys):\n    task = service.createTask('Old title', 'old desc')\n    _run(cli, monkeypatch, ['3', str(task.id), 'New title', 'new desc', '0'])\n    out = capsys.readouterr().out\n    assert 'Updated task #1: New title' in out\n    stored = service.listTasks()[0]\n    assert stored.title == 'New title'\n    assert stored.description == 'new desc'\n\n\ndef test_edit_invalid_title_through_cli(cli, service, monkeypatch, capsys):\n    task = service.createTask('Keep me')\n    _run(cli, monkeypatch, ['3', str(task.id), '', '', '0'])\n    out = capsys.readouterr().out\n    assert 'Cannot edit task' in out\n    assert service.listTasks()[0].title == 'Keep me'\n\n\ndef test_toggle_through_cli(cli, service, monkeypatch, capsys):\n    task = service.createTask('Toggle me')\n    _run(cli, monkeypatch, ['4', str(task.id), '0'])\n    out = capsys.readouterr().out\n    assert 'Task #1 is now Completed.' in out\n    assert service.listTasks()[0].status is TaskStatus.Completed\n\n\ndef test_delete_through_cli(cli, service, monkeypatch, capsys):\n    task = service.createTask('Delete me')\n    _run(cli, monkeypatch, ['5', str(task.id), '0'])\n    out = capsys.readouterr().out\n    assert 'Deleted task #1.' in out\n    assert service.listTasks() == []\n\n\ndef test_non_numeric_task_id(cli, monkeypatch, capsys):\n    _run(cli, monkeypatch, ['4', 'abc', '0'])\n    assert 'Please enter a numeric task id.' in capsys.readouterr().out\n\n\ndef test_unknown_option(cli, monkeypatch, capsys):\n    _run(cli, monkeypatch, ['9', '0'])\n    assert 'Unknown option' in capsys.readouterr().out\n\n\ndef test_quit(cli, monkeypatch, capsys):\n    _run(cli, monkeypatch, ['0'])\n    assert 'Goodbye.' in capsys.readouterr().out\n\n\ndef test_eof_exits_cleanly(cli, monkeypatch, capsys):\n    def raise_eof(prompt=''):\n        raise EOFError\n\n    monkeypatch.setattr('builtins.input', raise_eof)\n    cli.run()\n    assert 'Goodbye.' in capsys.readouterr().out\n\n\ndef test_search_no_results_message(cli, service, monkeypatch, capsys):\n    service.createTask('Report')\n    _run(cli, monkeypatch, ['6', 'zzz', '1', '0'])\n    out = capsys.readouterr().out\n    assert 'No tasks found' in out\n    assert 'Traceback' not in out\n\n\ndef test_filtered_search_no_results_message(cli, service, monkeypatch, capsys):\n    service.createTask('Report')\n    _run(cli, monkeypatch, ['6', 'report', '3', '0'])\n    assert 'No tasks found' in capsys.readouterr().out\n\n\ndef test_app_usable_after_no_results(cli, service, monkeypatch, capsys):\n    service.createTask('Report')\n    _run(cli, monkeypatch, ['6', 'zzz', '1', '1', '0'])\n    out = capsys.readouterr().out\n    assert 'No tasks found' in out\n    assert 'Report' in out\n\n\ndef test_search_returns_matches(cli, service, monkeypatch, capsys):\n    service.createTask('Report')\n    _run(cli, monkeypatch, ['6', 'rep', '1', '0'])\n    assert 'Report' in capsys.readouterr().out\n\n\ndef test_blank_search_returns_all(cli, service, monkeypatch, capsys):\n    service.createTask('Alpha')\n    service.createTask('Beta')\n    _run(cli, monkeypatch, ['6', '', '1', '0'])\n    out = capsys.readouterr().out\n    assert 'Alpha' in out\n    assert 'Beta' in out\n\n\ndef test_invalid_filter_choice_defaults_to_all(cli, service, monkeypatch, capsys):\n    service.createTask('Alpha')\n    task = service.createTask('Beta')\n    service.toggleCompletion(task.id)\n    _run(cli, monkeypatch, ['6', '', '9', '0'])\n    out = capsys.readouterr().out\n    assert 'Invalid filter choice' in out\n    assert 'Alpha' in out\n    assert 'Beta' in out\n\n\ndef test_storage_error_stops_app(tmp_path, monkeypatch, capsys):\n    directory = tmp_path / 'not_a_file'\n    directory.mkdir()\n    repo = SqliteTaskRepository(str(directory))\n    cli = TaskCli(TaskService(repo), SearchService(repo))\n\n    def fail(prompt=''):\n        raise AssertionError('CLI must not prompt after a storage failure')\n\n    monkeypatch.setattr('builtins.input', fail)\n    cli.run()\n    out = capsys.readouterr().out\n    assert 'Storage error' in out\n    assert 'stop' in out.lower()\n    assert list(directory.iterdir()) == []\n",
+      "tests/test_persistence.py": "'''Persistence across app restarts (REQ-3.1, REQ-1.5).'''\nfrom __future__ import annotations\n\nfrom app.models import SearchQuery, TaskStatus\nfrom app.repository import SqliteTaskRepository\nfrom app.service import SearchService, TaskService\n\n\ndef _restart(path):\n    repo = SqliteTaskRepository(path)\n    repo.open()\n    return repo, TaskService(repo), SearchService(repo)\n\n\ndef test_created_task_survives_restart(tmp_path):\n    path = str(tmp_path / 'todo.db')\n    repo = SqliteTaskRepository(path)\n    repo.open()\n    service = TaskService(repo)\n    task = service.createTask('Persisted task', 'with description')\n\n    _, service2, _ = _restart(path)\n    tasks = service2.listTasks()\n    assert len(tasks) == 1\n    assert tasks[0].id == task.id\n    assert tasks[0].title == 'Persisted task'\n    assert tasks[0].description == 'with description'\n    assert tasks[0].status is TaskStatus.Open\n\n\ndef test_edit_survives_restart(tmp_path):\n    path = str(tmp_path / 'todo.db')\n    repo = SqliteTaskRepository(path)\n    repo.open()\n    service = TaskService(repo)\n    task = service.createTask('Before')\n    service.editTask(task.id, 'After', 'new desc')\n\n    _, service2, _ = _restart(path)\n    stored = service2.listTasks()[0]\n    assert stored.title == 'After'\n    assert stored.description == 'new desc'\n\n\ndef test_completion_survives_restart(tmp_path):\n    path = str(tmp_path / 'todo.db')\n    repo = SqliteTaskRepository(path)\n    repo.open()\n    service = TaskService(repo)\n    task = service.createTask('Toggle')\n    service.toggleCompletion(task.id)\n\n    _, service2, _ = _restart(path)\n    assert service2.listTasks()[0].status is TaskStatus.Completed\n\n\ndef test_delete_survives_restart(tmp_path):\n    path = str(tmp_path / 'todo.db')\n    repo = SqliteTaskRepository(path)\n    repo.open()\n    service = TaskService(repo)\n    service.createTask('Keep')\n    gone = service.createTask('Gone')\n    service.deleteTask(gone.id)\n\n    _, service2, search2 = _restart(path)\n    assert [t.title for t in service2.listTasks()] == ['Keep']\n    assert search2.search(SearchQuery(text='gone')) == []\n",
+      "tests/test_no_network.py": "'''Tests for REQ-5.1 / NFR-2: no network calls and no AI features.'''\nfrom __future__ import annotations\n\nimport pathlib\nimport socket\n\nimport pytest\n\nfrom app.models import SearchQuery\nfrom app.service import SearchService, TaskService\n\nAPP_DIR = pathlib.Path(__file__).resolve().parents[1] / 'app'\n\n\n@pytest.fixture\ndef no_network(monkeypatch):\n    def blocked(*args, **kwargs):\n        raise AssertionError('network access attempted')\n\n    monkeypatch.setattr(socket, 'socket', blocked)\n    monkeypatch.setattr(socket, 'create_connection', blocked)\n    monkeypatch.setattr(socket, 'getaddrinfo', blocked)\n    return blocked\n\n\ndef test_core_operations_make_no_network_calls(repo, no_network):\n    service = TaskService(repo)\n    search = SearchService(repo)\n    task = service.createTask('Offline', 'no network please')\n    service.listTasks()\n    service.editTask(task.id, 'Offline edited', 'still offline')\n    service.toggleCompletion(task.id)\n    search.search(SearchQuery(text='offline'))\n    service.deleteTask(task.id)\n    assert service.listTasks() == []\n\n\ndef test_no_network_or_ai_imports_in_source():\n    forbidden = (\n        'import socket',\n        'import requests',\n        'import urllib',\n        'import http',\n        'http://',\n        'https://',\n        'openai',\n        'anthropic',\n    )\n    sources = sorted(APP_DIR.glob('*.py'))\n    assert sources, 'expected application source files'\n    for path in sources:\n        text = path.read_text(encoding='utf-8').lower()\n        for token in forbidden:\n            assert token not in text, f'{path.name} contains {token!r}'\n",
+      "tests/test_performance.py": "'''Performance tests for NFR-1: search over 10,000 tasks within 1 second.'''\nfrom __future__ import annotations\n\nimport sqlite3\nimport time\nfrom datetime import datetime, timezone\n\nfrom app.models import SearchQuery, StatusFilter\n\n\ndef _bulk_insert(db_path, count=10000):\n    now = datetime.now(timezone.utc).isoformat()\n    rows = [\n        (f'Task number {i}', f'description for item {i}', 'Open', now, now)\n        for i in range(count)\n    ]\n    conn = sqlite3.connect(db_path)\n    try:\n        conn.executemany(\n            'INSERT INTO tasks (title, description, status, created_at, updated_at) '\n            'VALUES (?, ?, ?, ?, ?)',\n            rows,\n        )\n        conn.commit()\n    finally:\n        conn.close()\n\n\ndef test_search_over_10000_tasks_is_fast(repo, db_path):\n    _bulk_insert(db_path)\n    assert len(repo.findAll()) == 10000\n\n    start = time.perf_counter()\n    results = repo.search(SearchQuery(text='number 9999'))\n    elapsed = time.perf_counter() - start\n\n    assert len(results) == 1\n    assert elapsed < 1.0\n\n\ndef test_blank_filtered_search_over_10000_tasks_is_fast(repo, db_path):\n    _bulk_insert(db_path)\n\n    start = time.perf_counter()\n    results = repo.search(SearchQuery(text='', filter=StatusFilter.OpenOnly))\n    elapsed = time.perf_counter() - start\n\n    assert len(results) == 10000\n    assert elapsed < 1.0\n",
+      "tests/test_cr1_priority.py": "'''Tests for CR-1: task priority (low/normal/high) and ordering.'''\nfrom __future__ import annotations\n\nimport sqlite3\n\nimport pytest\n\nfrom app.cli import TaskCli\nfrom app.models import Task, TaskPriority\nfrom app.repository import SqliteTaskRepository\nfrom app.service import SearchService, TaskService\n\n\n@pytest.fixture\ndef cli(repo):\n    return TaskCli(TaskService(repo), SearchService(repo))\n\n\ndef _run_cli(cli, monkeypatch, menu_choices, *, title='', description='', priority='', task_id=None):\n    menu_iter = iter(menu_choices)\n    prompts = []\n\n    def fake_input(prompt=''):\n        prompts.append(prompt)\n        p = prompt.lower()\n        if 'choose an option' in p:\n            return next(menu_iter)\n        if 'task id' in p:\n            return str(task_id)\n        if 'title' in p:\n            return title\n        if 'description' in p:\n            return description\n        if 'priority' in p:\n            return priority\n        return ''\n\n    monkeypatch.setattr('builtins.input', fake_input)\n    cli.run()\n    return prompts\n\n\ndef test_new_task_defaults_to_normal_priority():\n    task = Task(title='Something')\n    assert task.priority is TaskPriority.Normal\n\n\ndef test_create_task_defaults_to_normal_priority(service):\n    task = service.createTask('Normal task')\n    assert task.priority is TaskPriority.Normal\n    assert service.listTasks()[0].priority is TaskPriority.Normal\n\n\ndef test_create_task_with_high_priority(service):\n    task = service.createTask('High task', 'desc', priority=TaskPriority.High)\n    assert task.priority is TaskPriority.High\n    stored = service.listTasks()[0]\n    assert stored.priority is TaskPriority.High\n\n\ndef test_create_task_with_low_priority(service):\n    task = service.createTask('Low task', priority=TaskPriority.Low)\n    assert task.priority is TaskPriority.Low\n    assert service.listTasks()[0].priority is TaskPriority.Low\n\n\ndef test_edit_task_changes_priority(service):\n    task = service.createTask('Task', 'desc')\n    updated = service.editTask(task.id, 'Task', 'desc', priority=TaskPriority.High)\n    assert updated.priority is TaskPriority.High\n    assert service.listTasks()[0].priority is TaskPriority.High\n\n\ndef test_edit_task_can_set_low_priority(service):\n    task = service.createTask('Task', priority=TaskPriority.High)\n    updated = service.editTask(task.id, 'Task', priority=TaskPriority.Low)\n    assert updated.priority is TaskPriority.Low\n    assert service.listTasks()[0].priority is TaskPriority.Low\n\n\ndef test_list_tasks_orders_high_priority_first(service):\n    service.createTask('Normal task')\n    service.createTask('High task', priority=TaskPriority.High)\n    service.createTask('Low task', priority=TaskPriority.Low)\n    titles = [t.title for t in service.listTasks()]\n    assert titles == ['High task', 'Normal task', 'Low task']\n\n\ndef test_list_tasks_orders_same_priority_by_id(service):\n    service.createTask('High A', priority=TaskPriority.High)\n    service.createTask('High B', priority=TaskPriority.High)\n    service.createTask('Normal', priority=TaskPriority.Normal)\n    titles = [t.title for t in service.listTasks()]\n    assert titles == ['High A', 'High B', 'Normal']\n\n\ndef test_repository_find_all_orders_high_priority_first(repo):\n    repo.save(Task(title='Normal'))\n    repo.save(Task(title='High', priority=TaskPriority.High))\n    repo.save(Task(title='Low', priority=TaskPriority.Low))\n    assert [t.title for t in repo.findAll()] == ['High', 'Normal', 'Low']\n\n\ndef test_priority_survives_restart(tmp_path):\n    path = str(tmp_path / 'todo.db')\n    repo = SqliteTaskRepository(path)\n    repo.open()\n    service = TaskService(repo)\n    service.createTask('High task', priority=TaskPriority.High)\n\n    repo2 = SqliteTaskRepository(path)\n    repo2.open()\n    service2 = TaskService(repo2)\n    stored = service2.listTasks()[0]\n    assert stored.priority is TaskPriority.High\n\n\ndef test_schema_has_priority_column(repo, db_path):\n    conn = sqlite3.connect(db_path)\n    try:\n        columns = [row[1] for row in conn.execute('PRAGMA table_info(tasks)')]\n    finally:\n        conn.close()\n    assert 'priority' in columns\n\n\ndef test_cli_prompts_for_priority_on_create(cli, repo, monkeypatch, capsys):\n    prompts = _run_cli(\n        cli,\n        monkeypatch,\n        ['2', '0'],\n        title='Task',\n        description='',\n        priority='normal',\n    )\n    assert any('priority' in p.lower() for p in prompts)\n\n\ndef test_cli_create_task_with_high_priority(cli, repo, monkeypatch, capsys):\n    _run_cli(\n        cli,\n        monkeypatch,\n        ['2', '0'],\n        title='High task',\n        description='desc',\n        priority='high',\n    )\n    tasks = repo.findAll()\n    assert len(tasks) == 1\n    assert tasks[0].priority is TaskPriority.High\n\n\ndef test_cli_create_task_defaults_to_normal_priority(cli, repo, monkeypatch, capsys):\n    _run_cli(\n        cli,\n        monkeypatch,\n        ['2', '0'],\n        title='Normal task',\n        description='',\n        priority='',\n    )\n    tasks = repo.findAll()\n    assert len(tasks) == 1\n    assert tasks[0].priority is TaskPriority.Normal\n\n\ndef test_cli_prompts_for_priority_on_edit(cli, service, monkeypatch, capsys):\n    task = service.createTask('Task', 'desc')\n    prompts = _run_cli(\n        cli,\n        monkeypatch,\n        ['3', '0'],\n        title='Task',\n        description='desc',\n        priority='normal',\n        task_id=task.id,\n    )\n    assert any('priority' in p.lower() for p in prompts)\n\n\ndef test_cli_edit_task_changes_priority(cli, service, repo, monkeypatch, capsys):\n    task = service.createTask('Task', 'desc')\n    _run_cli(\n        cli,\n        monkeypatch,\n        ['3', '0'],\n        title='Task',\n        description='desc',\n        priority='high',\n        task_id=task.id,\n    )\n    stored = repo.findAll()[0]\n    assert stored.priority is TaskPriority.High\n"
+    },
+    "passed": true,
+    "coverage_percent": 94.0,
+    "stdout": "........................................................................ [ 55%]\n..........................................................               [100%]\n\n---------- coverage: platform linux, python 3.12.7-final-0 -----------\nName                         Stmts   Miss Branch BrPart  Cover\n--------------------------------------------------------------\napp/__init__.py                  0      0      0      0   100%\napp/cli.py                     173     36     40      4    81%\napp/models.py                   64      0     14      0   100%\napp/repository.py              143     19     36      1    88%\napp/service.py                  53      1     16      1    97%\ntests/__init__.py                0      0      0      0   100%\ntests/conftest.py               18      0      0      0   100%\ntests/test_cli.py              130      1      0      0    99%\ntests/test_cr1_priority.py     112      1     10      1    98%\ntests/test_models.py            54      0      0      0   100%\ntests/test_no_network.py        33      1      4      0    97%\ntests/test_performance.py       28      0      0      0   100%\ntests/test_persistence.py       52      0      0      0   100%\ntests/test_repository.py       128      1      2      1    98%\ntests/test_search.py            93      0      2      0   100%\ntests/test_service.py          106      5      0      0    95%\n--------------------------------------------------------------\nTOTAL                         1187     65    124      8    94%\n\n130 passed in 2.19s\n",
+    "stderr": "",
+    "retry_count": 0,
+    "failures": [],
+    "healing_log": [],
+    "execution_skipped": false,
+    "skip_reason": ""
+  },
+  "deployment": {
+    "dockerfile": "FROM python:3.12.7-slim-bookworm\n\nENV PYTHONUNBUFFERED=1 \\\n    PYTHONDONTWRITEBYTECODE=1 \\\n    PYTHONPATH=/app \\\n    TODO_DB_PATH=/data/todo.db\n\nWORKDIR /app\n\nRUN groupadd --gid 10001 app \\\n && useradd --uid 10001 --gid 10001 --no-create-home --shell /usr/sbin/nologin app \\\n && mkdir -p /data \\\n && chown 10001:10001 /data\n\nCOPY requirements.txt /app/requirements.txt\nRUN pip install --no-cache-dir --upgrade pip \\\n && pip install --no-cache-dir -r /app/requirements.txt\n\nCOPY app /app/app\nCOPY run.sh /app/run.sh\nCOPY healthcheck.sh /app/healthcheck.sh\nRUN chmod 0755 /app/run.sh /app/healthcheck.sh \\\n && chown -R 10001:10001 /app\n\nUSER 10001:10001\n\nHEALTHCHECK --interval=30s --timeout=5s --start-period=5s --retries=3 \\\n  CMD [\"/bin/sh\", \"/app/healthcheck.sh\"]\n\nCMD [\"/bin/sh\", \"/app/run.sh\"]",
+    "docker_compose": "services:\n  todo:\n    build:\n      context: .\n    image: todo-app:latest\n    environment:\n      TODO_DB_PATH: /data/todo.db\n    volumes:\n      - todo-data:/data\n    read_only: true\n    tmpfs:\n      - /tmp\n    security_opt:\n      - no-new-privileges:true\n    restart: unless-stopped\n    healthcheck:\n      test: [\"CMD\", \"/bin/sh\", \"/app/healthcheck.sh\"]\n      interval: 30s\n      timeout: 5s\n      start_period: 5s\n      retries: 3\n\nvolumes:\n  todo-data:",
+    "run_script": "#!/bin/sh\nset -eu\n\nexport PYTHONPATH=/app\n\n# Keep the configured data location for later; the self-check uses /tmp only.\nreal_db=\"${TODO_DB_PATH:-/data/todo.db}\"\ncheck_dir=\"/tmp/todo-selfcheck\"\n\nrm -rf \"$check_dir\"\nmkdir -p \"$check_dir\"\n\nTODO_DB_PATH=\"$check_dir/todo.db\" python - <<'PY'\nimport os\nimport sqlite3\n\nimport app\nimport app.cli\nimport app.models\nimport app.repository\nimport app.service\n\ndb = os.environ[\"TODO_DB_PATH\"]\ncon = sqlite3.connect(db)\ncon.execute(\"CREATE TABLE IF NOT EXISTS _selfcheck (id INTEGER)\")\ncon.commit()\ncon.close()\nprint(\"self-check ok\")\nPY\n\nrm -rf \"$check_dir\"\nexport TODO_DB_PATH=\"$real_db\"\n\n# CLI application: verification checks are done, stay in the foreground.\nexec sleep infinity",
+    "healthcheck_script": "#!/bin/sh\nset -eu\n\nexport PYTHONPATH=/app\n\npython -c 'import app, app.cli, app.models, app.repository, app.service' >/dev/null 2>&1 || exit 1\nexit 0",
+    "env_template": "# Path to the single local SQLite database file (no network, no secrets).\nTODO_DB_PATH=/data/todo.db",
+    "validation_issues": [],
+    "validation_ok": true,
+    "build_status": "built",
+    "build_log": "Image built.\nContainer started.\nContainer passed its health probe.\nTemporary Docker resources removed.",
+    "verification_digest": "3bbcef51461d214101f27d5a8e258cd1d391220e6a90df96197cdd172c8202bc",
+    "compose_status": "passed",
+    "compose_log": "Services: todo: running healthy\ndocker compose started all 1 service(s); health checks passed where defined."
+  },
+  "drift_detected": false,
+  "drift_report": {
+    "items": [
+      {
+        "kind": "class",
+        "direction": "missing_in_uml",
+        "class_name": "StorageError",
+        "member": "",
+        "severity": "info",
+        "location": "app/models.py:42",
+        "detail": "Exception class: implementation detail, not modelled."
+      },
+      {
+        "kind": "class",
+        "direction": "missing_in_uml",
+        "class_name": "TaskNotFoundError",
+        "member": "",
+        "severity": "info",
+        "location": "app/models.py:46",
+        "detail": "Exception class: implementation detail, not modelled."
+      },
+      {
+        "kind": "class",
+        "direction": "missing_in_uml",
+        "class_name": "ValidationError",
+        "member": "",
+        "severity": "info",
+        "location": "app/models.py:38",
+        "detail": "Exception class: implementation detail, not modelled."
+      }
+    ],
+    "checked_classes": [
+      "SearchQuery",
+      "SearchService",
+      "SqliteTaskRepository",
+      "StatusFilter",
+      "StorageError",
+      "Task",
+      "TaskCli",
+      "TaskNotFoundError",
+      "TaskPriority",
+      "TaskRepository",
+      "TaskService",
+      "TaskStatus",
+      "TitleValidator",
+      "ValidationError",
+      "ValidationResult"
+    ],
+    "diagram_items": [
+      {
+        "kind": "sequence_call",
+        "direction": "missing_in_code",
+        "class_name": "SearchService",
+        "member": "isBlank",
+        "severity": "warning",
+        "location": "sequence diagram, line 63",
+        "detail": "The sequence diagram calls SearchService.isBlank(), which the code does not have."
+      }
+    ]
+  },
+  "version": "1.1.0",
+  "maintenance_records": [
+    {
+      "id": "CR-1",
+      "request": "Each task should get a priority of low, normal or high that defaults to normal, can be chosen when creating or editing a task, and the task list should show high-priority tasks first.",
+      "status": "closed",
+      "summary": "CR-1 requests adding a low/normal/high priority attribute that defaults to normal, can be chosen when creating or editing a task, is persisted, and causes the task list to show high-priority tasks first.",
+      "affected_requirements": [
+        "REQ-1.1",
+        "REQ-1.2",
+        "REQ-1.3",
+        "REQ-3.1"
+      ],
+      "affected_classes": [
+        "Task",
+        "TaskService",
+        "TaskCli",
+        "TaskRepository",
+        "SqliteTaskRepository"
+      ],
+      "reproduction_steps": [
+        "Start the app with a fresh local SQLite database and choose 'Create task'.",
+        "Enter a title and description; observe that the CLI prompts only for title and description and offers no priority choice.",
+        "Create three tasks in this order: 'Normal task', 'High task', 'Low task'.",
+        "Choose 'List tasks'; observe that tasks are displayed in id/insertion order rather than high-priority first.",
+        "Inspect the SQLite 'tasks' table schema; observe that there is no priority column.",
+        "Choose 'Edit task' for an existing task; observe that the CLI prompts only for a new title and description and offers no priority change."
+      ],
+      "expected_behaviour": "Each task should have a priority of low, normal, or high; new tasks should default to normal; the user should be able to choose or change priority during create and edit; the priority should be persisted; and the task list should display high-priority tasks before normal and low-priority tasks.",
+      "actual_behaviour": "The Task model has no priority attribute, the CLI has no priority prompt on create or edit, the SQLite schema has no priority column, and listTasks/findAll returns tasks ordered by id, so priority cannot be set, persisted, or used for sorting.",
+      "new_test_files": {
+        "tests/test_cr1_priority.py": "'''Tests for CR-1: task priority (low/normal/high) and ordering.'''\nfrom __future__ import annotations\n\nimport sqlite3\n\nimport pytest\n\nfrom app.cli import TaskCli\nfrom app.models import Task, TaskPriority\nfrom app.repository import SqliteTaskRepository\nfrom app.service import SearchService, TaskService\n\n\n@pytest.fixture\ndef cli(repo):\n    return TaskCli(TaskService(repo), SearchService(repo))\n\n\ndef _run_cli(cli, monkeypatch, menu_choices, *, title='', description='', priority='', task_id=None):\n    menu_iter = iter(menu_choices)\n    prompts = []\n\n    def fake_input(prompt=''):\n        prompts.append(prompt)\n        p = prompt.lower()\n        if 'choose an option' in p:\n            return next(menu_iter)\n        if 'task id' in p:\n            return str(task_id)\n        if 'title' in p:\n            return title\n        if 'description' in p:\n            return description\n        if 'priority' in p:\n            return priority\n        return ''\n\n    monkeypatch.setattr('builtins.input', fake_input)\n    cli.run()\n    return prompts\n\n\ndef test_new_task_defaults_to_normal_priority():\n    task = Task(title='Something')\n    assert task.priority is TaskPriority.Normal\n\n\ndef test_create_task_defaults_to_normal_priority(service):\n    task = service.createTask('Normal task')\n    assert task.priority is TaskPriority.Normal\n    assert service.listTasks()[0].priority is TaskPriority.Normal\n\n\ndef test_create_task_with_high_priority(service):\n    task = service.createTask('High task', 'desc', priority=TaskPriority.High)\n    assert task.priority is TaskPriority.High\n    stored = service.listTasks()[0]\n    assert stored.priority is TaskPriority.High\n\n\ndef test_create_task_with_low_priority(service):\n    task = service.createTask('Low task', priority=TaskPriority.Low)\n    assert task.priority is TaskPriority.Low\n    assert service.listTasks()[0].priority is TaskPriority.Low\n\n\ndef test_edit_task_changes_priority(service):\n    task = service.createTask('Task', 'desc')\n    updated = service.editTask(task.id, 'Task', 'desc', priority=TaskPriority.High)\n    assert updated.priority is TaskPriority.High\n    assert service.listTasks()[0].priority is TaskPriority.High\n\n\ndef test_edit_task_can_set_low_priority(service):\n    task = service.createTask('Task', priority=TaskPriority.High)\n    updated = service.editTask(task.id, 'Task', priority=TaskPriority.Low)\n    assert updated.priority is TaskPriority.Low\n    assert service.listTasks()[0].priority is TaskPriority.Low\n\n\ndef test_list_tasks_orders_high_priority_first(service):\n    service.createTask('Normal task')\n    service.createTask('High task', priority=TaskPriority.High)\n    service.createTask('Low task', priority=TaskPriority.Low)\n    titles = [t.title for t in service.listTasks()]\n    assert titles == ['High task', 'Normal task', 'Low task']\n\n\ndef test_list_tasks_orders_same_priority_by_id(service):\n    service.createTask('High A', priority=TaskPriority.High)\n    service.createTask('High B', priority=TaskPriority.High)\n    service.createTask('Normal', priority=TaskPriority.Normal)\n    titles = [t.title for t in service.listTasks()]\n    assert titles == ['High A', 'High B', 'Normal']\n\n\ndef test_repository_find_all_orders_high_priority_first(repo):\n    repo.save(Task(title='Normal'))\n    repo.save(Task(title='High', priority=TaskPriority.High))\n    repo.save(Task(title='Low', priority=TaskPriority.Low))\n    assert [t.title for t in repo.findAll()] == ['High', 'Normal', 'Low']\n\n\ndef test_priority_survives_restart(tmp_path):\n    path = str(tmp_path / 'todo.db')\n    repo = SqliteTaskRepository(path)\n    repo.open()\n    service = TaskService(repo)\n    service.createTask('High task', priority=TaskPriority.High)\n\n    repo2 = SqliteTaskRepository(path)\n    repo2.open()\n    service2 = TaskService(repo2)\n    stored = service2.listTasks()[0]\n    assert stored.priority is TaskPriority.High\n\n\ndef test_schema_has_priority_column(repo, db_path):\n    conn = sqlite3.connect(db_path)\n    try:\n        columns = [row[1] for row in conn.execute('PRAGMA table_info(tasks)')]\n    finally:\n        conn.close()\n    assert 'priority' in columns\n\n\ndef test_cli_prompts_for_priority_on_create(cli, repo, monkeypatch, capsys):\n    prompts = _run_cli(\n        cli,\n        monkeypatch,\n        ['2', '0'],\n        title='Task',\n        description='',\n        priority='normal',\n    )\n    assert any('priority' in p.lower() for p in prompts)\n\n\ndef test_cli_create_task_with_high_priority(cli, repo, monkeypatch, capsys):\n    _run_cli(\n        cli,\n        monkeypatch,\n        ['2', '0'],\n        title='High task',\n        description='desc',\n        priority='high',\n    )\n    tasks = repo.findAll()\n    assert len(tasks) == 1\n    assert tasks[0].priority is TaskPriority.High\n\n\ndef test_cli_create_task_defaults_to_normal_priority(cli, repo, monkeypatch, capsys):\n    _run_cli(\n        cli,\n        monkeypatch,\n        ['2', '0'],\n        title='Normal task',\n        description='',\n        priority='',\n    )\n    tasks = repo.findAll()\n    assert len(tasks) == 1\n    assert tasks[0].priority is TaskPriority.Normal\n\n\ndef test_cli_prompts_for_priority_on_edit(cli, service, monkeypatch, capsys):\n    task = service.createTask('Task', 'desc')\n    prompts = _run_cli(\n        cli,\n        monkeypatch,\n        ['3', '0'],\n        title='Task',\n        description='desc',\n        priority='normal',\n        task_id=task.id,\n    )\n    assert any('priority' in p.lower() for p in prompts)\n\n\ndef test_cli_edit_task_changes_priority(cli, service, repo, monkeypatch, capsys):\n    task = service.createTask('Task', 'desc')\n    _run_cli(\n        cli,\n        monkeypatch,\n        ['3', '0'],\n        title='Task',\n        description='desc',\n        priority='high',\n        task_id=task.id,\n    )\n    stored = repo.findAll()[0]\n    assert stored.priority is TaskPriority.High\n"
+      },
+      "red_confirmed": true,
+      "red_run": "RED as expected: 1 new test(s) fail.\nERROR tests/test_cr1_priority.py",
+      "code_before": {
+        "app/__init__.py": "\"\"\"Personal to-do application package.\"\"\"\n",
+        "app/models.py": "\"\"\"Domain model for the personal to-do application.\n\nRealises the UML classes Task, TaskStatus, StatusFilter and SearchQuery.\n\"\"\"\nfrom __future__ import annotations\n\nimport enum\nfrom dataclasses import dataclass, field\nfrom datetime import datetime, timezone\nfrom typing import Optional\n\nMAX_TITLE_LENGTH = 100\n\n\nclass TaskStatus(enum.Enum):\n    \"\"\"Completion state of a task.\"\"\"\n\n    Open = \"Open\"\n    Completed = \"Completed\"\n\n\nclass StatusFilter(enum.Enum):\n    \"\"\"Completion filter applied to a search.\"\"\"\n\n    All = \"All\"\n    OpenOnly = \"OpenOnly\"\n    CompletedOnly = \"CompletedOnly\"\n\n\nclass ValidationError(ValueError):\n    \"\"\"Raised when user supplied data fails validation.\"\"\"\n\n\nclass StorageError(RuntimeError):\n    \"\"\"Raised when the local SQLite store cannot be used.\"\"\"\n\n\nclass TaskNotFoundError(LookupError):\n    \"\"\"Raised when a task id does not exist.\"\"\"\n\n\n@dataclass\nclass ValidationResult:\n    \"\"\"Outcome of validating a task title.\"\"\"\n\n    is_valid: bool\n    message: str = \"\"\n\n\ndef _utcnow() -> datetime:\n    return datetime.now(timezone.utc)\n\n\n@dataclass\nclass Task:\n    \"\"\"A single personal to-do item.\"\"\"\n\n    id: Optional[int] = None\n    title: str = \"\"\n    description: str = \"\"\n    status: TaskStatus = TaskStatus.Open\n    createdAt: datetime = field(default_factory=_utcnow)\n    updatedAt: datetime = field(default_factory=_utcnow)\n\n    @staticmethod\n    def isValidTitle(title: str) -> bool:\n        \"\"\"Return True when *title* is 1-100 non-whitespace characters.\"\"\"\n        if not isinstance(title, str):\n            return False\n        if not title.strip():\n            return False\n        return len(title) <= MAX_TITLE_LENGTH\n\n    def toggleStatus(self) -> None:\n        \"\"\"Flip the task between Open and Completed.\"\"\"\n        if self.status is TaskStatus.Open:\n            self.status = TaskStatus.Completed\n        else:\n            self.status = TaskStatus.Open\n        self.updatedAt = _utcnow()\n\n\n@dataclass\nclass SearchQuery:\n    \"\"\"A text query combined with a completion-state filter.\"\"\"\n\n    text: str = \"\"\n    filter: StatusFilter = StatusFilter.All\n\n    def isBlank(self) -> bool:\n        \"\"\"True when the query carries no usable text.\"\"\"\n        return not self.text or not self.text.strip()\n\n    def matches(self, task: Task) -> bool:\n        \"\"\"True when *task* satisfies both the text and the filter.\"\"\"\n        if self.filter is StatusFilter.OpenOnly and task.status is not TaskStatus.Open:\n            return False\n        if self.filter is StatusFilter.CompletedOnly and task.status is not TaskStatus.Completed:\n            return False\n        if self.isBlank():\n            return True\n        needle = self.text.strip().lower()\n        if needle in task.title.lower():\n            return True\n        return needle in (task.description or \"\").lower()\n",
+        "app/repository.py": "\"\"\"Persistence layer: TaskRepository interface and its SQLite implementation.\"\"\"\nfrom __future__ import annotations\n\nimport os\nimport sqlite3\nfrom abc import ABC, abstractmethod\nfrom datetime import datetime, timezone\nfrom typing import Optional\n\nfrom .models import (\n    SearchQuery,\n    StatusFilter,\n    StorageError,\n    Task,\n    TaskNotFoundError,\n    TaskStatus,\n)\n\n_CREATE_TABLE = \"\"\"\nCREATE TABLE IF NOT EXISTS tasks (\n    id          INTEGER PRIMARY KEY AUTOINCREMENT,\n    title       TEXT    NOT NULL,\n    description TEXT    NOT NULL DEFAULT '',\n    status      TEXT    NOT NULL,\n    created_at  TEXT    NOT NULL,\n    updated_at  TEXT    NOT NULL\n)\n\"\"\"\n\n\ndef _row_to_task(row: sqlite3.Row) -> Task:\n    return Task(\n        id=int(row[\"id\"]),\n        title=row[\"title\"],\n        description=row[\"description\"] or \"\",\n        status=TaskStatus(row[\"status\"]),\n        createdAt=datetime.fromisoformat(row[\"created_at\"]),\n        updatedAt=datetime.fromisoformat(row[\"updated_at\"]),\n    )\n\n\nclass TaskRepository(ABC):\n    \"\"\"Abstract persistence contract for tasks.\"\"\"\n\n    @abstractmethod\n    def open(self) -> bool:\n        \"\"\"Open the underlying store. Raises StorageError on failure.\"\"\"\n\n    @abstractmethod\n    def findAll(self) -> list[Task]:\n        \"\"\"Return every stored task.\"\"\"\n\n    @abstractmethod\n    def findById(self, taskId: int) -> Task:\n        \"\"\"Return one task or raise TaskNotFoundError.\"\"\"\n\n    @abstractmethod\n    def save(self, task: Task) -> Task:\n        \"\"\"Insert or update *task* and return it with its id populated.\"\"\"\n\n    @abstractmethod\n    def delete(self, taskId: int) -> None:\n        \"\"\"Delete a task or raise TaskNotFoundError.\"\"\"\n\n    @abstractmethod\n    def search(self, query: SearchQuery) -> list[Task]:\n        \"\"\"Return tasks matching the query text and completion filter.\"\"\"\n\n\nclass SqliteTaskRepository(TaskRepository):\n    \"\"\"Single-file local SQLite implementation of TaskRepository.\"\"\"\n\n    def __init__(self, dbPath: str) -> None:\n        if not isinstance(dbPath, str) or not dbPath.strip():\n            raise ValueError(\"dbPath must be a non-empty string\")\n        self._dbPath = dbPath\n        self._conn: Optional[sqlite3.Connection] = None\n\n    @property\n    def dbPath(self) -> str:\n        return self._dbPath\n\n    def open(self) -> bool:\n        if self._conn is not None:\n            return True\n\n        path = self._dbPath\n        try:\n            if os.path.exists(path):\n                if not os.path.isfile(path):\n                    raise StorageError(\n                        f\"Cannot open data file '{path}': it is not a regular file.\"\n                    )\n                if not os.access(path, os.R_OK | os.W_OK):\n                    raise StorageError(\n                        f\"Cannot open data file '{path}': permission denied.\"\n                    )\n            else:\n                parent = os.path.dirname(os.path.abspath(path))\n                if not os.path.isdir(parent):\n                    raise StorageError(\n                        f\"Cannot open data file '{path}': directory does not exist.\"\n                    )\n        except OSError as exc:\n            raise StorageError(f\"Cannot open data file '{path}': {exc}\") from exc\n\n        conn: Optional[sqlite3.Connection] = None\n        try:\n            conn = sqlite3.connect(path)\n            conn.row_factory = sqlite3.Row\n            conn.execute(_CREATE_TABLE)\n            conn.commit()\n        except sqlite3.Error as exc:\n            if conn is not None:\n                conn.close()\n            raise StorageError(f\"Cannot open data file '{path}': {exc}\") from exc\n\n        try:\n            os.chmod(path, 0o600)\n        except OSError:\n            pass\n\n        self._conn = conn\n        return True\n\n    def _require_conn(self) -> sqlite3.Connection:\n        if self._conn is None:\n            raise StorageError(\"The task database is not open.\")\n        return self._conn\n\n    def findAll(self) -> list[Task]:\n        conn = self._require_conn()\n        try:\n            rows = conn.execute(\"SELECT * FROM tasks ORDER BY id\").fetchall()\n        except sqlite3.Error as exc:\n            raise StorageError(f\"Could not read tasks: {exc}\") from exc\n        return [_row_to_task(row) for row in rows]\n\n    def findById(self, taskId: int) -> Task:\n        conn = self._require_conn()\n        try:\n            row = conn.execute(\"SELECT * FROM tasks WHERE id = ?\", (taskId,)).fetchone()\n        except sqlite3.Error as exc:\n            raise StorageError(f\"Could not read task {taskId}: {exc}\") from exc\n        if row is None:\n            raise TaskNotFoundError(f\"No task with id {taskId}.\")\n        return _row_to_task(row)\n\n    def save(self, task: Task) -> Task:\n        if not isinstance(task, Task):\n            raise TypeError(\"save() expects a Task instance\")\n        conn = self._require_conn()\n        now = datetime.now(timezone.utc)\n        try:\n            if task.id is None:\n                cursor = conn.execute(\n                    \"INSERT INTO tasks (title, description, status, created_at, updated_at) \"\n                    \"VALUES (?, ?, ?, ?, ?)\",\n                    (\n                        task.title,\n                        task.description,\n                        task.status.value,\n                        task.createdAt.isoformat(),\n                        now.isoformat(),\n                    ),\n                )\n                task.id = int(cursor.lastrowid)\n                task.updatedAt = now\n                conn.commit()\n            else:\n                cursor = conn.execute(\n                    \"UPDATE tasks SET title = ?, description = ?, status = ?, updated_at = ? \"\n                    \"WHERE id = ?\",\n                    (\n                        task.title,\n                        task.description,\n                        task.status.value,\n                        now.isoformat(),\n                        task.id,\n                    ),\n                )\n                if cursor.rowcount == 0:\n                    conn.rollback()\n                    raise TaskNotFoundError(f\"No task with id {task.id}.\")\n                task.updatedAt = now\n                conn.commit()\n        except sqlite3.Error as exc:\n            conn.rollback()\n            raise StorageError(f\"Could not save task: {exc}\") from exc\n        return task\n\n    def delete(self, taskId: int) -> None:\n        conn = self._require_conn()\n        try:\n            cursor = conn.execute(\"DELETE FROM tasks WHERE id = ?\", (taskId,))\n            if cursor.rowcount == 0:\n                conn.rollback()\n                raise TaskNotFoundError(f\"No task with id {taskId}.\")\n            conn.commit()\n        except sqlite3.Error as exc:\n            conn.rollback()\n            raise StorageError(f\"Could not delete task {taskId}: {exc}\") from exc\n\n    def search(self, query: SearchQuery) -> list[Task]:\n        if not isinstance(query, SearchQuery):\n            raise TypeError(\"search() expects a SearchQuery instance\")\n        conn = self._require_conn()\n\n        sql = \"SELECT * FROM tasks WHERE 1 = 1\"\n        params: list[object] = []\n\n        if not query.isBlank():\n            needle = query.text.strip().lower()\n            escaped = (\n                needle.replace(\"\\\\\", \"\\\\\\\\\")\n                .replace(\"%\", \"\\\\%\")\n                .replace(\"_\", \"\\\\_\")\n            )\n            pattern = f\"%{escaped}%\"\n            sql += (\n                \" AND (lower(title) LIKE ? ESCAPE '\\\\'\"\n                \" OR lower(description) LIKE ? ESCAPE '\\\\')\"\n            )\n            params.extend([pattern, pattern])\n\n        if query.filter is StatusFilter.OpenOnly:\n            sql += \" AND status = ?\"\n            params.append(TaskStatus.Open.value)\n        elif query.filter is StatusFilter.CompletedOnly:\n            sql += \" AND status = ?\"\n            params.append(TaskStatus.Completed.value)\n\n        sql += \" ORDER BY id\"\n\n        try:\n            rows = conn.execute(sql, params).fetchall()\n        except sqlite3.Error as exc:\n            raise StorageError(f\"Could not search tasks: {exc}\") from exc\n        return [_row_to_task(row) for row in rows]\n",
+        "app/service.py": "\"\"\"Business logic: title validation, task commands and search.\"\"\"\nfrom __future__ import annotations\n\nfrom .models import (\n    MAX_TITLE_LENGTH,\n    SearchQuery,\n    StorageError,\n    Task,\n    TaskStatus,\n    ValidationError,\n    ValidationResult,\n)\nfrom .repository import TaskRepository\n\n\nclass TitleValidator:\n    \"\"\"Validates task titles according to REQ-1.1 / REQ-4.1.\"\"\"\n\n    def validate(self, title: str) -> ValidationResult:\n        if not isinstance(title, str):\n            return ValidationResult(False, \"Title must be text.\")\n        if not title.strip():\n            return ValidationResult(False, \"Title must not be empty.\")\n        if len(title) > MAX_TITLE_LENGTH:\n            return ValidationResult(\n                False, f\"Title must be {MAX_TITLE_LENGTH} characters or fewer.\"\n            )\n        return ValidationResult(True, \"\")\n\n\nclass TaskService:\n    \"\"\"Create, edit, complete, delete and list tasks.\"\"\"\n\n    def __init__(\n        self, repository: TaskRepository, validator: TitleValidator | None = None\n    ) -> None:\n        self._repository = repository\n        self._validator = validator if validator is not None else TitleValidator()\n\n    def start(self) -> None:\n        \"\"\"Open the store; raises StorageError when it cannot be opened.\"\"\"\n        if not self._repository.open():\n            raise StorageError(\"The task database could not be opened.\")\n\n    def _validated_title(self, title: str) -> str:\n        result = self._validator.validate(title)\n        if not result.is_valid:\n            raise ValidationError(result.message)\n        return title\n\n    def createTask(self, title: str, description: str = \"\") -> Task:\n        self._validated_title(title)\n        task = Task(\n            title=title,\n            description=description or \"\",\n            status=TaskStatus.Open,\n        )\n        return self._repository.save(task)\n\n    def editTask(self, taskId: int, title: str, description: str = \"\") -> Task:\n        self._validated_title(title)\n        task = self._repository.findById(taskId)\n        task.title = title\n        task.description = description or \"\"\n        return self._repository.save(task)\n\n    def toggleCompletion(self, taskId: int) -> Task:\n        task = self._repository.findById(taskId)\n        task.toggleStatus()\n        return self._repository.save(task)\n\n    def deleteTask(self, taskId: int) -> None:\n        self._repository.delete(taskId)\n\n    def listTasks(self) -> list[Task]:\n        return self._repository.findAll()\n\n\nclass SearchService:\n    \"\"\"Search tasks by text and completion filter.\"\"\"\n\n    def __init__(self, repository: TaskRepository) -> None:\n        self._repository = repository\n\n    def search(self, query: SearchQuery) -> list[Task]:\n        if not isinstance(query, SearchQuery):\n            raise TypeError(\"search() expects a SearchQuery instance\")\n        return self._repository.search(query)\n",
+        "app/cli.py": "\"\"\"Command line entry point for the personal to-do application.\"\"\"\nfrom __future__ import annotations\n\nimport os\n\nfrom .models import (\n    SearchQuery,\n    StatusFilter,\n    StorageError,\n    Task,\n    TaskNotFoundError,\n    TaskStatus,\n    ValidationError,\n)\nfrom .repository import SqliteTaskRepository\nfrom .service import SearchService, TaskService\n\n_FILTER_CHOICES = {\n    \"1\": StatusFilter.All,\n    \"2\": StatusFilter.OpenOnly,\n    \"3\": StatusFilter.CompletedOnly,\n}\n\n\nclass TaskCli:\n    \"\"\"Interactive text interface for the to-do application.\"\"\"\n\n    def __init__(self, taskService: TaskService, searchService: SearchService) -> None:\n        self._taskService = taskService\n        self._searchService = searchService\n\n    def run(self) -> None:\n        try:\n            self._taskService.start()\n        except StorageError as exc:\n            print(f\"Storage error: {exc}\")\n            print(\"The application will now stop. Existing tasks were not modified.\")\n            return\n\n        print(\"Personal To-Do List\")\n        while True:\n            self.showMenu()\n            try:\n                choice = input(\"Choose an option: \").strip()\n            except (EOFError, KeyboardInterrupt):\n                print(\"\\nGoodbye.\")\n                return\n\n            if choice == \"1\":\n                self._showTasks()\n            elif choice == \"2\":\n                self.promptForTask()\n            elif choice == \"3\":\n                self._editTask()\n            elif choice == \"4\":\n                self._toggleTask()\n            elif choice == \"5\":\n                self._deleteTask()\n            elif choice == \"6\":\n                self.promptForSearch()\n            elif choice == \"0\":\n                print(\"Goodbye.\")\n                return\n            else:\n                print(\"Unknown option. Please choose 0-6.\")\n\n    def showMenu(self) -> None:\n        print(\"\")\n        print(\"1) List tasks\")\n        print(\"2) Create task\")\n        print(\"3) Edit task\")\n        print(\"4) Toggle completion\")\n        print(\"5) Delete task\")\n        print(\"6) Search tasks\")\n        print(\"0) Quit\")\n\n    def promptForTask(self) -> None:\n        title = input(\"Title: \")\n        description = input(\"Description (optional): \")\n        try:\n            task = self._taskService.createTask(title, description)\n        except ValidationError as exc:\n            print(f\"Cannot create task: {exc}\")\n            return\n        except StorageError as exc:\n            print(f\"Storage error: {exc}\")\n            return\n        print(f\"Created task #{task.id}: {task.title} [{task.status.value}]\")\n\n    def promptForSearch(self) -> None:\n        text = input(\"Search text (blank for all): \")\n        print(\"Filter: 1) All  2) Open only  3) Completed only\")\n        raw = input(\"Filter choice [1]: \").strip() or \"1\"\n        if raw not in _FILTER_CHOICES:\n            print(\"Invalid filter choice; using All.\")\n        query = SearchQuery(text=text, filter=_FILTER_CHOICES.get(raw, StatusFilter.All))\n        try:\n            tasks = self._searchService.search(query)\n        except StorageError as exc:\n            print(f\"Storage error: {exc}\")\n            return\n        if not tasks:\n            print(\"No tasks found.\")\n            return\n        self._printTasks(tasks)\n\n    def _showTasks(self) -> None:\n        try:\n            tasks = self._taskService.listTasks()\n        except StorageError as exc:\n            print(f\"Storage error: {exc}\")\n            return\n        if not tasks:\n            print(\"No tasks yet.\")\n            return\n        self._printTasks(tasks)\n\n    def _editTask(self) -> None:\n        taskId = self._promptTaskId(\"Task id to edit: \")\n        if taskId is None:\n            return\n        title = input(\"New title: \")\n        description = input(\"New description (optional): \")\n        try:\n            task = self._taskService.editTask(taskId, title, description)\n        except ValidationError as exc:\n            print(f\"Cannot edit task: {exc}\")\n            return\n        except TaskNotFoundError as exc:\n            print(f\"Cannot edit task: {exc}\")\n            return\n        except StorageError as exc:\n            print(f\"Storage error: {exc}\")\n            return\n        print(f\"Updated task #{task.id}: {task.title}\")\n\n    def _toggleTask(self) -> None:\n        taskId = self._promptTaskId(\"Task id to toggle: \")\n        if taskId is None:\n            return\n        try:\n            task = self._taskService.toggleCompletion(taskId)\n        except TaskNotFoundError as exc:\n            print(f\"Cannot toggle task: {exc}\")\n            return\n        except StorageError as exc:\n            print(f\"Storage error: {exc}\")\n            return\n        print(f\"Task #{task.id} is now {task.status.value}.\")\n\n    def _deleteTask(self) -> None:\n        taskId = self._promptTaskId(\"Task id to delete: \")\n        if taskId is None:\n            return\n        try:\n            self._taskService.deleteTask(taskId)\n        except TaskNotFoundError as exc:\n            print(f\"Cannot delete task: {exc}\")\n            return\n        except StorageError as exc:\n            print(f\"Storage error: {exc}\")\n            return\n        print(f\"Deleted task #{taskId}.\")\n\n    @staticmethod\n    def _promptTaskId(prompt: str) -> int | None:\n        raw = input(prompt).strip()\n        try:\n            return int(raw)\n        except ValueError:\n            print(\"Please enter a numeric task id.\")\n            return None\n\n    @staticmethod\n    def _printTasks(tasks: list[Task]) -> None:\n        for task in tasks:\n            marker = \"x\" if task.status is TaskStatus.Completed else \" \"\n            print(f\"[{marker}] #{task.id} {task.title}\")\n            if task.description:\n                print(f\"      {task.description}\")\n\n\ndef main() -> None:\n    dbPath = os.environ.get(\"TODO_DB_PATH\", \"todo.db\")\n    repository = SqliteTaskRepository(dbPath)\n    taskService = TaskService(repository)\n    searchService = SearchService(repository)\n    TaskCli(taskService, searchService).run()\n\n\nif __name__ == \"__main__\":\n    main()\n",
+        "requirements.txt": ""
+      },
+      "fix_summary": "Added persisted low/normal/high task priority with normal default, create/edit support, CLI prompts, and high-priority-first ordering.",
+      "changed_files": [
+        "app/cli.py",
+        "app/models.py",
+        "app/repository.py",
+        "app/service.py"
+      ],
+      "green_confirmed": true,
+      "green_run": "GREEN: all 11 test files pass, coverage 94%, self-healing attempts 0.",
+      "category": "additive",
+      "bump": "minor",
+      "rationale": "The change adds new task priority functionality, including a new public TaskPriority API, without altering existing behavior in a breaking way. This is backwards-compatible new functionality, so it warrants a minor version bump.",
+      "api_changes": [
+        "added TaskPriority"
+      ],
+      "version_before": "1.0.0",
+      "version_after": "1.1.0",
+      "aligned_artefacts": [
+        "requirements",
+        "all seven diagrams (P3 refine)",
+        "code",
+        "tests",
+        "CHANGELOG.md",
+        "deployment (regenerated in P6)"
+      ],
+      "changelog_entry": "## [1.1.0] - 2026-12-12\n\n### Additive (CR-1)\n- Added persisted low/normal/high task priority with normal default, create/edit support, CLI prompts, and high-priority-first ordering.\n- Public API: added TaskPriority\n- Tests: tests/test_cr1_priority.py\n",
+      "commit_message": "feat: added persisted low/normal/high task priority with normal defau...\n\nMaintenance CR-1 (additive, minor): 1.0.0 -> 1.1.0\n\nRequest: Each task should get a priority of low, normal or high that defaults to normal, can be chosen when creating or editing a task, and the task list should show high-priority tasks first.\nFix: Added persisted low/normal/high task priority with normal default, create/edit support, CLI prompts, and high-priority-first ordering.\nAligned in this commit: requirements, all seven diagrams (P3 refine), code, tests, CHANGELOG.md, deployment (regenerated in P6)\nNew tests: tests/test_cr1_priority.py\n"
+    }
+  ],
+  "pending_review": null,
+  "phase_results": [
+    {
+      "phase": "P1_REQUIREMENTS",
+      "status": "AWAITING_REVIEW",
+      "changed_artefacts": [
+        "requirements"
+      ],
+      "agent_message": "4 user requirements, 8 system requirements, 5 NFRs. Open clarifying questions: 5.",
+      "review_prompt": "Answer the open questions ('refine' with answers) or approve anyway."
+    },
+    {
+      "phase": "P1_REQUIREMENTS",
+      "status": "AWAITING_REVIEW",
+      "changed_artefacts": [
+        "requirements"
+      ],
+      "agent_message": "5 user requirements, 14 system requirements, 6 NFRs. Open clarifying questions: 0.",
+      "review_prompt": "Approve the requirements or request changes."
+    },
+    {
+      "phase": "P1_REQUIREMENTS",
+      "status": "APPROVED",
+      "changed_artefacts": [
+        "requirements"
+      ],
+      "agent_message": "5 user requirements, 14 system requirements, 6 NFRs. Open clarifying questions: 0.",
+      "review_prompt": "Approve the requirements or request changes."
+    },
+    {
+      "phase": "P2_DESIGN",
+      "status": "AWAITING_REVIEW",
+      "changed_artefacts": [
+        "design"
+      ],
+      "agent_message": "7/7 diagrams, 5 architectural decisions, audit: consistent.",
+      "review_prompt": "Review the seven diagrams. Approve to run the P3 audit, or request changes."
+    },
+    {
+      "phase": "P2_DESIGN",
+      "status": "AWAITING_REVIEW",
+      "changed_artefacts": [
+        "design"
+      ],
+      "agent_message": "7/7 diagrams, 6 architectural decisions, audit: consistent.",
+      "review_prompt": "Review the seven diagrams. Approve to run the P3 audit, or request changes."
+    },
+    {
+      "phase": "P2_DESIGN",
+      "status": "APPROVED",
+      "changed_artefacts": [
+        "design"
+      ],
+      "agent_message": "7/7 diagrams, 6 architectural decisions, audit: consistent.",
+      "review_prompt": "Review the seven diagrams. Approve to run the P3 audit, or request changes."
+    },
+    {
+      "phase": "P3_REFINEMENT",
+      "status": "AWAITING_REVIEW",
+      "changed_artefacts": [
+        "design"
+      ],
+      "agent_message": "7/7 diagrams, 6 architectural decisions, audit: 2 consistency issues: Use case diagram <<extend>> arrows are reversed. UC6 Search points with <<extend>> to UC7 Filter and UC9 No Tasks Found, and UC2 View Task List points with <<extend>> to UC10 Report Storage Failure. In UML, the extending use case points to the base use case; as drawn, Search extends Filter/No Tasks Found and View Task List extends Report Storage Failure, which contradicts REQ-2.2, REQ-2.3 and REQ-4.2. The arrows should be UC7 -> UC6, UC9 -> UC6 and UC10 -> UC2, or the relationships should be remodelled.; Deployment diagram omits the TitleValidator component/artifact. TitleValidator is a sequence lifeline and a component in the component diagram, but it is not shown as deployed in the ToDoApp process. This violates Rule 2, which requires sequence lifelines/components to be deployed. The TaskRepository interface is also absent from deployment; if it is treated as a deployed component, it should be represented or explicitly documented as a non-deployed interface..",
+      "review_prompt": "Approve the design for code generation, or request a refinement."
+    },
+    {
+      "phase": "P3_REFINEMENT",
+      "status": "AWAITING_REVIEW",
+      "changed_artefacts": [
+        "design"
+      ],
+      "agent_message": "7/7 diagrams, 7 architectural decisions, audit: 1 consistency issues: Rule 1 storage-failure guard mismatch: the Activity Diagram branches on 'Data file opened?' and stops on open failure, while the Sequence Diagram only models an alt for 'write fails' during create. The open-failure path required by REQ-4.2 is absent from the Sequence Diagram, and the write-failure path is absent from the Activity Diagram, so the storage-failure guards do not agree across the diagrams..",
+      "review_prompt": "Approve the design for code generation, or request a refinement."
+    },
+    {
+      "phase": "P3_REFINEMENT",
+      "status": "AWAITING_REVIEW",
+      "changed_artefacts": [
+        "design"
+      ],
+      "agent_message": "7/7 diagrams, 7 architectural decisions, audit: 3 consistency issues: Activity Diagram has no transition from Menu to Choice; after ReadTasks -> Menu the flow cannot reach create/edit/toggle/delete/search/exit, so those action paths are unreachable from Start.; Sequence Diagram shows TaskCli sending open() directly to TaskRepository, but the Class Diagram has no association or dependency from TaskCli to TaskRepository; TaskCli only delegates to TaskService and SearchService.; Sequence Diagram sends open() to the TaskRepository lifeline, but the Class Diagram's TaskRepository interface does not declare open(); open() exists only on SqliteTaskRepository..",
+      "review_prompt": "Approve the design for code generation, or request a refinement."
+    },
+    {
+      "phase": "P3_REFINEMENT",
+      "status": "AWAITING_REVIEW",
+      "changed_artefacts": [
+        "design"
+      ],
+      "agent_message": "7/7 diagrams, 8 architectural decisions, audit: 1 consistency issues: REQ-2.4 (blank or whitespace-only search query) is not realised by any activity or sequence path: the Activity 'Search' action always applies a substring match, and the Sequence SQL always applies 'lower(title/description) LIKE query', so an empty or whitespace-only query would not return all tasks matching the selected completion filter as required. SearchQuery.isBlank() exists in the Class Diagram but is never used in the behavioural diagrams..",
+      "review_prompt": "Approve the design for code generation, or request a refinement."
+    },
+    {
+      "phase": "P3_REFINEMENT",
+      "status": "AWAITING_REVIEW",
+      "changed_artefacts": [
+        "design"
+      ],
+      "agent_message": "7/7 diagrams, 8 architectural decisions, audit: consistent.",
+      "review_prompt": "Approve the design for code generation, or request a refinement."
+    },
+    {
+      "phase": "P3_REFINEMENT",
+      "status": "APPROVED",
+      "changed_artefacts": [
+        "design"
+      ],
+      "agent_message": "7/7 diagrams, 8 architectural decisions, audit: consistent.",
+      "review_prompt": "Approve the design for code generation, or request a refinement."
+    },
+    {
+      "phase": "P4_CODE",
+      "status": "AWAITING_REVIEW",
+      "changed_artefacts": [
+        "code"
+      ],
+      "agent_message": "6 files generated. Structural validation passed.",
+      "review_prompt": "Review the code. Approve to generate tests, or request changes."
+    },
+    {
+      "phase": "P4_CODE",
+      "status": "APPROVED",
+      "changed_artefacts": [
+        "code"
+      ],
+      "agent_message": "6 files generated. Structural validation passed.",
+      "review_prompt": "Review the code. Approve to generate tests, or request changes."
+    },
+    {
+      "phase": "P5_TEST_GENERATION",
+      "status": "AWAITING_REVIEW",
+      "changed_artefacts": [
+        "tests"
+      ],
+      "agent_message": "10 test files generated.",
+      "review_prompt": "Review the tests. Approve to run them in the Docker sandbox."
+    },
+    {
+      "phase": "P5_TEST_GENERATION",
+      "status": "APPROVED",
+      "changed_artefacts": [
+        "tests"
+      ],
+      "agent_message": "10 test files generated.",
+      "review_prompt": "Review the tests. Approve to run them in the Docker sandbox."
+    },
+    {
+      "phase": "P5_TEST_RUN",
+      "status": "AWAITING_REVIEW",
+      "changed_artefacts": [
+        "tests"
+      ],
+      "agent_message": "Tests passed. Coverage 94%. Self-healing attempts: 0.",
+      "review_prompt": "Approve to continue to deployment, 'bugfix' to send the failures back to P4, or 'refine' to regenerate the tests."
+    },
+    {
+      "phase": "P5_TEST_RUN",
+      "status": "APPROVED",
+      "changed_artefacts": [
+        "tests"
+      ],
+      "agent_message": "Tests passed. Coverage 94%. Self-healing attempts: 0.",
+      "review_prompt": "Approve to continue to deployment, 'bugfix' to send the failures back to P4, or 'refine' to regenerate the tests."
+    },
+    {
+      "phase": "P6_DEPLOYMENT",
+      "status": "AWAITING_REVIEW",
+      "changed_artefacts": [
+        "deployment"
+      ],
+      "agent_message": "Deployment artefacts: generated.",
+      "review_prompt": "Review Dockerfile, compose file and scripts. Approve to build and health-check the container."
+    },
+    {
+      "phase": "P6_DEPLOYMENT",
+      "status": "APPROVED",
+      "changed_artefacts": [
+        "deployment"
+      ],
+      "agent_message": "Deployment artefacts: generated.",
+      "review_prompt": "Review Dockerfile, compose file and scripts. Approve to build and health-check the container."
+    },
+    {
+      "phase": "P6_VERIFICATION",
+      "status": "AWAITING_REVIEW",
+      "changed_artefacts": [
+        "deployment"
+      ],
+      "agent_message": "Verification: built.\nImage built.\nContainer started.\nContainer passed its health probe.\nTemporary Docker resources removed.\n\nGenerated Dockerfile and compose file (docker compose): passed.\nServices: todo: running healthy\ndocker compose started all 1 service(s); health checks passed where defined.",
+      "review_prompt": "Approve to finish the pipeline, or 'refine' to regenerate the artefacts."
+    },
+    {
+      "phase": "P6_VERIFICATION",
+      "status": "APPROVED",
+      "changed_artefacts": [
+        "deployment"
+      ],
+      "agent_message": "Verification: built.\nImage built.\nContainer started.\nContainer passed its health probe.\nTemporary Docker resources removed.\n\nGenerated Dockerfile and compose file (docker compose): passed.\nServices: todo: running healthy\ndocker compose started all 1 service(s); health checks passed where defined.",
+      "review_prompt": "Approve to finish the pipeline, or 'refine' to regenerate the artefacts."
+    },
+    {
+      "phase": "P7_DRIFT",
+      "status": "AWAITING_REVIEW",
+      "changed_artefacts": [
+        "drift_report"
+      ],
+      "agent_message": "Drift detected: 1 difference(s) between class diagram and code.\n- class ValidationResult (code only, app/models.py:43)\nInfo only: 3 implementation detail(s), e.g. exception classes.\nSequence and state machine diagrams: 1 warning(s), not counted as drift:\n- sequence_call SearchService.isBlank() (sequence diagram, line 53)",
+      "review_prompt": "Update the diagram from the code, update the code from the diagram, or approve despite the drift."
+    },
+    {
+      "phase": "P7_DRIFT",
+      "status": "AWAITING_REVIEW",
+      "changed_artefacts": [
+        "drift_report",
+        "design"
+      ],
+      "agent_message": "Class diagram updated from the code (1 change(s)). Other diagrams are not updated automatically. Design audit: consistent.\n\nNo drift between the class diagram and the code.\nInfo only: 3 implementation detail(s), e.g. exception classes.\nSequence and state machine diagrams: 1 warning(s), not counted as drift:\n- sequence_call SearchService.isBlank() (sequence diagram, line 53)",
+      "review_prompt": "Approve to finish."
+    },
+    {
+      "phase": "P7_REPRODUCE",
+      "status": "AWAITING_REVIEW",
+      "changed_artefacts": [
+        "maintenance"
+      ],
+      "agent_message": "CR-1: CR-1 requests adding a low/normal/high priority attribute that defaults to normal, can be chosen when creating or editing a task, is persisted, and causes the task list to show high-priority tasks first.\n\nAffected: REQ-1.1, REQ-1.2, REQ-1.3, REQ-3.1, Task, TaskService, TaskCli, TaskRepository, SqliteTaskRepository\nExpected: Each task should have a priority of low, normal, or high; new tasks should default to normal; the user should be able to choose or change priority during create and edit; the priority should be persisted; and the task list should display high-priority tasks before normal and low-priority tasks.\nActual: The Task model has no priority attribute, the CLI has no priority prompt on create or edit, the SQLite schema has no priority column, and listTasks/findAll returns tasks ordered by id, so priority cannot be set, persisted, or used for sorting.\nSteps:\n1. Start the app with a fresh local SQLite database and choose 'Create task'.\n2. Enter a title and description; observe that the CLI prompts only for title and description and offers no priority choice.\n3. Create three tasks in this order: 'Normal task', 'High task', 'Low task'.\n4. Choose 'List tasks'; observe that tasks are displayed in id/insertion order rather than high-priority first.\n5. Inspect the SQLite 'tasks' table schema; observe that there is no priority column.\n6. Choose 'Edit task' for an existing task; observe that the CLI prompts only for a new title and description and offers no priority change.\nPreliminary category: additive",
+      "review_prompt": "Approve the analysis to write a failing test, or correct it."
+    },
+    {
+      "phase": "P7_REPRODUCE",
+      "status": "APPROVED",
+      "changed_artefacts": [
+        "maintenance"
+      ],
+      "agent_message": "CR-1: CR-1 requests adding a low/normal/high priority attribute that defaults to normal, can be chosen when creating or editing a task, is persisted, and causes the task list to show high-priority tasks first.\n\nAffected: REQ-1.1, REQ-1.2, REQ-1.3, REQ-3.1, Task, TaskService, TaskCli, TaskRepository, SqliteTaskRepository\nExpected: Each task should have a priority of low, normal, or high; new tasks should default to normal; the user should be able to choose or change priority during create and edit; the priority should be persisted; and the task list should display high-priority tasks before normal and low-priority tasks.\nActual: The Task model has no priority attribute, the CLI has no priority prompt on create or edit, the SQLite schema has no priority column, and listTasks/findAll returns tasks ordered by id, so priority cannot be set, persisted, or used for sorting.\nSteps:\n1. Start the app with a fresh local SQLite database and choose 'Create task'.\n2. Enter a title and description; observe that the CLI prompts only for title and description and offers no priority choice.\n3. Create three tasks in this order: 'Normal task', 'High task', 'Low task'.\n4. Choose 'List tasks'; observe that tasks are displayed in id/insertion order rather than high-priority first.\n5. Inspect the SQLite 'tasks' table schema; observe that there is no priority column.\n6. Choose 'Edit task' for an existing task; observe that the CLI prompts only for a new title and description and offers no priority change.\nPreliminary category: additive",
+      "review_prompt": "Approve the analysis to write a failing test, or correct it."
+    },
+    {
+      "phase": "P7_FAILING_TEST",
+      "status": "AWAITING_REVIEW",
+      "changed_artefacts": [
+        "maintenance",
+        "tests"
+      ],
+      "agent_message": "New test module(s): tests/test_cr1_priority.py\nRED as expected: 1 new test(s) fail.\nERROR tests/test_cr1_priority.py",
+      "review_prompt": "Approve the failing test to implement the fix, or refine the test."
+    },
+    {
+      "phase": "P7_FAILING_TEST",
+      "status": "APPROVED",
+      "changed_artefacts": [
+        "maintenance",
+        "tests"
+      ],
+      "agent_message": "New test module(s): tests/test_cr1_priority.py\nRED as expected: 1 new test(s) fail.\nERROR tests/test_cr1_priority.py",
+      "review_prompt": "Approve the failing test to implement the fix, or refine the test."
+    },
+    {
+      "phase": "P7_FIX",
+      "status": "AWAITING_REVIEW",
+      "changed_artefacts": [
+        "maintenance",
+        "code",
+        "tests"
+      ],
+      "agent_message": "Added persisted low/normal/high task priority with normal default, create/edit support, CLI prompts, and high-priority-first ordering.\nChanged: app/cli.py, app/models.py, app/repository.py, app/service.py\nGREEN: all 11 test files pass, coverage 94%, self-healing attempts 0.",
+      "review_prompt": "Review the diff. Approve to classify and version the change."
+    },
+    {
+      "phase": "P7_FIX",
+      "status": "APPROVED",
+      "changed_artefacts": [
+        "maintenance",
+        "code",
+        "tests"
+      ],
+      "agent_message": "Added persisted low/normal/high task priority with normal default, create/edit support, CLI prompts, and high-priority-first ordering.\nChanged: app/cli.py, app/models.py, app/repository.py, app/service.py\nGREEN: all 11 test files pass, coverage 94%, self-healing attempts 0.",
+      "review_prompt": "Review the diff. Approve to classify and version the change."
+    },
+    {
+      "phase": "P7_CLASSIFY",
+      "status": "AWAITING_REVIEW",
+      "changed_artefacts": [
+        "maintenance"
+      ],
+      "agent_message": "Category: additive. SemVer: minor (1.0.0 -> 1.1.0).\nThe change adds new task priority functionality, including a new public TaskPriority API, without altering existing behavior in a breaking way. This is backwards-compatible new functionality, so it warrants a minor version bump.\nPublic API changes: added TaskPriority",
+      "review_prompt": "Approve the classification, or edit category/bump manually."
+    },
+    {
+      "phase": "P7_CLASSIFY",
+      "status": "APPROVED",
+      "changed_artefacts": [
+        "maintenance"
+      ],
+      "agent_message": "Category: additive. SemVer: minor (1.0.0 -> 1.1.0).\nThe change adds new task priority functionality, including a new public TaskPriority API, without altering existing behavior in a breaking way. This is backwards-compatible new functionality, so it warrants a minor version bump.\nPublic API changes: added TaskPriority",
+      "review_prompt": "Approve the classification, or edit category/bump manually."
+    },
+    {
+      "phase": "P7_ALIGN",
+      "status": "AWAITING_REVIEW",
+      "changed_artefacts": [
+        "requirements",
+        "design",
+        "maintenance"
+      ],
+      "agent_message": "Requirements updated (+2 system requirements), diagrams refined. No drift between the class diagram and the code.\nDesign audit: consistent.\nVersion after approval: 1.1.0. The commit message is ready in the Maintenance view.",
+      "review_prompt": "Approve to close the change request; P6 then regenerates the deployment for the changed code."
+    },
+    {
+      "phase": "P7_ALIGN",
+      "status": "APPROVED",
+      "changed_artefacts": [
+        "requirements",
+        "design",
+        "maintenance"
+      ],
+      "agent_message": "Requirements updated (+2 system requirements), diagrams refined. No drift between the class diagram and the code.\nDesign audit: consistent.\nVersion after approval: 1.1.0. The commit message is ready in the Maintenance view.",
+      "review_prompt": "Approve to close the change request; P6 then regenerates the deployment for the changed code."
+    },
+    {
+      "phase": "P6_DEPLOYMENT",
+      "status": "AWAITING_REVIEW",
+      "changed_artefacts": [
+        "deployment"
+      ],
+      "agent_message": "Deployment artefacts: generated.",
+      "review_prompt": "Review Dockerfile, compose file and scripts. Approve to build and health-check the container."
+    },
+    {
+      "phase": "P6_DEPLOYMENT",
+      "status": "APPROVED",
+      "changed_artefacts": [
+        "deployment"
+      ],
+      "agent_message": "Deployment artefacts: generated.",
+      "review_prompt": "Review Dockerfile, compose file and scripts. Approve to build and health-check the container."
+    },
+    {
+      "phase": "P6_VERIFICATION",
+      "status": "AWAITING_REVIEW",
+      "changed_artefacts": [
+        "deployment"
+      ],
+      "agent_message": "Verification: built.\nImage built.\nContainer started.\nContainer passed its health probe.\nTemporary Docker resources removed.\n\nGenerated Dockerfile and compose file (docker compose): passed.\nServices: todo: running healthy\ndocker compose started all 1 service(s); health checks passed where defined.",
+      "review_prompt": "Approve to finish the pipeline, or 'refine' to regenerate the artefacts."
+    },
+    {
+      "phase": "P6_VERIFICATION",
+      "status": "APPROVED",
+      "changed_artefacts": [
+        "deployment"
+      ],
+      "agent_message": "Verification: built.\nImage built.\nContainer started.\nContainer passed its health probe.\nTemporary Docker resources removed.\n\nGenerated Dockerfile and compose file (docker compose): passed.\nServices: todo: running healthy\ndocker compose started all 1 service(s); health checks passed where defined.",
+      "review_prompt": "Approve to finish the pipeline, or 'refine' to regenerate the artefacts."
+    },
+    {
+      "phase": "P7_DRIFT",
+      "status": "AWAITING_REVIEW",
+      "changed_artefacts": [
+        "drift_report"
+      ],
+      "agent_message": "No drift between the class diagram and the code.\nInfo only: 3 implementation detail(s), e.g. exception classes.\nSequence and state machine diagrams: 1 warning(s), not counted as drift:\n- sequence_call SearchService.isBlank() (sequence diagram, line 63)",
+      "review_prompt": "Approve to finish."
+    },
+    {
+      "phase": "P7_DRIFT",
+      "status": "APPROVED",
+      "changed_artefacts": [
+        "drift_report"
+      ],
+      "agent_message": "No drift between the class diagram and the code.\nInfo only: 3 implementation detail(s), e.g. exception classes.\nSequence and state machine diagrams: 1 warning(s), not counted as drift:\n- sequence_call SearchService.isBlank() (sequence diagram, line 63)",
+      "review_prompt": "Approve to finish."
+    }
+  ],
+  "maintenance_log": [
+    "CR-1 closed: additive, minor, 1.0.0 -> 1.1.0"
+  ],
+  "ai_log": [
+    "CR-1 closed: additive, minor, 1.0.0 -> 1.1.0"
+  ]
+}

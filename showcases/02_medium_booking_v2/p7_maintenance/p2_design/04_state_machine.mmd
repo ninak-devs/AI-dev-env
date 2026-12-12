@@ -1,0 +1,13 @@
+stateDiagram-v2
+  %% entities: Booking, Room, Staff
+  %% Booking (a booking row exists only while confirmed; cancel and retention delete the row; optional title is persisted with the confirmed row)
+  [*] --> Confirmed : create booking (rules valid, room open, no overlap, title <=60 or omitted)
+  Confirmed --> [*] : cancel by owning staff member (row deleted, hours freed)
+  Confirmed --> [*] : retention job (end datetime older than one year, row deleted)
+  %% Room
+  [*] --> Open : create room (admin, unique name)
+  Open --> Closed : close room (admin)
+  Closed --> Closed : remains closed (record and existing future bookings retained)
+  %% Staff
+  [*] --> Active : create staff member (admin, personal token issued and stored hashed)
+  Active --> [*] : delete staff (record and future bookings removed, past bookings anonymized)

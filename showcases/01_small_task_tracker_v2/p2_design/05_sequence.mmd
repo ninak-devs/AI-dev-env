@@ -1,0 +1,71 @@
+sequenceDiagram
+  actor User
+  participant CLI as TaskCli
+  participant TaskService
+  participant Validator as TitleValidator
+  participant Repository as TaskRepository
+  participant SqliteRepo as SqliteTaskRepository
+  participant SearchService
+
+  User->>CLI: start app
+  CLI->>TaskService: start()
+  TaskService->>Repository: open()
+  Repository->>SqliteRepo: open()
+  alt data file cannot be opened
+    SqliteRepo-->>Repository: StorageError
+    Repository-->>TaskService: StorageError
+    TaskService-->>CLI: StorageError
+    CLI-->>User: show clear storage error message
+    CLI->>CLI: stop app without modifying the file
+  else data file opened
+    SqliteRepo-->>Repository: opened
+    Repository-->>TaskService: opened
+    TaskService-->>CLI: opened
+    CLI-->>User: show task list
+  end
+
+  User->>CLI: choose "create task" and submit title and description
+  CLI->>TaskService: createTask(title, description)
+  TaskService->>Validator: validate(title)
+  Validator-->>TaskService: valid or invalid
+  alt title invalid (blank, whitespace-only, or > 100 chars)
+    TaskService-->>CLI: ValidationError("Title must be 1-100 characters")
+    CLI-->>User: show short explanation, no task saved
+  else title valid
+    TaskService->>Repository: save(Task(status = Open))
+    Repository->>SqliteRepo: save(task)
+    SqliteRepo->>SqliteRepo: INSERT task row
+    alt write fails
+      SqliteRepo-->>Repository: SQLite error
+      Repository-->>TaskService: StorageError
+      TaskService-->>CLI: StorageError
+      CLI-->>User: show storage error message; existing tasks unchanged
+    else write succeeds
+      SqliteRepo-->>Repository: saved Task with new id
+      Repository-->>TaskService: saved Task
+      TaskService-->>CLI: saved Task
+      CLI-->>User: refreshed list shows new open task
+    end
+  end
+
+  User->>CLI: choose "search" and submit query and completion filter
+  CLI->>SearchService: search(SearchQuery)
+  SearchService->>SearchService: query.isBlank()?
+  alt query is blank or whitespace-only
+    SearchService->>Repository: search(query) with text predicate dropped
+    Repository->>SqliteRepo: search(query): SELECT rows WHERE status filter only
+    SqliteRepo-->>Repository: rows matching the completion filter
+    Repository-->>SearchService: List~Task~
+  else query has text
+    SearchService->>Repository: search(query)
+    Repository->>SqliteRepo: search(query): SELECT rows WHERE lower(title/description) LIKE query AND status filter
+    SqliteRepo-->>Repository: matching rows
+    Repository-->>SearchService: List~Task~
+  end
+  alt no matching tasks
+    SearchService-->>CLI: empty list
+    CLI-->>User: show "No tasks found"
+  else matches found
+    SearchService-->>CLI: matching tasks
+    CLI-->>User: display matching tasks
+  end

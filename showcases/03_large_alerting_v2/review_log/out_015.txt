@@ -1,0 +1,17 @@
+STEP 15  phase=P7_REPRODUCE  status=AWAITING_REVIEW  (5s)  finished=False  version=1.0.0
+--- agent message ---
+CR-1: CR-1 requests a new pause/resume lifecycle for rules so paused rules remain stored and visible but are excluded from evaluation and alerting until resumed.
+
+Affected: REQ-2.1, REQ-2.2, REQ-3.2, REQ-5.1, Rule, RuleStatus, RuleRepository, EvaluatorWorker, AlertWebServer, Handler
+Expected: A paused rule keeps all its settings, remains in the rule list marked as paused, is not evaluated against new measurements, and never fires an alert until it is resumed; after resume it is evaluated again and can fire on a new false-to-true crossing.
+Actual: The code has no paused rule status or pause/resume operation: RuleStatus only defines Active and Deleted, RuleRepository.findActive returns only Active rules, validate_rule_payload and the web handlers do not accept or persist a paused status, and the evaluator continues evaluating any Active rule, so a rule cannot be paused and will still fire alerts.
+Steps:
+1. Start the web server and evaluator worker against a temporary SQLite database.
+2. Create an active rule via POST /rules with one condition, for example metric 'Weather:Zurich:temperature', operator 'above', threshold 20, aggregation 'latest'.
+3. Attempt to pause the rule via POST /rules/{ruleId}/pause or by sending PUT /rules/{ruleId} with a paused status field.
+4. Read the rule list via GET /rules and inspect the rule status.
+5. Insert or collect a measurement for the rule metric that crosses the threshold, then run the evaluator consumeEvents cycle.
+6. Read GET /alerts and the web frontend alert history.
+Preliminary category: additive
+--- prompt ---
+Approve the analysis to write a failing test, or correct it.

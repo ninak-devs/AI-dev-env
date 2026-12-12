@@ -1,0 +1,11 @@
+STEP 0  phase=P1_REQUIREMENTS  status=AWAITING_REVIEW  (0s)  finished=False  version=1.0.0
+--- agent message ---
+5 user requirements, 7 system requirements, 5 NFRs. Open clarifying questions: 5.
+--- prompt ---
+Answer the open questions ('refine' with answers) or approve anyway.
+--- BLOCKER --- Clarifying questions are still open.
+QUESTION Q1: Which booking rules must the system enforce: maximum booking duration, how far in advance a booking may be made, minimum notice, and whether recurring bookings are supported?
+QUESTION Q2: When two staff members attempt to book the same room for the same hour at the same time, what should the system do with the second request?
+QUESTION Q3: How long must past bookings and staff data be retained, and must a staff member be able to have their personal data deleted on request?
+QUESTION Q4: What usage level must the system support (number of staff, rooms and bookings per day) and what response time is acceptable for a booking request?
+QUESTION Q5: How do staff authenticate to the web API, and which distinct roles (for example staff versus room administrator) must exist with different permissions?

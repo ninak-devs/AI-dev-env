@@ -1,0 +1,7 @@
+STEP 17  phase=P7_FAILING_TEST  status=AWAITING_REVIEW  (30s)  finished=False  version=1.0.0
+--- agent message ---
+New test module(s): tests/test_cr1_priority.py
+RED as expected: 1 new test(s) fail.
+ERROR tests/test_cr1_priority.py
+--- prompt ---
+Approve the failing test to implement the fix, or refine the test.

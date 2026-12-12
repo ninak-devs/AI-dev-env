@@ -1,0 +1,1 @@
+{"action":"maintain","feedback":"Users should be able to pause a rule and resume it later: a paused rule keeps all its settings and stays in the list marked as paused, but it is not evaluated and never fires until it is resumed."}

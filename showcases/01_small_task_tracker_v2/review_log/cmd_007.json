@@ -1,0 +1,1 @@
+{"action":"refine","feedback":"Connect the Menu node in the activity diagram to the choice so that every action and Exit is reachable, and let the app start go through the service layer: TaskCli calls TaskService.start(), which calls open() on the repository, and declare open() on the TaskRepository interface so the sequence diagram only uses methods the class diagram has."}

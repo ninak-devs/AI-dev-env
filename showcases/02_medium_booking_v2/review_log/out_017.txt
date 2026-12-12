@@ -1,0 +1,12 @@
+STEP 17  phase=P7_DRIFT  status=AWAITING_REVIEW  (0s)  finished=False  version=1.0.0
+--- agent message ---
+Class diagram updated from the code (3 change(s)). Other diagrams are not updated automatically. Design audit: 4 consistency issues: Activity admin-lane guards contradict Sequence Flow 6/6b/6c and the requirements: A3/D12 require a target room or staff for every admin action except staff create, so room creation (which has no target) would follow D12 'no' to 404 NOT_FOUND, while Sequence Flow 6 creates a room without a target. D13 then applies 'Room name duplicate?' to staff create, staff delete and room close, while Sequence Flow 6b/6c and REQ-3.1 apply duplicate-name checks only to room create/rename. This would produce spurious 404/409 outcomes for valid admin actions.; The class diagram's Staff '1' --> '0..*' Booking : owns association contradicts REQ-3.2/NFR-3 and Sequence Flow 6b: deleting a staff member removes the Staff row but keeps past bookings with an anonymized staff reference. The class model still requires every Booking to have exactly one Staff and has no nullable/anonymized staff reference, so the post-deletion state cannot be represented.; Sequence Flow 6c assigns issueToken() and hashToken(token) to StaffService as self-calls, but the class diagram defines issueToken on Staff and hashToken on TokenAuthenticator; StaffService has neither operation, and the component diagram has no StaffService->TokenAuthenticator dependency. The staff-creation token path is inconsistent across Sequence, Class and Component views..
+
+No drift between the class diagram and the code.
+Info only: 20 implementation detail(s), e.g. exception classes.
+Sequence and state machine diagrams: 3 warning(s), not counted as drift:
+- sequence_call StaffService.issueToken() (sequence diagram, line 306)
+- state Confirmed (state machine diagram)
+- state Active (state machine diagram)
+--- prompt ---
+Approve to finish.

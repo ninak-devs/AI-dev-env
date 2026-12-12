@@ -1,0 +1,9 @@
+stateDiagram-v2
+  %% entities: Task
+  [*] --> Open : create task with valid title and priority
+  Open --> Completed : mark completed
+  Completed --> Open : mark open
+  Open --> [*] : delete task
+  Completed --> [*] : delete task
+  note right of Open : Priority (Low, Normal, High) is orthogonal to status
+  note right of Completed : Priority (Low, Normal, High) is orthogonal to status

@@ -1,0 +1,7 @@
+STEP 18  phase=P7_CLASSIFY  status=AWAITING_REVIEW  (1s)  finished=False  version=1.0.0
+--- agent message ---
+Category: additive. SemVer: minor (1.0.0 -> 1.1.0).
+CR-1 introduces new pause/resume lifecycle functionality for rules, including new status handling and repository methods, without changing existing behavior for unpaused rules. The public API additions are backwards-compatible, so a minor version bump is appropriate.
+Public API changes: added RuleRepository.findById, added RuleRepository.findVisible, added RuleRepository.updateStatus
+--- prompt ---
+Approve the classification, or edit category/bump manually.

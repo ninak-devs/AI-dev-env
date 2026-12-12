@@ -1,0 +1,14 @@
+{
+  "dockerfile": "FROM python:3.12.7-slim-bookworm\n\nENV PYTHONUNBUFFERED=1 \\\n    PYTHONDONTWRITEBYTECODE=1 \\\n    PYTHONPATH=/app \\\n    PORT=8000 \\\n    DB_PATH=/data/bookings.sqlite3\n\nRUN groupadd --gid 10001 app \\\n    && useradd --uid 10001 --gid 10001 --create-home --shell /usr/sbin/nologin app \\\n    && mkdir -p /data \\\n    && chown 10001:10001 /data\n\nWORKDIR /app\nCOPY app /app/app\n\nUSER 10001:10001\n\nEXPOSE 8000\n\nHEALTHCHECK --interval=30s --timeout=5s --start-period=10s --retries=3 \\\n  CMD python3 -c \"import os,sys,urllib.request; port=os.environ.get('PORT','8000'); r=urllib.request.urlopen('http://127.0.0.1:'+port+'/health', timeout=3); sys.exit(0 if r.status==200 else 1)\"\n\nCMD [\"python3\", \"-m\", \"app\"]",
+  "docker_compose": "services:\n  api:\n    build: .\n    image: room-booking-api:latest\n    environment:\n      PORT: ${PORT:-8000}\n      DB_PATH: ${DB_PATH:-/data/bookings.sqlite3}\n      ADMIN_EMAIL: ${ADMIN_EMAIL:-admin@example.com}\n      ADMIN_NAME: ${ADMIN_NAME:-Administrator}\n      ADMIN_TOKEN: ${ADMIN_TOKEN:-}\n    ports:\n      - \"${PORT:-8000}:${PORT:-8000}\"\n    volumes:\n      - booking-data:/data\n    restart: unless-stopped\n\nvolumes:\n  booking-data:",
+  "run_script": "#!/bin/sh\nset -eu\n\nexport PYTHONPATH=/app\n\n# Defaults for standalone/verification runs; compose supplies production values.\n: \"${PORT:=8000}\"\n: \"${DB_PATH:=/tmp/bookings.sqlite3}\"\n: \"${ADMIN_EMAIL:=admin@example.com}\"\n: \"${ADMIN_NAME:=Administrator}\"\n: \"${ADMIN_TOKEN:=}\"\nexport PORT DB_PATH ADMIN_EMAIL ADMIN_NAME ADMIN_TOKEN\n\n# Ensure the SQLite directory exists and is writable by the current user.\nDB_DIR=$(dirname \"$DB_PATH\")\nmkdir -p \"$DB_DIR\"\n\nexec python3 -m app",
+  "healthcheck_script": "#!/bin/sh\nset -eu\nPORT=\"${PORT:-8000}\"\nexport PORT\npython3 -c 'import os,sys,urllib.request\nport=os.environ.get(\"PORT\",\"8000\")\ntry:\n    r=urllib.request.urlopen(\"http://127.0.0.1:%s/health\"%port, timeout=3)\n    sys.exit(0 if r.status==200 else 1)\nexcept Exception:\n    sys.exit(1)'",
+  "env_template": "# Copy to .env and fill in real values. Never commit .env.\nPORT=8000\nDB_PATH=/data/bookings.sqlite3\nADMIN_EMAIL=admin@example.com\nADMIN_NAME=Administrator\nADMIN_TOKEN=replace-with-a-long-random-token",
+  "validation_issues": [],
+  "validation_ok": true,
+  "build_status": "built",
+  "build_log": "Image built.\nContainer started.\nContainer passed its health probe.\nTemporary Docker resources removed.",
+  "verification_digest": "768c2589bc27ab5b72af38f1b1f6e7c411f01dfacebce7a410e925458b3b6c8d",
+  "compose_status": "passed",
+  "compose_log": "Services: api: running healthy\ndocker compose started all 1 service(s); health checks passed where defined."
+}

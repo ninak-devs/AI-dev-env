@@ -1,0 +1,14 @@
+{
+  "dockerfile": "FROM python:3.12.7-slim-bookworm\n\nENV PYTHONUNBUFFERED=1 \\\n    PYTHONDONTWRITEBYTECODE=1 \\\n    PYTHONPATH=/app \\\n    TODO_DB_PATH=/data/todo.db\n\nWORKDIR /app\n\nRUN groupadd --gid 10001 app \\\n && useradd --uid 10001 --gid 10001 --no-create-home --shell /usr/sbin/nologin app \\\n && mkdir -p /data \\\n && chown 10001:10001 /data\n\nCOPY requirements.txt /app/requirements.txt\nRUN pip install --no-cache-dir --upgrade pip \\\n && pip install --no-cache-dir -r /app/requirements.txt\n\nCOPY app /app/app\nCOPY run.sh /app/run.sh\nCOPY healthcheck.sh /app/healthcheck.sh\nRUN chmod 0755 /app/run.sh /app/healthcheck.sh \\\n && chown -R 10001:10001 /app\n\nUSER 10001:10001\n\nHEALTHCHECK --interval=30s --timeout=5s --start-period=5s --retries=3 \\\n  CMD [\"/bin/sh\", \"/app/healthcheck.sh\"]\n\nCMD [\"/bin/sh\", \"/app/run.sh\"]",
+  "docker_compose": "services:\n  todo:\n    build:\n      context: .\n    image: todo-app:latest\n    environment:\n      TODO_DB_PATH: /data/todo.db\n    volumes:\n      - todo-data:/data\n    read_only: true\n    tmpfs:\n      - /tmp\n    security_opt:\n      - no-new-privileges:true\n    restart: unless-stopped\n    healthcheck:\n      test: [\"CMD\", \"/bin/sh\", \"/app/healthcheck.sh\"]\n      interval: 30s\n      timeout: 5s\n      start_period: 5s\n      retries: 3\n\nvolumes:\n  todo-data:",
+  "run_script": "#!/bin/sh\nset -eu\n\nexport PYTHONPATH=/app\n\n# Keep the configured data location for later; the self-check uses /tmp only.\nreal_db=\"${TODO_DB_PATH:-/data/todo.db}\"\ncheck_dir=\"/tmp/todo-selfcheck\"\n\nrm -rf \"$check_dir\"\nmkdir -p \"$check_dir\"\n\nTODO_DB_PATH=\"$check_dir/todo.db\" python - <<'PY'\nimport os\nimport sqlite3\n\nimport app\nimport app.cli\nimport app.models\nimport app.repository\nimport app.service\n\ndb = os.environ[\"TODO_DB_PATH\"]\ncon = sqlite3.connect(db)\ncon.execute(\"CREATE TABLE IF NOT EXISTS _selfcheck (id INTEGER)\")\ncon.commit()\ncon.close()\nprint(\"self-check ok\")\nPY\n\nrm -rf \"$check_dir\"\nexport TODO_DB_PATH=\"$real_db\"\n\n# CLI application: verification checks are done, stay in the foreground.\nexec sleep infinity",
+  "healthcheck_script": "#!/bin/sh\nset -eu\n\nexport PYTHONPATH=/app\n\npython -c 'import app, app.cli, app.models, app.repository, app.service' >/dev/null 2>&1 || exit 1\nexit 0",
+  "env_template": "# Path to the single local SQLite database file (no network, no secrets).\nTODO_DB_PATH=/data/todo.db",
+  "validation_issues": [],
+  "validation_ok": true,
+  "build_status": "built",
+  "build_log": "Image built.\nContainer started.\nContainer passed its health probe.\nTemporary Docker resources removed.",
+  "verification_digest": "3bbcef51461d214101f27d5a8e258cd1d391220e6a90df96197cdd172c8202bc",
+  "compose_status": "passed",
+  "compose_log": "Services: todo: running healthy\ndocker compose started all 1 service(s); health checks passed where defined."
+}

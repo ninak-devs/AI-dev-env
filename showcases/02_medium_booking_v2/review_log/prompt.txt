@@ -1,0 +1,1 @@
+"A room booking system where staff reserve meeting rooms by the hour. It needs a web API, persistent storage and a docker deployment."

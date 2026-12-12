@@ -1,0 +1,388 @@
+{
+  "items": [
+    {
+      "kind": "attribute",
+      "direction": "missing_in_uml",
+      "class_name": "AlertRepository",
+      "member": "db",
+      "severity": "info",
+      "location": "app/repository.py:236",
+      "detail": "Attribute not in the conceptual diagram (implementation detail)."
+    },
+    {
+      "kind": "attribute",
+      "direction": "missing_in_uml",
+      "class_name": "AlertWebServer",
+      "member": "alertRepo",
+      "severity": "info",
+      "location": "app/service.py:358",
+      "detail": "Attribute not in the conceptual diagram (implementation detail)."
+    },
+    {
+      "kind": "attribute",
+      "direction": "missing_in_uml",
+      "class_name": "AlertWebServer",
+      "member": "eventQueue",
+      "severity": "info",
+      "location": "app/service.py:359",
+      "detail": "Attribute not in the conceptual diagram (implementation detail)."
+    },
+    {
+      "kind": "attribute",
+      "direction": "missing_in_uml",
+      "class_name": "AlertWebServer",
+      "member": "host",
+      "severity": "info",
+      "location": "app/service.py:360",
+      "detail": "Attribute not in the conceptual diagram (implementation detail)."
+    },
+    {
+      "kind": "attribute",
+      "direction": "missing_in_uml",
+      "class_name": "AlertWebServer",
+      "member": "measurementRepo",
+      "severity": "info",
+      "location": "app/service.py:357",
+      "detail": "Attribute not in the conceptual diagram (implementation detail)."
+    },
+    {
+      "kind": "attribute",
+      "direction": "missing_in_uml",
+      "class_name": "AlertWebServer",
+      "member": "port",
+      "severity": "info",
+      "location": "app/service.py:361",
+      "detail": "Attribute not in the conceptual diagram (implementation detail)."
+    },
+    {
+      "kind": "attribute",
+      "direction": "missing_in_uml",
+      "class_name": "AlertWebServer",
+      "member": "ruleRepo",
+      "severity": "info",
+      "location": "app/service.py:356",
+      "detail": "Attribute not in the conceptual diagram (implementation detail)."
+    },
+    {
+      "kind": "attribute",
+      "direction": "missing_in_uml",
+      "class_name": "CollectorWorker",
+      "member": "eventQueue",
+      "severity": "info",
+      "location": "app/service.py:186",
+      "detail": "Attribute not in the conceptual diagram (implementation detail)."
+    },
+    {
+      "kind": "attribute",
+      "direction": "missing_in_uml",
+      "class_name": "CollectorWorker",
+      "member": "measurementRepo",
+      "severity": "info",
+      "location": "app/service.py:185",
+      "detail": "Attribute not in the conceptual diagram (implementation detail)."
+    },
+    {
+      "kind": "attribute",
+      "direction": "missing_in_uml",
+      "class_name": "CollectorWorker",
+      "member": "providers",
+      "severity": "info",
+      "location": "app/service.py:184",
+      "detail": "Attribute not in the conceptual diagram (implementation detail)."
+    },
+    {
+      "kind": "attribute",
+      "direction": "missing_in_uml",
+      "class_name": "CollectorWorker",
+      "member": "retries",
+      "severity": "info",
+      "location": "app/service.py:189",
+      "detail": "Attribute not in the conceptual diagram (implementation detail)."
+    },
+    {
+      "kind": "attribute",
+      "direction": "missing_in_uml",
+      "class_name": "EvaluatorWorker",
+      "member": "alertRepo",
+      "severity": "info",
+      "location": "app/service.py:244",
+      "detail": "Attribute not in the conceptual diagram (implementation detail)."
+    },
+    {
+      "kind": "attribute",
+      "direction": "missing_in_uml",
+      "class_name": "EvaluatorWorker",
+      "member": "eventQueue",
+      "severity": "info",
+      "location": "app/service.py:241",
+      "detail": "Attribute not in the conceptual diagram (implementation detail)."
+    },
+    {
+      "kind": "attribute",
+      "direction": "missing_in_uml",
+      "class_name": "EvaluatorWorker",
+      "member": "measurementRepo",
+      "severity": "info",
+      "location": "app/service.py:243",
+      "detail": "Attribute not in the conceptual diagram (implementation detail)."
+    },
+    {
+      "kind": "attribute",
+      "direction": "missing_in_uml",
+      "class_name": "EvaluatorWorker",
+      "member": "ruleRepo",
+      "severity": "info",
+      "location": "app/service.py:242",
+      "detail": "Attribute not in the conceptual diagram (implementation detail)."
+    },
+    {
+      "kind": "attribute",
+      "direction": "missing_in_uml",
+      "class_name": "EvaluatorWorker",
+      "member": "scheduler",
+      "severity": "info",
+      "location": "app/service.py:246",
+      "detail": "Attribute not in the conceptual diagram (implementation detail)."
+    },
+    {
+      "kind": "attribute",
+      "direction": "missing_in_uml",
+      "class_name": "EventQueue",
+      "member": "db",
+      "severity": "info",
+      "location": "app/repository.py:285",
+      "detail": "Attribute not in the conceptual diagram (implementation detail)."
+    },
+    {
+      "kind": "attribute",
+      "direction": "missing_in_uml",
+      "class_name": "MeasurementRepository",
+      "member": "db",
+      "severity": "info",
+      "location": "app/repository.py:158",
+      "detail": "Attribute not in the conceptual diagram (implementation detail)."
+    },
+    {
+      "kind": "attribute",
+      "direction": "missing_in_uml",
+      "class_name": "ProviderAdapter",
+      "member": "metricIds",
+      "severity": "info",
+      "location": "app/service.py:113",
+      "detail": "Attribute not in the conceptual diagram (implementation detail)."
+    },
+    {
+      "kind": "class",
+      "direction": "missing_in_uml",
+      "class_name": "ProviderError",
+      "member": "",
+      "severity": "info",
+      "location": "app/models.py:10",
+      "detail": "Exception class: implementation detail, not modelled."
+    },
+    {
+      "kind": "attribute",
+      "direction": "missing_in_uml",
+      "class_name": "Rule",
+      "member": "conditions",
+      "severity": "info",
+      "location": "app/models.py:101",
+      "detail": "Attribute not in the conceptual diagram (implementation detail)."
+    },
+    {
+      "kind": "attribute",
+      "direction": "missing_in_uml",
+      "class_name": "RuleRepository",
+      "member": "db",
+      "severity": "info",
+      "location": "app/repository.py:89",
+      "detail": "Attribute not in the conceptual diagram (implementation detail)."
+    },
+    {
+      "kind": "attribute",
+      "direction": "missing_in_uml",
+      "class_name": "SQLiteAdapter",
+      "member": "db_path",
+      "severity": "info",
+      "location": "app/repository.py:60",
+      "detail": "Attribute not in the conceptual diagram (implementation detail)."
+    },
+    {
+      "kind": "attribute",
+      "direction": "missing_in_uml",
+      "class_name": "Scheduler",
+      "member": "alertRepo",
+      "severity": "info",
+      "location": "app/service.py:330",
+      "detail": "Attribute not in the conceptual diagram (implementation detail)."
+    },
+    {
+      "kind": "attribute",
+      "direction": "missing_in_uml",
+      "class_name": "Scheduler",
+      "member": "collector",
+      "severity": "info",
+      "location": "app/service.py:327",
+      "detail": "Attribute not in the conceptual diagram (implementation detail)."
+    },
+    {
+      "kind": "attribute",
+      "direction": "missing_in_uml",
+      "class_name": "Scheduler",
+      "member": "evaluator",
+      "severity": "info",
+      "location": "app/service.py:328",
+      "detail": "Attribute not in the conceptual diagram (implementation detail)."
+    },
+    {
+      "kind": "attribute",
+      "direction": "missing_in_uml",
+      "class_name": "Scheduler",
+      "member": "measurementRepo",
+      "severity": "info",
+      "location": "app/service.py:329",
+      "detail": "Attribute not in the conceptual diagram (implementation detail)."
+    },
+    {
+      "kind": "attribute",
+      "direction": "missing_in_uml",
+      "class_name": "SimulatedMarketProvider",
+      "member": "SYMBOLS",
+      "severity": "info",
+      "location": "app/service.py:152",
+      "detail": "Attribute not in the conceptual diagram (implementation detail)."
+    },
+    {
+      "kind": "attribute",
+      "direction": "missing_in_uml",
+      "class_name": "SimulatedMarketProvider",
+      "member": "fail",
+      "severity": "info",
+      "location": "app/service.py:156",
+      "detail": "Attribute not in the conceptual diagram (implementation detail)."
+    },
+    {
+      "kind": "attribute",
+      "direction": "missing_in_uml",
+      "class_name": "SimulatedMarketProvider",
+      "member": "metricIds",
+      "severity": "info",
+      "location": "app/service.py:157",
+      "detail": "Attribute not in the conceptual diagram (implementation detail)."
+    },
+    {
+      "kind": "attribute",
+      "direction": "missing_in_uml",
+      "class_name": "SimulatedMarketProvider",
+      "member": "symbols",
+      "severity": "info",
+      "location": "app/service.py:155",
+      "detail": "Attribute not in the conceptual diagram (implementation detail)."
+    },
+    {
+      "kind": "attribute",
+      "direction": "missing_in_uml",
+      "class_name": "SimulatedWeatherProvider",
+      "member": "LOCATIONS",
+      "severity": "info",
+      "location": "app/service.py:120",
+      "detail": "Attribute not in the conceptual diagram (implementation detail)."
+    },
+    {
+      "kind": "attribute",
+      "direction": "missing_in_uml",
+      "class_name": "SimulatedWeatherProvider",
+      "member": "METRICS",
+      "severity": "info",
+      "location": "app/service.py:121",
+      "detail": "Attribute not in the conceptual diagram (implementation detail)."
+    },
+    {
+      "kind": "attribute",
+      "direction": "missing_in_uml",
+      "class_name": "SimulatedWeatherProvider",
+      "member": "fail",
+      "severity": "info",
+      "location": "app/service.py:125",
+      "detail": "Attribute not in the conceptual diagram (implementation detail)."
+    },
+    {
+      "kind": "attribute",
+      "direction": "missing_in_uml",
+      "class_name": "SimulatedWeatherProvider",
+      "member": "locations",
+      "severity": "info",
+      "location": "app/service.py:124",
+      "detail": "Attribute not in the conceptual diagram (implementation detail)."
+    },
+    {
+      "kind": "attribute",
+      "direction": "missing_in_uml",
+      "class_name": "SimulatedWeatherProvider",
+      "member": "metricIds",
+      "severity": "info",
+      "location": "app/service.py:126",
+      "detail": "Attribute not in the conceptual diagram (implementation detail)."
+    }
+  ],
+  "checked_classes": [
+    "Aggregation",
+    "Alert",
+    "AlertRepository",
+    "AlertStatus",
+    "AlertWebServer",
+    "CollectorWorker",
+    "Condition",
+    "EvaluatorWorker",
+    "EventQueue",
+    "EventType",
+    "Handler",
+    "Measurement",
+    "MeasurementRepository",
+    "MeasurementStatus",
+    "Metric",
+    "MetricKind",
+    "Operator",
+    "ProviderAdapter",
+    "ProviderError",
+    "QueueEvent",
+    "QueueEventStatus",
+    "Rule",
+    "RuleRepository",
+    "RuleStatus",
+    "SQLiteAdapter",
+    "Scheduler",
+    "SimulatedMarketProvider",
+    "SimulatedWeatherProvider",
+    "StaleStatus"
+  ],
+  "diagram_items": [
+    {
+      "kind": "participant",
+      "direction": "missing_in_code",
+      "class_name": "User",
+      "member": "",
+      "severity": "info",
+      "location": "sequence diagram",
+      "detail": "'User' is no class in the code or the class diagram: a component, or a class that was renamed."
+    },
+    {
+      "kind": "sequence_call",
+      "direction": "missing_in_code",
+      "class_name": "CollectorWorker",
+      "member": "tick",
+      "severity": "warning",
+      "location": "sequence diagram, line 15",
+      "detail": "The sequence diagram calls CollectorWorker.tick(), which the code does not have."
+    },
+    {
+      "kind": "sequence_call",
+      "direction": "missing_in_code",
+      "class_name": "EvaluatorWorker",
+      "member": "tick",
+      "severity": "warning",
+      "location": "sequence diagram, line 43",
+      "detail": "The sequence diagram calls EvaluatorWorker.tick(), which the code does not have."
+    }
+  ]
+}

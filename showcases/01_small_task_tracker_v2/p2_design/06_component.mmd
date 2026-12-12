@@ -1,0 +1,15 @@
+flowchart LR
+  CLI["<<component>>\nTaskCli"]
+  TaskService["<<component>>\nTaskService"]
+  SearchService["<<component>>\nSearchService"]
+  Validator["<<component>>\nTitleValidator"]
+  Repo["<<interface>>\nTaskRepository\n+open()\n+search()\n+save()\n+delete()"]
+  SqliteRepo["<<component>>\nSqliteTaskRepository"]
+  Store[("SQLite data file\ntodo.db")]
+  CLI -.->|"<<use>>"| TaskService
+  CLI -.->|"<<use>>"| SearchService
+  TaskService -.->|"<<use>>"| Validator
+  TaskService -.->|"<<use>>"| Repo
+  SearchService -.->|"<<use>>"| Repo
+  SqliteRepo -.->|"implements"| Repo
+  SqliteRepo -.->|"local file I/O: SQL statements and rows"| Store

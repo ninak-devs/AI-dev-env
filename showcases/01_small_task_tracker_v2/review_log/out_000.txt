@@ -1,0 +1,11 @@
+STEP 0  phase=P1_REQUIREMENTS  status=AWAITING_REVIEW  (0s)  finished=False  version=1.0.0
+--- agent message ---
+4 user requirements, 8 system requirements, 5 NFRs. Open clarifying questions: 5.
+--- prompt ---
+Answer the open questions ('refine' with answers) or approve anyway.
+--- BLOCKER --- Clarifying questions are still open.
+QUESTION Q1: Which task attributes must be searchable (for example title only, or also description, due date, priority, tags, completion state), and must search support partial-word matching, exact phrases, or filtering combined with search?
+QUESTION Q2: Where must task data be stored and for how long (for example local device only, or a server-side database), and must data survive app reinstall or be synchronised across multiple devices?
+QUESTION Q3: Is the app single-user on one device, or must multiple users have separate accounts with isolated task lists and role-based permissions?
+QUESTION Q4: What must happen when a search returns no results, when input is invalid (for example an empty or over-long task title), or when the storage layer is unavailable?
+QUESTION Q5: Does any part of the app send task content to an external service (for example an AI-based search, summarisation or prioritisation feature), and if so which data may leave the system?

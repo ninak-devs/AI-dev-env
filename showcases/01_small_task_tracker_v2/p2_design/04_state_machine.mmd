@@ -1,0 +1,7 @@
+stateDiagram-v2
+  %% entities: Task
+  [*] --> Open : create task with valid title
+  Open --> Completed : mark completed
+  Completed --> Open : mark open
+  Open --> [*] : delete task
+  Completed --> [*] : delete task
