@@ -12,6 +12,7 @@ from __future__ import annotations
 import re
 from typing import List, Tuple
 
+from src.agents.p2_p3_design.mermaid_syntax import mermaid_syntax_issues
 from src.agents.p2_p3_design.prompts import (
     P2_DESIGN_SYSTEM_PROMPT,
     P2_EXPLAIN_SYSTEM_PROMPT,
@@ -360,6 +361,10 @@ class DesignAgent:
                 continue
             if header.lower() not in body.lower():
                 issues.append(f"{label} does not contain a '{header}' header.")
+
+        # 1b. Mermaid syntax: one bad line and the whole diagram does not draw.
+        for field_name, (_, label) in _REQUIRED_HEADERS.items():
+            issues.extend(mermaid_syntax_issues(label, getattr(design, field_name) or ""))
 
         # 2. Use case diagram: explicit system boundary.
         uc = design.use_case_diagram or ""

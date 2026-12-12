@@ -393,7 +393,7 @@ with `scripts/demo_reset.ps1` (or `git checkout`) afterwards.
 Offline, no API key, no network, no Docker:
 
 ```bash
-.venv/bin/python -m pytest -q          # 251 tests, 1 opt-in Docker test skipped
+.venv/bin/python -m pytest -q          # 273 tests, 1 opt-in Docker test skipped
 ```
 
 Live Docker fixture of Person 2 (no LLM):
@@ -409,6 +409,7 @@ P4_P6_APPROVE_DOCKER=1 .venv/bin/python -m pytest -q -rP tests/test_p4_p6_integr
 | :--- | :--- |
 | `test_llm_retry.py` | truncated JSON is retried and dumped; empty content reports `finish_reason`; fences are stripped; a missing key fails fast; the cache avoids a second call |
 | `test_consistency_checks.py`, `test_consistency_invariant.py` | deterministic design checks; recorded issues **always** force `is_consistent = false` |
+| `test_mermaid_syntax.py` | Mermaid syntax checks: each rule with its line number, valid notation not reported, every showcase diagram passes |
 | `test_exporter.py`, `test_agents_with_stub.py`, `test_regressions.py` | P1-P3 artefacts, normalisation of model slips, ambiguity handling |
 | `test_p4_codegen.py`, `test_p5_*.py`, `test_p6_deployment.py`, `test_p4_p6_integration.py`, `test_right_wing_ui.py` | P4-P6 generation, sandbox isolation, deployment verification and approval gates |
 | `test_orchestration.py` | the LangGraph flow: review gates, refine/edit/bugfix/rerun cycles, failed phases, blocked approvals, skipped Docker steps, start at any phase |
@@ -550,6 +551,12 @@ developer still approves every change.
   missing status enumeration or multiplicities, missing `[*]` pseudo-states,
   missing dashed response arrows, unlabelled deployment paths, missing
   architectural decisions, and state names missing from the class diagram.
+- **Mermaid syntax checks** (`mermaid_syntax.py`): one bad line stops Mermaid
+  from drawing the whole diagram, and the LLM audit reads diagrams as text and
+  does not notice. The checks report, with the line number and the fix, a note
+  over more than two participants, class diagram arrows (`--|>`, `<|--`) in a
+  flowchart, a node called `end`, and blocks (`loop`, `alt`, `subgraph`, `{`)
+  that are not closed. They are not a full Mermaid parser.
 
 **The invariant: a self-report is not evidence.** Any recorded issue, from the
 LLM or from the deterministic checks, forces `is_consistent = false`
@@ -597,7 +604,8 @@ visibly rather than quietly.
 
 ### Limits of the guarantees
 
-- The deterministic design checks are **structural**; they cannot catch a
+- The deterministic design checks are **structural**, and the syntax checks
+  cover known mistakes only; they cannot catch a
   semantically wrong guard or a contradictory requirement. `is_consistent: true`
   is a floor, not a guarantee.
 - A green verification is only as strong as the generated checks. In showcase 1
