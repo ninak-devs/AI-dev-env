@@ -1,6 +1,6 @@
 """Showcase 1: P7 from the exported, tested artefacts.
 
-Same flow as ``s2_p7.py`` and as Part 2 of ``docs/demo_p7.md``: start the drift
+Same flow as ``s2_p7.py``: start the drift
 check at P7 like the UI does, repair the drift with 'Update diagram from code'
 (TaskService), run the overdue-warning change request through the five
 maintenance steps, then the container verification and the final drift check.
@@ -28,7 +28,7 @@ from src.orchestration.nodes import M3, P6_VERIFY, P7  # noqa: E402
 from src.ui.pipeline_view import _maintenance_state  # noqa: E402
 
 NAME = "01_small_task_tracker"
-#: Verbatim from docs/demo_p7.md, Part 2.
+#: The change request of the first P7 demo.
 CHANGE_REQUEST = (
     "Overdue warning: tasks already have a due date. When the user runs `list` or "
     "`search`, the CLI must automatically print a warning to stderr if there are open "

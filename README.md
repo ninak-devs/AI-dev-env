@@ -43,8 +43,7 @@ showcase's `review_log/` holds every decision given at a review gate
 | `03_large_alerting` | collector, evaluator, web server, SQLite event queue, frontend | 80 tests, 86 % coverage | pause and resume a rule, additive, 1.0.0 to 1.1.0 | P4 answer cut off once; the design audit did not converge; the sequence diagram calls `tick()` on the workers, which only the scheduler has |
 
 Showcases 2 and 3 use only the standard library instead of FastAPI because the
-P5 sandbox and the P6 verifier run without network and install no packages. The
-presentation demo, made with the first runs, is in [`docs/demo_p7.md`](docs/demo_p7.md).
+P5 sandbox and the P6 verifier run without network and install no packages.
 
 ---
 
@@ -249,9 +248,9 @@ the sandbox from wheels downloaded on the host:
 
 Between demo runs, `scripts\demo_reset.ps1 [showcase]` restores a showcase to
 its committed state and checks that Docker and the sandbox image are ready.
-With `-Before` it rewinds the showcase to just before its committed maintenance
-change, so the live demo can replay that change from red to green (see
-`docs/demo_p7.md`); run it again without `-Before` afterwards.
+The `-Before` option rewound a showcase to before its maintenance change for
+the presentation demo; the current showcases were committed with their change
+request, so it is not available for them.
 
 ---
 
@@ -372,7 +371,7 @@ The left-wing CLI is still available:
 
 ## How to run the demo
 
-The step-by-step script is [`docs/demo_p7.md`](docs/demo_p7.md). In short:
+In short:
 
 1. Start Docker, start the app, keep *Use LLM Cache* ON, load
    `01_small_task_tracker`, open the **Start** tab.
@@ -385,9 +384,8 @@ The step-by-step script is [`docs/demo_p7.md`](docs/demo_p7.md). In short:
    requirements and diagrams with a commit message. P6 then generates the
    deployment again for the changed code.
 
-The presentation used the first runs of the showcases with cached LLM answers
-([`docs/demo_p7.md`](docs/demo_p7.md)); with the current showcases the LLM
-calls are new. Approvals write into `showcases/01_small_task_tracker/`; reset
+The presentation used the first runs of the showcases with cached LLM answers;
+with the current showcases the LLM calls are new. Approvals write into `showcases/01_small_task_tracker/`; reset
 with `scripts/demo_reset.ps1` (or `git checkout`) afterwards.
 
 ---
@@ -673,6 +671,4 @@ visibly rather than quietly.
 - [`docs/PERSON1.md`](docs/PERSON1.md) - P1-P3 scope, decisions and failure handling
 - [`docs/cli_left_wing.md`](docs/cli_left_wing.md) - step-by-step guide to the left-wing CLI (P1-P3)
 - [`docs/PERSON2_P4_P6.md`](docs/PERSON2_P4_P6.md) - P4-P6 review and Docker verification
-- [`docs/demo_p7.md`](docs/demo_p7.md) - demo script for drift detection and maintenance
-- [`docs/report_notes.md`](docs/report_notes.md) - design limits and open points (Person 3)
 - [`docs/project_plan_and_roles.md`](docs/project_plan_and_roles.md), [`docs/first_steps.md`](docs/first_steps.md) - historical
