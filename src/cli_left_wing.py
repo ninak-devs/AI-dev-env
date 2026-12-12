@@ -6,7 +6,7 @@ human-in-the-loop requirement of the project.
 
 Usage::
 
-    python -m src.cli_left_wing --project showcases/01_small_task_tracker
+    python -m src.cli_left_wing --project showcases/my_project
 
 Options:
     --prompt      initial description (skips the interactive first question)
@@ -158,7 +158,7 @@ def run(project_dir: Path, prompt: str, auto: bool, answer_text: str | None, use
 
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="Person 1 pipeline (P1-P3)")
-    parser.add_argument("--project", default="showcases/01_small_task_tracker",
+    parser.add_argument("--project", default="showcases/my_project",
                         help="output folder for the generated artefacts")
     parser.add_argument("--prompt", default=None, help="initial software description")
     parser.add_argument("--auto", action="store_true", help="non-interactive demo mode")
