@@ -20,6 +20,8 @@ Every phase node ends in the same ``review`` node. It pauses the graph with
 - ``refine``   -> same phase again with feedback (refinement cycle)
 - ``edit``     -> artefact replaced by the developer, then reviewed again
 - ``bugfix``   -> after P5_TEST_RUN only: failures go back to P4 (bugfix cycle)
+- ``rerun``    -> after P5_TEST_RUN only: the same tests run again on the same
+  code, e.g. after Docker was not running
 - ``align_uml`` / ``align_code`` -> P7 only: repair the drift in one direction,
   then check again. Approving P7 after a code change re-runs tests and
   deployment (maintenance cycle).
@@ -353,6 +355,11 @@ def _handle_decision(
             update={"p7_action": decision.action, "human_feedback": decision.feedback.strip() or None},
             goto=P7,
         )
+
+    if decision.action == "rerun":
+        if phase != P5_RUN:
+            return _reject(state, "'rerun' is only available after a test run.")
+        return Command(goto=P5_RUN)
 
     # bugfix
     if phase != P5_RUN:

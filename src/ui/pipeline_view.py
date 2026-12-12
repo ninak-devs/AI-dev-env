@@ -520,10 +520,13 @@ def _render_controls(orch: Orchestrator, thread: str, state: ProjectState) -> No
         change_label = "Retry" if failed else ("Check drift again" if phase == P7 else "Request change")
         change = c1.form_submit_button(change_label)
         edit = c2.form_submit_button("Edit manually", disabled=failed)
-        bugfix = (
-            st.form_submit_button("Send failures to P4 (bugfix)")
-            if phase == P5_RUN else False
-        )
+        rerun = bugfix = False
+        if phase == P5_RUN:
+            r1, r2 = st.columns(2)
+            rerun = r1.form_submit_button(
+                "Run again", help="Run the same tests on the same code again, "
+                "e.g. after starting Docker. Nothing is regenerated.")
+            bugfix = r2.form_submit_button("Send failures to P4 (bugfix)")
         align_uml = align_code = False
         if phase == P7 and state.drift_detected:
             d1, d2 = st.columns(2)
@@ -542,6 +545,8 @@ def _render_controls(orch: Orchestrator, thread: str, state: ProjectState) -> No
     elif edit:
         st.session_state.pl_editing = True
         st.rerun()
+    elif rerun:
+        _decide(orch, thread, {"action": "rerun"}, "Run the same tests again.")
     elif bugfix:
         _decide(orch, thread, {"action": "bugfix", "feedback": feedback},
                 "Send the failing tests back to P4." + (f" {feedback.strip()}" if feedback.strip() else ""))

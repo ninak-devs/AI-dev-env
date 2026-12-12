@@ -394,6 +394,45 @@ def test_failed_test_run_and_failed_verification_need_force(monkeypatch):
     assert orch.is_finished("t9")
 
 
+def test_rerun_runs_the_same_tests_again_without_llm_calls():
+    """Docker was not running: 'rerun' repeats the test run unchanged."""
+    docker_down = RunOutcome(
+        executed=False, passed=False,
+        skipped_reason="Docker is unavailable: the daemon is not running.",
+    )
+    passing = RunOutcome(executed=True, passed=True, returncode=0, coverage_percent=80.0)
+    sandbox = FakeSandbox([docker_down, passing])
+    stub = StubClient(
+        {
+            _GeneratedCodePayload: [{"files": dict(CODE_FILES)}],
+            _TestPayload: [{"test_files": dict(TEST_FILES)}],
+        }
+    )
+    orch = Orchestrator(stub, allow_docker=True, sandbox=sandbox)
+    orch.start("t10", _approved_state(P4))
+    orch.resume("t10", APPROVE)
+    state = orch.resume("t10", APPROVE)
+    assert state.current_phase == P5_RUN
+    assert "Docker is unavailable" in state.pending_review.agent_message
+    calls = len(stub.calls)
+
+    state = orch.resume("t10", {"action": "rerun"})
+    assert state.current_phase == P5_RUN
+    assert state.tests.passed is True
+    assert len(stub.calls) == calls  # nothing regenerated, no self-healing
+    assert sandbox.runs[0] == sandbox.runs[1]
+    assert sandbox.runs[1]["tests"] == TEST_FILES
+
+
+def test_rerun_only_after_test_run():
+    stub = StubClient({_GeneratedCodePayload: [{"files": dict(CODE_FILES)}]})
+    orch = Orchestrator(stub)
+    orch.start("t11", _approved_state(P4))
+    state = orch.resume("t11", {"action": "rerun"})
+    assert state.current_phase == P4
+    assert state.pending_review.agent_message.startswith("Not possible")
+
+
 def test_bugfix_only_after_test_run():
     stub = StubClient({_GeneratedCodePayload: [{"files": dict(CODE_FILES)}]})
     orch = Orchestrator(stub)

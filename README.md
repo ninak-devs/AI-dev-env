@@ -282,8 +282,9 @@ the next phase opens by itself. Each phase tab has two columns:
 - *Left:* while the phase waits for your review, the chat, the feedback field
   and an approval button that names the next action for code, tests or
   deployment. You can also **Request change** or **Edit manually**
-  (plus *Send failures to P4* after a test run, the P7 repair buttons and the
-  *Maintenance* form). Otherwise the agents' reports for this phase.
+  (plus *Run again*, which repeats the test run unchanged, for example after
+  starting Docker, and *Send failures to P4* after a test run, the P7 repair
+  buttons and the *Maintenance* form). Otherwise the agents' reports for this phase.
 - *Right:* the phase's artefacts (requirements; diagrams with the audit and
   *Ask about the design*; code; tests; deployment with container status; drift
   and maintenance with the commit message), and **Changes**: pick an earlier
@@ -393,7 +394,7 @@ machine first** (`.llm_cache/` is gitignored). Approvals write into
 Offline, no API key, no network, no Docker:
 
 ```bash
-.venv/bin/python -m pytest -q          # 247 tests, 1 opt-in Docker test skipped
+.venv/bin/python -m pytest -q          # 250 tests, 1 opt-in Docker test skipped
 ```
 
 Live Docker fixture of Person 2 (no LLM):
@@ -411,7 +412,7 @@ P4_P6_APPROVE_DOCKER=1 .venv/bin/python -m pytest -q -rP tests/test_p4_p6_integr
 | `test_consistency_checks.py`, `test_consistency_invariant.py` | deterministic design checks; recorded issues **always** force `is_consistent = false` |
 | `test_exporter.py`, `test_agents_with_stub.py`, `test_regressions.py` | P1-P3 artefacts, normalisation of model slips, ambiguity handling |
 | `test_p4_codegen.py`, `test_p5_*.py`, `test_p6_deployment.py`, `test_p4_p6_integration.py`, `test_right_wing_ui.py` | P4-P6 generation, sandbox isolation, deployment verification and approval gates |
-| `test_orchestration.py` | the LangGraph flow: review gates, refine/edit/bugfix cycles, failed phases, blocked approvals, skipped Docker steps, start at any phase |
+| `test_orchestration.py` | the LangGraph flow: review gates, refine/edit/bugfix/rerun cycles, failed phases, blocked approvals, skipped Docker steps, start at any phase |
 | `test_p6_compose_check.py` | the opt-in compose check: bundle, reset of ports and image names, cleanup after a failed start, off by default, blocks approval, start-screen box |
 | `test_pipeline_ui.py` | the phase tabs drive the graph (AppTest); each approval opens the next phase's tab |
 | `test_diff_view.py` | *Changes*: versions from the checkpoints, line diffs, the diff after a requested change |

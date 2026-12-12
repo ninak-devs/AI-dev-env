@@ -152,6 +152,53 @@ def test_pipeline_view_runs_p1_to_end_without_docker(monkeypatch):
     assert not page.button  # no review buttons outside the active phase
 
 
+def test_run_again_repeats_the_p5_test_run(monkeypatch, tmp_path):
+    from src.agents.p5_testing.sandbox import RunOutcome
+    from src.core.state import ProjectState
+
+    class FakeSandbox:
+        def __init__(self, outcomes):
+            self.outcomes, self.allow_execution, self.runs = list(outcomes), False, []
+
+        def run(self, code_files, test_files, with_coverage=True):
+            self.runs.append(dict(test_files))
+            return self.outcomes.pop(0)
+
+    sandbox = FakeSandbox([
+        RunOutcome(executed=False, passed=False, skipped_reason="Docker is unavailable."),
+        RunOutcome(executed=True, passed=True, returncode=0, coverage_percent=90.0),
+    ])
+    stub = StubClient({
+        _GeneratedCodePayload: [{"files": dict(CODE)}],
+        _TestPayload: [{"test_files": {"tests/test_m.py": "def test_x():\n    assert True\n"}}],
+    })
+    orch = Orchestrator(stub, allow_docker=True, sandbox=sandbox, export_dir=tmp_path)
+    monkeypatch.setattr(pipeline_view, "get_orchestrator", lambda: orch)
+    req = _requirements(False)
+    req.is_approved = True
+    orch.start("rerun", ProjectState(
+        project_name="demo", current_phase="P4_CODE", requirements=req,
+        design=UMLDiagrams(class_diagram=CLASS_DIAGRAM, is_approved=True)))
+    orch.resume("rerun", {"action": "approve", "force": True})
+    orch.resume("rerun", {"action": "approve"})
+    assert orch.get_state("rerun").tests.passed is False
+
+    page = AppTest.from_string(_SCRIPT, default_timeout=30)
+    page.session_state["pl_thread_id"] = "rerun"
+    page.session_state["pl_chat"] = []
+    page.session_state["main_tabs"] = "P5 Tests"
+    page.run()
+    calls = len(stub.calls)
+    _button(page, "Run again").click().run()
+
+    assert not page.exception
+    state = orch.get_state("rerun")
+    assert state.current_phase == "P5_TEST_RUN" and state.tests.passed is True
+    assert len(stub.calls) == calls  # the same tests, nothing regenerated
+    assert sandbox.runs[0] == sandbox.runs[1]
+    assert "Run the same tests again." in _chat_text(page)
+
+
 def test_manual_edit_round_trip(monkeypatch):
     stub = StubClient({RequirementsDocument: [_requirements(False)]})
     orch = Orchestrator(stub)

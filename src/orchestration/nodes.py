@@ -127,6 +127,8 @@ class ReviewDecision(BaseModel):
     - ``edit``: replace the artefact with ``edited`` (a JSON dict of the
       artefact model) and review it again.
     - ``bugfix``: only after P5_TEST_RUN, send the failures back to P4.
+    - ``rerun``: only after P5_TEST_RUN, run the same tests on the same code
+      again (e.g. after Docker was not running); no LLM call.
     - ``align_uml``: only in P7, update the class diagram from the code.
     - ``align_code``: only in P7, update the code from the class diagram (LLM).
     - ``maintain``: only in P7, start a change request (``feedback`` = the
@@ -140,8 +142,8 @@ class ReviewDecision(BaseModel):
     """
 
     action: Literal[
-        "approve", "refine", "edit", "bugfix", "align_uml", "align_code", "maintain",
-        "edit_design",
+        "approve", "refine", "edit", "bugfix", "rerun", "align_uml", "align_code",
+        "maintain", "edit_design",
     ]
     feedback: str = ""
     answers: Dict[str, str] = Field(default_factory=dict)
