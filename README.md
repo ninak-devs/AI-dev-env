@@ -9,7 +9,7 @@ disciplined maintenance, with a human review gate after every phase.
 > Course project for **Coding with AI (WS 2026)**, University of St. Gallen,
 > Prof. Dr. Guido Salvaneschi. Graded on the "wings" around code generation:
 > requirements, design, design refinement, testing, deployment and maintenance
-> (criteria C1-C7 in [`docs/project_requirements.md`](docs/project_requirements.md)).
+> (criteria C1-C7).
 
 ---
 
@@ -295,7 +295,6 @@ the next phase opens by itself. Each phase tab has two columns:
 **Tab "Standalone tools":** the original per-phase tools of Person 1 and
 Person 2 (Requirements, Design, Refinement, Code, Testing & Deployment) as
 sub-tabs. They keep their own data and do not share it with the pipeline run.
-See [P4-P6 walkthrough and Docker verification](docs/PERSON2_P4_P6.md).
 
 **Tab "Traceability":** pick a requirement and follow it to the architectural
 decisions and class diagram elements that cite or name it, then to the classes
@@ -364,8 +363,7 @@ request (P7) the pipeline returns to P6, which generates the deployment again
 for the changed code; with the box on, that new deployment is then started.
 
 The left-wing CLI is still available:
-`python -m src.cli_left_wing --project showcases/my_project`
-(full guide: [`docs/cli_left_wing.md`](docs/cli_left_wing.md)).
+`python -m src.cli_left_wing --project showcases/my_project`.
 
 ---
 
@@ -490,18 +488,11 @@ showcases/
   02_medium_booking/            # P1-P7, CR-1 booking title (1.1.0), review_log/
   03_large_alerting/            # P1-P7, CR-1 pause and resume a rule (1.1.0), review_log/
 tests/                          # offline suite and opt-in Docker smoke test
-docs/                           # course brief, per-person notes, CLI guide
 ```
 
 ---
 
 ## P1-P3 in detail (Person 1)
-
-> **Full CLI guide for P1-P3:** the complete step-by-step guide to the left-wing
-> CLI (options, non-interactive and interactive runs, answering clarification
-> questions, approving, refining and auditing in P3, inspecting the artefacts)
-> is in [`docs/cli_left_wing.md`](docs/cli_left_wing.md). Scope and design
-> decisions of P1-P3 are in [`docs/PERSON1.md`](docs/PERSON1.md).
 
 ### P1 - Requirements engineering (`RequirementsAgent`)
 
@@ -626,7 +617,7 @@ visibly rather than quietly.
 
 ## Known limitations
 
-- P6 verifies a single isolated service. See the [P4-P6 scope](docs/PERSON2_P4_P6.md).
+- P6 verifies a single isolated service.
 - By default the P6 verification runs the generated `run.sh` and
   `healthcheck.sh` in an image built from a fixed, locked-down Dockerfile; it
   does not build the generated Dockerfile or start the generated compose file.
@@ -663,10 +654,3 @@ visibly rather than quietly.
   it both times.
 - A P4 bugfix regenerates the whole code without seeing the current version, so
   names outside the class diagram can change and break the frozen tests.
-
-## Further reading
-
-- [`docs/project_requirements.md`](docs/project_requirements.md) - course brief and criteria C1-C7
-- [`docs/PERSON1.md`](docs/PERSON1.md) - P1-P3 scope, decisions and failure handling
-- [`docs/cli_left_wing.md`](docs/cli_left_wing.md) - step-by-step guide to the left-wing CLI (P1-P3)
-- [`docs/PERSON2_P4_P6.md`](docs/PERSON2_P4_P6.md) - P4-P6 review and Docker verification

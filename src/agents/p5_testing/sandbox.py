@@ -22,8 +22,7 @@ Guarantees of the sandbox:
 * pytest output is captured and parsed into coverage and failure summaries.
 
 This is a pragmatic mitigation, not a formally verified security boundary: keep
-treating any code that passed through it as untrusted. See
-``docs/PERSON2_P4_P6.md``.
+treating any code that passed through it as untrusted.
 """
 
 from __future__ import annotations

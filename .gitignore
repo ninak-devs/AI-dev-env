@@ -14,9 +14,9 @@ presentation_coding*.pptx
 CLAUDE.md
 # Raw LLM payloads dumped by LLMClient on invalid JSON (may contain prompts)
 debug/
-# Course brief PDF (text is in docs/project_requirements.md)
+# Course brief PDF
 docs/Project-Requirements-*.pdf
 # Deployment bundles written by scripts/package_deployment.py
 showcases/*/dist/
-# output of the left-wing CLI example (docs/cli_left_wing.md)
+# output of the left-wing CLI example in the README
 showcases/my_project/
