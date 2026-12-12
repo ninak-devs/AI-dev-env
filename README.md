@@ -319,8 +319,8 @@ relations look alike and stereotypes are hidden, so Mermaid stays the default.
 ```
 
 Every review decision and feedback text of the current showcase runs is in
-each showcase's `review_log/`; the driver that replayed them and the drivers of
-the first runs are in [`scripts/showcase_runs/`](scripts/showcase_runs/README.md).
+each showcase's `review_log/`; the driver that ran them is in
+[`scripts/showcase_runs/`](scripts/showcase_runs/README.md).
 
 ### Run a generated deployment
 
@@ -484,13 +484,13 @@ docker/sandbox/                 # image for P5 test runs
 scripts/
   run_pipeline_showcase.py      # run a showcase through the graph from P4
   run_showcase.py, run_showcase_from_file.py, inspect_design.py   # left-wing helpers
-  showcase_runs/                # driver of the current runs, drivers of the first runs
+  showcase_runs/                # driver of the current showcase runs
 showcases/
   01_small_task_tracker/        # P1-P7, CR-1 task priority (1.1.0), review_log/
   02_medium_booking/            # P1-P7, CR-1 booking title (1.1.0), review_log/
   03_large_alerting/            # P1-P7, CR-1 pause and resume a rule (1.1.0), review_log/
 tests/                          # offline suite and opt-in Docker smoke test
-docs/                           # course brief, plan, per-person notes, AI log, demo
+docs/                           # course brief, per-person notes, CLI guide
 ```
 
 ---
@@ -666,9 +666,7 @@ visibly rather than quietly.
 
 ## Further reading
 
-- [`docs/HANDOVER.md`](docs/HANDOVER.md) - state, setup and pitfalls (P1-P6)
 - [`docs/project_requirements.md`](docs/project_requirements.md) - course brief and criteria C1-C7
 - [`docs/PERSON1.md`](docs/PERSON1.md) - P1-P3 scope, decisions and failure handling
 - [`docs/cli_left_wing.md`](docs/cli_left_wing.md) - step-by-step guide to the left-wing CLI (P1-P3)
 - [`docs/PERSON2_P4_P6.md`](docs/PERSON2_P4_P6.md) - P4-P6 review and Docker verification
-- [`docs/project_plan_and_roles.md`](docs/project_plan_and_roles.md), [`docs/first_steps.md`](docs/first_steps.md) - historical
