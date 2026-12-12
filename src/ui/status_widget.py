@@ -1,10 +1,10 @@
 """Hide Streamlit's running figure (the swimmer, cyclist, runner and so on).
 
 Streamlit animates it in the top-right while a script runs, and there is no
-configuration option for it. ``app.py`` imports this module before the slow
-imports (LangGraph, the agents), so after a server start the CSS reaches the
-browser at once instead of after several seconds of animation. ``main()``
-sends the same CSS on every rerun, when the imports are cached.
+configuration option for it. ``app.py`` calls ``hide_status_widget()`` on
+every run before its slow imports (LangGraph, the agents), so the CSS reaches
+the browser at once: also after a server start, and after Streamlit reloads
+changed modules when a source file changes (a ``git pull`` while it runs).
 """
 from __future__ import annotations
 
@@ -22,5 +22,3 @@ def hide_status_widget() -> None:
     if get_script_run_ctx() is not None:  # not when imported by plain pytest
         st.markdown(HIDE_STATUS_WIDGET, unsafe_allow_html=True)
 
-
-hide_status_widget()

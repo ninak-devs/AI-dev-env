@@ -9,22 +9,27 @@ from html import escape
 from pathlib import Path
 
 import streamlit as st
-from src.ui.status_widget import hide_status_widget  # first: hides the running figure
-from src.ui.components.diagram import TAB_OPEN_KEY, show_mermaid
+from src.ui.status_widget import hide_status_widget
 
-from src.agents.p1_requirements.agent import RequirementsAgent
-from src.agents.p2_p3_design.agent import DesignAgent
-from src.agents.p2_p3_design.exporter import export_left_wing_artefacts
-from src.agents.p4_codegen.agent import CodeGenerationAgent
-from src.agents.p4_codegen.exporter import export_right_wing_artefacts
-from src.agents.p4_codegen.uml_parser import parse_class_model
-from src.agents.p5_testing.agent import TestingAgent
-from src.agents.p5_testing.sandbox import SandboxRunner
-from src.agents.p6_deployment.agent import DeploymentAgent
-from src.core.llm import LLMClient, LLMError
-from src.core.state import RequirementsDocument, UMLDiagrams
-from src.ui.pipeline_view import render_pipeline_tabs
-from src.ui.trace_view import render_trace_tab
+# First, on every run: the imports below are slow after a server start or a
+# source change, and Streamlit's running figure would animate meanwhile.
+hide_status_widget()
+
+from src.ui.components.diagram import TAB_OPEN_KEY, show_mermaid  # noqa: E402
+
+from src.agents.p1_requirements.agent import RequirementsAgent  # noqa: E402
+from src.agents.p2_p3_design.agent import DesignAgent  # noqa: E402
+from src.agents.p2_p3_design.exporter import export_left_wing_artefacts  # noqa: E402
+from src.agents.p4_codegen.agent import CodeGenerationAgent  # noqa: E402
+from src.agents.p4_codegen.exporter import export_right_wing_artefacts  # noqa: E402
+from src.agents.p4_codegen.uml_parser import parse_class_model  # noqa: E402
+from src.agents.p5_testing.agent import TestingAgent  # noqa: E402
+from src.agents.p5_testing.sandbox import SandboxRunner  # noqa: E402
+from src.agents.p6_deployment.agent import DeploymentAgent  # noqa: E402
+from src.core.llm import LLMClient, LLMError  # noqa: E402
+from src.core.state import RequirementsDocument, UMLDiagrams  # noqa: E402
+from src.ui.pipeline_view import render_pipeline_tabs  # noqa: E402
+from src.ui.trace_view import render_trace_tab  # noqa: E402
 
 SHOWCASE_DIR = Path("showcases")
 DIAGRAM_HEIGHT = "420px"
@@ -645,7 +650,7 @@ def _p3_tab() -> None:
             st.error(f"LLM error: {exc}")
 
     if col_b.button("Export to showcases/"):
-        name = st.session_state.get("project_name") or "ui_project"
+        name = st.session_state.get("project_name") or "my_new_project"
         try:
             export_left_wing_artefacts(SHOWCASE_DIR / name, doc, st.session_state.design)
             st.success(f"Artefacts written to showcases/{name}/")
@@ -905,7 +910,7 @@ def _p4_p6_tab() -> None:
         "No container is built or run here."
     )
     if st.button("Export P4-P6 artefacts"):
-        name = st.session_state.get("project_name") or "ui_project"
+        name = st.session_state.get("project_name") or "my_new_project"
         try:
             export_right_wing_artefacts(
                 SHOWCASE_DIR / name,
@@ -920,7 +925,6 @@ def _p4_p6_tab() -> None:
 
 def main() -> None:
     st.set_page_config(page_title="AI SE Environment", layout="wide")
-    hide_status_widget()  # every rerun; the spinners still report progress
     _init_state()
     _apply_pending_load()  # before the sidebar, which confirms the load
     render_sidebar(list_showcases())
