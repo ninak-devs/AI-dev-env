@@ -26,8 +26,8 @@ flowchart LR
   WebServer -.->|"<<use>>"| AlertRepo
   WebServer -.->|"<<use>>"| Queue
   Collector -.->|"<<use>>"| ProviderPort
-  WeatherAdapter --|>|"<<implement>>"| ProviderPort
-  MarketAdapter --|>|"<<implement>>"| ProviderPort
+  WeatherAdapter -.->|"<<implement>>"| ProviderPort
+  MarketAdapter -.->|"<<implement>>"| ProviderPort
   Collector -.->|"<<use>>"| MeasurementRepo
   Collector -.->|"<<use>>"| Queue
   Evaluator -.->|"<<use>>"| Queue

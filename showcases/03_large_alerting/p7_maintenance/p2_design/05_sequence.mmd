@@ -62,7 +62,7 @@ sequenceDiagram
     end
     E->>Q: markConsumed(measurement event)
   end
-  Note over S,MR,AR: Purge cycle, interval read from environment
+  Note over S,AR: Purge cycle, interval read from environment
   S->>MR: purgeOlderThan(48 hours)
   S->>AR: purgeOlderThan(30 days)
   loop alert delivery poll

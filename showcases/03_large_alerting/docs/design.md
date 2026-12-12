@@ -546,7 +546,7 @@ sequenceDiagram
     end
     E->>Q: markConsumed(measurement event)
   end
-  Note over S,MR,AR: Purge cycle, interval read from environment
+  Note over S,AR: Purge cycle, interval read from environment
   S->>MR: purgeOlderThan(48 hours)
   S->>AR: purgeOlderThan(30 days)
   loop alert delivery poll
@@ -614,8 +614,8 @@ flowchart LR
   WebServer -.->|"<<use>>"| AlertRepo
   WebServer -.->|"<<use>>"| Queue
   Collector -.->|"<<use>>"| ProviderPort
-  WeatherAdapter --|>|"<<implement>>"| ProviderPort
-  MarketAdapter --|>|"<<implement>>"| ProviderPort
+  WeatherAdapter -.->|"<<implement>>"| ProviderPort
+  MarketAdapter -.->|"<<implement>>"| ProviderPort
   Collector -.->|"<<use>>"| MeasurementRepo
   Collector -.->|"<<use>>"| Queue
   Evaluator -.->|"<<use>>"| Queue
