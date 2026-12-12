@@ -297,7 +297,7 @@ def _render_start(orch: Orchestrator) -> None:
     with new_col:
         st.subheader("Build from an idea")
         st.caption("Describe what users should be able to do. The first step drafts requirements for you to review.")
-        name = st.text_input("Project name", value="ui_project", key="pl_project_name")
+        name = st.text_input("Project name", value="my_new_project", key="pl_project_name")
         prompt = st.text_area(
             "Describe the software you want to build",
             height=120,
@@ -310,7 +310,7 @@ def _render_start(orch: Orchestrator) -> None:
             else:
                 thread = _new_thread()
                 _chat("user", prompt.strip())
-                _run(lambda: orch.new_project(thread, name.strip() or "ui_project", prompt.strip()),
+                _run(lambda: orch.new_project(thread, name.strip() or "my_new_project", prompt.strip()),
                      orch, thread, before=0)
                 st.rerun()
 
