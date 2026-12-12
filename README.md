@@ -44,8 +44,7 @@ showcase's `review_log/` holds every decision given at a review gate
 
 Showcases 2 and 3 use only the standard library instead of FastAPI because the
 P5 sandbox and the P6 verifier run without network and install no packages. The
-decisions and failures of the first runs are in [`docs/ai_log.md`](docs/ai_log.md);
-the presentation demo, made with the first runs, is in [`docs/demo_p7.md`](docs/demo_p7.md).
+presentation demo, made with the first runs, is in [`docs/demo_p7.md`](docs/demo_p7.md).
 
 ---
 
@@ -192,9 +191,7 @@ JSON output validated against a Pydantic schema; `reasoning_effort` defaults to
 **AI tools used during development:** by team agreement the default was
 Continue with DeepSeek, and members could also use other assistants such as
 Claude Code or Codex. Person 3 built the orchestration, the pipeline view and P7
-with Claude Code; where an AI tool failed or hallucinated is recorded in
-[`docs/ai_log.md`](docs/ai_log.md). Each individual report documents the tools
-its author used.
+with Claude Code. Each individual report documents the tools its author used.
 
 ---
 
@@ -616,7 +613,7 @@ visibly rather than quietly.
   is a floor, not a guarantee.
 - A green verification is only as strong as the generated checks. In showcase 1
   the first P6 repair weakened the smoke checks; a mutation check showed that
-  only the strict version catches a broken `search` (see `docs/ai_log.md`).
+  only the strict version catches a broken `search`.
 - P7 compares the class diagram with the code, and checks the sequence and
   state machine diagrams by name only (warnings). The activity diagram is
   prose and is not checked. *Update diagram from code* changes only the class
@@ -677,6 +674,5 @@ visibly rather than quietly.
 - [`docs/cli_left_wing.md`](docs/cli_left_wing.md) - step-by-step guide to the left-wing CLI (P1-P3)
 - [`docs/PERSON2_P4_P6.md`](docs/PERSON2_P4_P6.md) - P4-P6 review and Docker verification
 - [`docs/demo_p7.md`](docs/demo_p7.md) - demo script for drift detection and maintenance
-- [`docs/ai_log.md`](docs/ai_log.md) - where DeepSeek and the development tools failed or hallucinated
 - [`docs/report_notes.md`](docs/report_notes.md) - design limits and open points (Person 3)
 - [`docs/project_plan_and_roles.md`](docs/project_plan_and_roles.md), [`docs/first_steps.md`](docs/first_steps.md) - historical

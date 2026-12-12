@@ -1,7 +1,7 @@
 # Notizen für den Bericht (Person 3)
 
 Sammlung von Punkten für den individuellen Bericht (Abgabe 30. Dezember 2026).
-Fehler und Halluzinationen der KI stehen in [ai_log.md](ai_log.md). Hier stehen Entscheidungen,
+Hier stehen Entscheidungen,
 Grenzen und offene Punkte des eigenen Systems.
 
 ## Bekannte Grenzen von P7 (Stand 2026-12-01, Etappe A)

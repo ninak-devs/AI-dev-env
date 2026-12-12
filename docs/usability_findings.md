@@ -80,4 +80,3 @@ confusing, the user gets through with effort; **low** = cosmetic.
 - **Start command**: `streamlit run src/ui/app.py` fails with
   `No module named 'src'`; use `python -m streamlit run src/ui/app.py` as in
   the README.
-- **Model behaviour**: see the entry of 2026-12-11 in [ai_log.md](ai_log.md).

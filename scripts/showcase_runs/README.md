@@ -22,7 +22,7 @@ Usage: `python scripts/showcase_runs/<script>.py "$PWD" [stage]` from the repo r
 | `s2_p4p6.py` | Showcase 2, P4 to P6 with Docker: test review feedback, targeted bugfix note |
 | `s2_p7.py` | Showcase 2, P7 from the exported artefacts: drift repair, change request (cancellation notice) |
 | `s3_run.py` | Showcase 3, P1 to P3 by stage, answers and architecture feedback |
-| `s3_p4p6.py` | Showcase 3, P4 to P6 with Docker (`max_tokens=96000`, see `docs/ai_log.md`) |
+| `s3_p4p6.py` | Showcase 3, P4 to P6 with Docker (`max_tokens=96000`) |
 | `s3_p7.py` | Showcase 3, P7: drift repair, bug report (startup race), step 2 feedback |
 | `s1_p7.py` | Showcase 1, P7 (2026-12-05): drift repair, change request "overdue warning" verbatim from `docs/demo_p7.md` (additive, 1.0.0 to 1.1.0) |
 | `race_stress.py` | Stress test that reproduces the startup race outside the pipeline |
