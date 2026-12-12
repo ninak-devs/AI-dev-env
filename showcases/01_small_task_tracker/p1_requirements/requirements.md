@@ -6,11 +6,11 @@ A small to-do app to manage and search tasks.
 
 ## User requirements
 
-- UR-1: The user must be able to manage a personal to-do list from a command-line interface (create, view, update, complete and delete tasks).
-- UR-2: Task data must be stored locally in a SQLite database so that it survives process restarts and machine reboots.
-- UR-3: The user must be able to search their tasks by title and by tags.
-- UR-4: The app must be single-user and operate entirely offline, with no accounts, no synchronisation and no external services.
-- UR-5: The app must give clear, actionable feedback for invalid input, empty search results and storage failures.
+- UR-1: A single user can manage a personal to-do list by creating, viewing, editing, completing/uncompleting, and deleting tasks.
+- UR-2: The user can search tasks by title and description using case-insensitive partial-word matching and can filter results to open or completed tasks.
+- UR-3: Task data persists locally across app restarts in a single SQLite file on the user's computer, with no accounts, logins, permissions, or device synchronisation.
+- UR-4: The app handles invalid task titles, zero search results, and unavailable storage with clear messages and without damaging existing tasks.
+- UR-5: The app operates fully offline and never sends task content to any external service or makes network calls.
 
 ## System requirements
 
@@ -18,200 +18,186 @@ A small to-do app to manage and search tasks.
 
 Refines: UR-1
 
-The CLI command `todo add --title <text> [--tags <tag1,tag2,...>]` creates a new task with a non-empty title (1-200 characters), an optional comma-separated list of tags (each 1-50 characters, trimmed, case-normalised to lower case, duplicates removed), a completion state defaulting to 'open', and a creation timestamp in UTC ISO-8601 format. On success it prints the new task id and exits with code 0.
+The app shall allow the user to create a task with a required title and an optional description. A new task shall default to open (not completed). The title shall be accepted only if it is not empty, not whitespace-only, and not longer than 100 characters. If the title is invalid, the app shall reject the creation with a short explanation and shall not save the task.
 
 Acceptance criteria:
-- Running `todo add --title "Buy milk" --tags shopping,home` exits with code 0 and prints the new task id.
-- The created task is retrievable via `todo list` with title 'Buy milk', tags ['shopping','home'], state 'open' and a UTC ISO-8601 created_at value.
-- Running `todo add --title ""` exits with a non-zero code and prints an error to stderr; no row is inserted.
-- Running `todo add --title "<201 characters>"` exits with a non-zero code and prints an error to stderr; no row is inserted.
-- Running `todo add --title "X" --tags "Home,home,HOME"` stores exactly one tag 'home'.
+- A title of 1 to 100 non-whitespace characters creates a task with the entered title and description.
+- A new task is stored with completion state open.
+- An empty title is rejected with a short explanation and no task is saved.
+- A whitespace-only title is rejected with a short explanation and no task is saved.
+- A title of 101 characters is rejected with a short explanation and no task is saved.
 
-### REQ-1.2 - List tasks
+### REQ-1.2 - View task list
 
 Refines: UR-1
 
-The CLI command `todo list [--all | --open | --done]` prints all tasks matching the selected state filter (default: all), one task per line, showing id, state, title and tags, ordered by creation timestamp ascending. When no tasks match, it prints 'No tasks found.' and exits with code 0.
+The app shall display all stored tasks with at least the title, description, and completion state. After a task is created, edited, completed, uncompleted, or deleted, the displayed list shall reflect the current stored state.
 
 Acceptance criteria:
-- With three tasks (two open, one done), `todo list --open` prints exactly the two open tasks and exits with code 0.
-- `todo list` on an empty database prints 'No tasks found.' and exits with code 0.
-- Output lines are ordered by creation timestamp ascending.
-- Each printed line contains the task id, state, title and tags.
+- After creating a task, the task appears in the displayed list with its title, description, and completion state.
+- After editing a task title or description, the displayed list shows the updated values.
+- After toggling completion, the displayed list shows the updated completion state.
+- After deleting a task, the task no longer appears in the displayed list.
 
-### REQ-1.3 - Update a task
+### REQ-1.3 - Edit a task
 
 Refines: UR-1
 
-The CLI command `todo update <id> [--title <text>] [--tags <tag1,tag2,...>]` updates the given fields of an existing task, applying the same validation rules as REQ-1.1. If the id does not exist, it prints an error to stderr and exits with a non-zero code.
+The app shall allow the user to change the title and description of an existing task. The title validation rules from REQ-1.1 shall apply. Valid changes shall be persisted; invalid changes shall be rejected with a short explanation and the existing task shall remain unchanged.
 
 Acceptance criteria:
-- `todo update 1 --title "Buy oat milk"` changes the title of task 1 and exits with code 0; the new title is returned by `todo list`.
-- `todo update 1 --tags "errands"` replaces the tag set of task 1 with ['errands'].
-- `todo update 999 --title "X"` exits with a non-zero code and prints an error to stderr.
-- `todo update 1 --title ""` exits with a non-zero code and leaves the stored title unchanged.
+- Editing a task to a valid title and description persists the new values.
+- Editing a task to an empty title is rejected with a short explanation and the original title remains stored.
+- Editing a task to a title longer than 100 characters is rejected with a short explanation and the original title remains stored.
+- After a rejected edit, the task still appears in the list with its previous values.
 
-### REQ-1.4 - Complete and reopen a task
+### REQ-1.4 - Toggle task completion
 
 Refines: UR-1
 
-The CLI commands `todo done <id>` and `todo reopen <id>` set the task state to 'done' and 'open' respectively and record a UTC ISO-8601 completion timestamp (cleared on reopen). Unknown ids produce an error on stderr and a non-zero exit code.
+The app shall allow the user to mark an open task as completed and a completed task as open. The change shall be persisted immediately and reflected in the task list and in search filters.
 
 Acceptance criteria:
-- `todo done 1` sets task 1 state to 'done' and records a non-null completed_at timestamp; exit code 0.
-- `todo reopen 1` sets task 1 state to 'open' and clears completed_at; exit code 0.
-- `todo done 999` exits with a non-zero code and prints an error to stderr.
-- `todo list --done` after `todo done 1` includes task 1.
+- Marking an open task completed changes its stored completion state to completed.
+- Marking a completed task open changes its stored completion state to open.
+- The updated completion state is visible in the task list after the toggle.
+- The updated completion state affects whether the task appears under the open-only or completed-only filter.
 
 ### REQ-1.5 - Delete a task
 
 Refines: UR-1
 
-The CLI command `todo delete <id>` permanently removes the task and its tag associations from the database. Unknown ids produce an error on stderr and a non-zero exit code.
+The app shall allow the user to delete an existing task. After deletion, the task shall no longer appear in the task list or in any search result, and the deletion shall be persisted.
 
 Acceptance criteria:
-- `todo delete 1` removes task 1; a subsequent `todo list` does not contain it; exit code 0.
-- After deleting task 1, no orphaned rows remain in the tag association table for task 1.
-- `todo delete 999` exits with a non-zero code and prints an error to stderr.
+- Deleting a task removes it from the displayed task list.
+- A deleted task does not appear in any subsequent search result.
+- After restarting the app, the deleted task is still absent.
 
-### REQ-2.1 - SQLite persistence and schema
+### REQ-2.1 - Search title and description
 
 Refines: UR-2
 
-All task data is stored in a single local SQLite database file at a path configurable via the `TODO_DB_PATH` environment variable, defaulting to `./todo.db` in the user's working directory. The schema contains a `tasks` table (id INTEGER PRIMARY KEY, title TEXT NOT NULL, state TEXT NOT NULL CHECK(state IN ('open','done')), created_at TEXT NOT NULL, completed_at TEXT NULL) and a `tags` table (task_id INTEGER NOT NULL REFERENCES tasks(id) ON DELETE CASCADE, tag TEXT NOT NULL, PRIMARY KEY(task_id, tag)). The schema is created automatically on first run if absent.
+For a non-empty search query, the app shall return tasks whose title or description contains the query as a case-insensitive substring, including partial-word matches. Matching shall not require whole words or exact phrases.
 
 Acceptance criteria:
-- On first run with no database file present, the file is created at the configured path with the `tasks` and `tags` tables.
-- Setting `TODO_DB_PATH=/tmp/x.db` causes all reads and writes to use /tmp/x.db.
-- Inserting a task with state 'invalid' is rejected by the CHECK constraint.
-- Deleting a task cascades to remove all its rows in the `tags` table.
+- A query of 'rep' matches a task titled 'Report'.
+- A query of 'REP' matches a task titled 'Report'.
+- A query of 'port' matches a task titled 'Report'.
+- A query that appears only in a task description matches that task.
+- A query that appears in neither title nor description does not match the task.
 
-### REQ-2.2 - Data durability across restarts
+### REQ-2.2 - Filter search results by completion state
 
 Refines: UR-2
 
-Every mutating command commits its transaction before exiting with code 0. Data written by one process invocation is visible to all subsequent invocations using the same database path.
+The app shall allow the user to filter search results by completion state: all tasks, only open tasks, or only completed tasks. The filter shall combine with the text query using logical AND.
 
 Acceptance criteria:
-- A task added in one process invocation is returned by `todo list` in a separate, later process invocation.
-- If a mutating command exits with a non-zero code, the database is left unchanged (transaction rolled back).
-- Killing the process during a write does not corrupt the database; a subsequent `todo list` succeeds.
+- With the all-tasks filter, matching open and completed tasks are both returned.
+- With the open-only filter, matching completed tasks are excluded.
+- With the completed-only filter, matching open tasks are excluded.
+- A text query and a completion filter applied together return only tasks that satisfy both conditions.
 
-### REQ-3.1 - Search by title
+### REQ-2.3 - No search results message
+
+Refines: UR-2
+
+When a search or filtered search returns zero matching tasks, the app shall display a friendly message containing 'No tasks found' and shall not display an error or crash.
+
+Acceptance criteria:
+- A search with no matching tasks displays a message containing 'No tasks found'.
+- A filtered search with no matching tasks displays a message containing 'No tasks found'.
+- The app remains running and usable after displaying the no-results message.
+
+### REQ-2.4 - Blank search query
+
+Refines: UR-2
+
+When the search query is empty or whitespace-only, the app shall apply no text filter and shall return all tasks that match the selected completion filter.
+
+Acceptance criteria:
+- A blank query with the all-tasks filter displays all stored tasks.
+- A blank query with the open-only filter displays all open tasks.
+- A blank query with the completed-only filter displays all completed tasks.
+
+### REQ-3.1 - Local SQLite persistence
 
 Refines: UR-3
 
-The CLI command `todo search <query>` returns all tasks whose title contains the query as a case-insensitive substring match. Results are printed in the same format as `todo list`, ordered by creation timestamp ascending.
+The app shall store all tasks in a single local SQLite database file on the user's computer. Task data shall survive normal app restarts. The app shall not require or provide synchronisation between devices.
 
 Acceptance criteria:
-- With tasks titled 'Buy milk' and 'Call dentist', `todo search milk` returns only 'Buy milk'.
-- `todo search MILK` returns the same result as `todo search milk` (case-insensitive).
-- `todo search il` matches 'Buy milk' (partial-word substring matching).
-- Results are ordered by creation timestamp ascending and exit code is 0.
+- After creating a task and restarting the app, the task is still present.
+- After editing, completing, or deleting a task and restarting the app, the change is still present.
+- All tasks are stored in one local SQLite database file.
+- No device-synchronisation feature or configuration is present.
 
-### REQ-3.2 - Search by tag
+### REQ-3.2 - Single-user operation without accounts
 
 Refines: UR-3
 
-The CLI command `todo search --tag <tag>` returns all tasks associated with the given tag, matched case-insensitively against the normalised (lower-case) stored tag. Multiple `--tag` options combine with AND semantics.
+The app shall operate as a single-user personal app with no user accounts, login, logout, roles, or permissions. All tasks belong to the one local user.
 
 Acceptance criteria:
-- With task 1 tagged 'shopping' and task 2 tagged 'work', `todo search --tag shopping` returns only task 1.
-- `todo search --tag SHOPPING` returns the same result as `todo search --tag shopping`.
-- `todo search --tag shopping --tag home` returns only tasks tagged with both 'shopping' and 'home'.
-- Exit code is 0 when matches exist.
+- The app opens and provides task management without requiring credentials.
+- No account creation, login, logout, role, or permission screens are present.
+- All stored tasks are visible to the single local user.
 
-### REQ-3.3 - Combined title and tag search
-
-Refines: UR-3
-
-When both a positional query and one or more `--tag` options are supplied, `todo search <query> --tag <tag>` returns tasks that match the title substring AND all specified tags. The `--state open|done` option may be added to further restrict results.
-
-Acceptance criteria:
-- With task 1 ('Buy milk', tag 'shopping') and task 2 ('Buy paint', tag 'home'), `todo search buy --tag shopping` returns only task 1.
-- `todo search buy --tag shopping --state done` returns no results when task 1 is open.
-- Combined search results are ordered by creation timestamp ascending and exit code is 0.
-
-### REQ-3.4 - Empty search results
-
-Refines: UR-5
-
-When a search matches no tasks, the CLI prints 'No matching tasks found.' to stdout and exits with code 0 (an empty result is not an error).
-
-Acceptance criteria:
-- `todo search zzzznomatch` prints 'No matching tasks found.' and exits with code 0.
-- `todo search --tag nonexistent` prints 'No matching tasks found.' and exits with code 0.
-- No stack trace or error text is written to stderr for an empty result.
-
-### REQ-4.1 - Input validation and error reporting
-
-Refines: UR-5
-
-All commands validate arguments before touching the database. Invalid input (empty or >200-character title, tag longer than 50 characters, non-integer or unknown task id, unknown option, missing required argument) causes a human-readable message on stderr and exit code 2. Every error message names the offending argument.
-
-Acceptance criteria:
-- `todo add --title ""` exits with code 2 and stderr contains a message mentioning 'title'.
-- `todo add --title "X" --tags "<51 characters>"` exits with code 2 and stderr mentions 'tag'.
-- `todo done abc` exits with code 2 and stderr mentions 'id'.
-- `todo --unknown-option` exits with code 2 and prints usage information to stderr.
-- No database write occurs for any command that exits with code 2.
-
-### REQ-4.2 - Storage failure handling
-
-Refines: UR-5
-
-If the SQLite database cannot be opened, created or written (for example unwritable path, locked database, corrupt file), the CLI prints a single-line error to stderr identifying the database path and the failure reason, exits with code 3, and does not print a stack trace.
-
-Acceptance criteria:
-- With `TODO_DB_PATH=/nonexistent-dir/x.db`, any command exits with code 3 and stderr names the path.
-- With a corrupt (non-SQLite) file at the configured path, any command exits with code 3 and stderr contains an error message.
-- No unhandled exception traceback is printed in either case.
-
-### REQ-5.1 - Offline, single-user operation with no external services
+### REQ-4.1 - Invalid title error handling
 
 Refines: UR-4
 
-The application performs no network I/O and contains no AI or third-party service integration. It operates on a single local SQLite database with no user accounts, authentication, roles or synchronisation. Task content never leaves the local machine.
+When a create or edit operation receives an empty, whitespace-only, or longer-than-100-character title, the app shall reject the operation and display a short explanation. No task shall be created or modified by the rejected operation.
 
 Acceptance criteria:
-- Running any command with all network interfaces disabled succeeds identically to the networked case.
-- Static inspection of the codebase shows no HTTP client, socket or external-service dependency.
-- No command prompts for credentials or creates a user/account record.
-- The database contains no user-account or session tables.
+- An empty title on create is rejected with a short explanation and no task is created.
+- A whitespace-only title on create is rejected with a short explanation and no task is created.
+- A title longer than 100 characters on create is rejected with a short explanation and no task is created.
+- An invalid title on edit is rejected with a short explanation and the existing task remains unchanged.
 
-### REQ-5.2 - Built-in help and usage
+### REQ-4.2 - Storage open failure handling
 
-Refines: UR-1
+Refines: UR-4
 
-The CLI provides `todo --help` and `todo <command> --help` output listing all commands, options and exit codes, and exits with code 0.
+If the SQLite data file cannot be opened, the app shall display a clear error message and stop. It shall not create, overwrite, truncate, or delete the existing data file.
 
 Acceptance criteria:
-- `todo --help` exits with code 0 and lists add, list, update, done, reopen, delete and search.
-- `todo search --help` exits with code 0 and documents the query argument, --tag and --state options.
-- Help output documents exit codes 0, 2 and 3.
+- When the data file cannot be opened, the app displays a clear error message.
+- After displaying the error, the app stops and does not continue normal operation.
+- The existing data file remains byte-for-byte unchanged after the app stops, verified by an unchanged checksum.
+
+### REQ-5.1 - No AI and no network calls
+
+Refines: UR-5
+
+The app shall have no AI features and shall make no network calls. Task content shall never be sent to any external service.
+
+Acceptance criteria:
+- Network monitoring during create, list, edit, complete, delete, and search operations shows zero outbound network connections.
+- No AI feature, external-service configuration, or network configuration is present in the app.
+- Task content remains only in the local SQLite database file and is not transmitted externally.
 
 ## Non-functional requirements
 
-- **NFR-1** [Performance]: Any command (add, list, update, done, reopen, delete, search) completes in under 300 ms wall-clock time on a database containing 10,000 tasks and 30,000 tag rows on a reference laptop.
-- **NFR-2** [Performance]: A title or tag search over 10,000 tasks returns results in under 200 ms, supported by indexes on tasks.title and tags.tag.
-- **NFR-3** [Security]: The SQLite database file is created with POSIX permissions 0600 (owner read/write only) on first creation.
-- **NFR-4** [Security]: All SQL statements use parameter binding; no user-supplied string is concatenated into SQL. A title containing `'; DROP TABLE tasks; --` is stored and returned verbatim without altering the schema.
-- **NFR-5** [Privacy/GDPR]: Zero outbound network requests: no task content, tag, or metadata is transmitted off the local machine at any time, and no telemetry or analytics is collected.
-- **NFR-6** [Availability]: All mutating operations are atomic (single SQLite transaction); after an abrupt process termination, the database remains readable and contains either the complete pre-operation or post-operation state, never a partial write.
-- **NFR-7** [Usability]: Every error message is a single line of at most 200 characters, names the offending argument or file path, and is emitted on stderr; successful output goes to stdout only.
-- **NFR-8** [Usability]: Cold start of any command (process launch to first output) is under 1 second on a reference laptop with an existing database.
+- **NFR-1** [Performance]: Search over a database of up to 10,000 tasks returns and displays results within 1 second on a typical personal computer.
+- **NFR-2** [Privacy/GDPR]: Zero outbound network connections and zero transmission of task content during all app operations.
+- **NFR-3** [Security]: The SQLite data file is accessible only to the local OS user account running the app; no other user account has read/write access by default.
+- **NFR-4** [Availability]: 100% of core task operations (create, list, edit, complete, delete, search) work without network connectivity.
+- **NFR-5** [Usability]: All validation and storage error messages are displayed within 1 second of the triggering action and are no longer than 200 characters.
+- **NFR-6** [Security]: On storage open failure, the existing SQLite file remains byte-for-byte unchanged (same checksum) after the app stops.
 
 ## Clarification questions
 
 - **Q1** [Scope] Which task attributes must be searchable (for example title only, or also description, due date, priority, tags, completion state), and must search support partial-word matching, exact phrases, or filtering combined with search?
-  - Answer: CLI, SQLite storage, search by title and tags.
+  - Answer: Search should look through the title and the description of a task, match parts of words regardless of upper or lower case, and let the user narrow the results to only open or only completed tasks.
 - **Q2** [Data Persistence] Where must task data be stored and for how long (for example local device only, or a server-side database), and must data survive app reinstall or be synchronised across multiple devices?
-  - Answer: CLI, SQLite storage, search by title and tags.
+  - Answer: All tasks are kept in a single local SQLite file on the user's own computer so they survive restarts of the app, and no synchronisation between devices is needed.
 - **Q3** [Scope] Is the app single-user on one device, or must multiple users have separate accounts with isolated task lists and role-based permissions?
-  - Answer: CLI, SQLite storage, search by title and tags.
+  - Answer: It is a personal app for one person on one computer, so there are no user accounts, logins or permissions.
 - **Q4** [Error Handling] What must happen when a search returns no results, when input is invalid (for example an empty or over-long task title), or when the storage layer is unavailable?
-  - Answer: CLI, SQLite storage, search by title and tags.
+  - Answer: An empty search should print a friendly 'no tasks found' message, a title that is empty or longer than 100 characters should be rejected with a short explanation, and if the data file cannot be opened the app should say so and stop without damaging the existing tasks.
 - **Q5** [AI Boundary] Does any part of the app send task content to an external service (for example an AI-based search, summarisation or prioritisation feature), and if so which data may leave the system?
-  - Answer: CLI, SQLite storage, search by title and tags.
+  - Answer: No task content ever leaves the computer: the app has no AI feature and makes no network calls at all.
 
 _Status: approved; ambiguous: False_

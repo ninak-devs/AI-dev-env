@@ -1,54 +1,79 @@
 classDiagram
-    class Task {
-        +int id
-        +String title
-        +TaskState state
-        +String createdAt
-        +String completedAt
-        +complete() void
-        +reopen() void
-        +rename(String title) void
-        +replaceTags(List~String~ tags) void
-        +isValidTitle(String title) boolean
-    }
-    class Tag {
-        +String name
-        +normalise(String raw) String
-        +isValid(String raw) boolean
-    }
-    class TaskTag {
-        +int taskId
-        +String tag
-        +normalise() String
-    }
-    class TaskRepository {
-        +String dbPath
-        +insert(Task task) int
-        +findById(int id) Task
-        +findAll(TaskState stateFilter) List~Task~
-        +search(SearchCriteria criteria) List~Task~
-        +delete(int id) boolean
-    }
-    class SearchCriteria {
-        +String titleSubstring
-        +List~String~ tags
-        +TaskState stateFilter
-        +matches(Task task) boolean
-    }
-    class DatabaseSchema {
-        +String dbPath
-        +ensureCreated() void
-        +applyPermissions() void
-    }
-    class TaskState {
-        <<enumeration>>
-        open
-        done
-    }
-    Task "1" --> "1" TaskState : has status
-    Task "1" --> "0..*" TaskTag : owns tag associations
-    TaskTag "0..*" --> "1" Tag : references tag
-    TaskRepository "1" --> "0..*" Task : persists
-    TaskRepository "1" --> "1" DatabaseSchema : opens
-    TaskRepository ..> "1" SearchCriteria : uses to filter
-    SearchCriteria "1" --> "0..1" TaskState : filters by
+  class Task {
+    +int id
+    +String title
+    +String description
+    +TaskStatus status
+    +DateTime createdAt
+    +DateTime updatedAt
+    +isValidTitle(String title) bool
+    +toggleStatus() void
+  }
+  class TaskStatus {
+    <<enumeration>>
+    Open
+    Completed
+  }
+  class StatusFilter {
+    <<enumeration>>
+    All
+    OpenOnly
+    CompletedOnly
+  }
+  class SearchQuery {
+    +String text
+    +StatusFilter filter
+    +isBlank() bool
+    +matches(Task task) bool
+  }
+  class TaskRepository {
+    <<interface>>
+    +open() bool
+    +findAll() List~Task~
+    +findById(int id) Task
+    +save(Task task) Task
+    +delete(int id) void
+    +search(SearchQuery query) List~Task~
+  }
+  class SqliteTaskRepository {
+    -String dbPath
+    +open() bool
+    +findAll() List~Task~
+    +findById(int id) Task
+    +save(Task task) Task
+    +delete(int id) void
+    +search(SearchQuery query) List~Task~
+  }
+  class TitleValidator {
+    +validate(String title) ValidationResult
+  }
+  class TaskService {
+    -TaskRepository repository
+    -TitleValidator validator
+    +start() void
+    +createTask(String title, String description) Task
+    +editTask(int id, String title, String description) Task
+    +toggleCompletion(int id) Task
+    +deleteTask(int id) void
+    +listTasks() List~Task~
+  }
+  class SearchService {
+    -TaskRepository repository
+    +search(SearchQuery query) List~Task~
+  }
+  class TaskCli {
+    +run() void
+    +showMenu() void
+    +promptForTask() void
+    +promptForSearch() void
+  }
+  Task "1" --> "1" TaskStatus : has status
+  SearchQuery "1" --> "1" StatusFilter : uses filter
+  TaskRepository "1" --> "0..*" Task : persists
+  SqliteTaskRepository ..|> TaskRepository : implements
+  TaskService "1" --> "1" TaskRepository : writes through
+  TaskService "1" --> "1" TitleValidator : validates titles with
+  SearchService "1" --> "1" TaskRepository : queries
+  TaskCli "1" --> "1" TaskService : delegates commands and startup to
+  TaskCli "1" --> "1" SearchService : delegates searches to
+  SearchQuery "1" ..> "0..*" Task : matches

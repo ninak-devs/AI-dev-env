@@ -4,54 +4,45 @@
 
 ### User requirements
 
-- UR-1: Staff can create and delete staff records through the web API, with deletion blocked while the staff member has future bookings.
-- UR-2: Staff can create and list meeting rooms through the web API.
-- UR-3: Staff can create a booking for exactly one hourly slot in a meeting room, only for future slots up to 30 days ahead.
-- UR-4: The system prevents two bookings for the same room and slot, returning HTTP 409 to the losing request.
-- UR-5: Staff can cancel a booking only while its slot starts at least 2 hours in the future, freeing the slot for rebooking; later cancellation attempts are rejected with HTTP 409 and the booking is kept.
-- UR-6: The system persists staff, rooms and bookings in a SQLite database file so that data survives across requests and API process restarts; surviving container restarts by mounting a volume is optional.
-- UR-7: The system is deployable as a single Docker container built only from the Python standard library, with the database path configurable by environment variable.
-- UR-8: The system operates within the small-office capacity and response-time targets.
-- UR-9: The system has no authentication and is documented as suitable only for a trusted internal network.
-- UR-10: The system stores only the staff email address as personal data and removes it when an allowed staff deletion occurs.
-- UR-11: Operators can check that the service is running through a health endpoint.
-- UR-12: The README documents all HTTP endpoints as a plain endpoint list instead of an OpenAPI specification.
-- UR-13: Staff can view rooms and bookings and create a booking through a simple server-rendered HTML page at GET /, without a JavaScript framework.
-- UR-14: Staff can list all bookings through the web API, optionally filtered by room and by date.
+- UR-1: Staff can reserve meeting rooms by whole hour on weekdays within the allowed booking window and constraints.
+- UR-2: Staff can cancel their own bookings.
+- UR-3: The system prevents double-booking and tells the requester that the room is already booked and which hour is next free.
+- UR-4: Room administrators can create, rename and close rooms.
+- UR-5: Administrators can delete a staff member on request, removing all of that person's future bookings.
+- UR-6: The system automatically deletes bookings older than one year.
+- UR-7: Staff authenticate with a personal API token and role-based permissions are enforced.
+- UR-8: The system exposes a web API, stores data persistently and is deployable with Docker.
+- UR-9: Staff can book and cancel rooms through a small HTML page served by the same application, in addition to the JSON API.
+- UR-10: The system is implemented using only the Python standard library (http.server and sqlite3) so it runs in the sandbox without installing any packages.
+- UR-11: Staff can give a booking a short title of at most 60 characters, which the API returns with the booking and the HTML page shows in the room schedule next to the time.
 
 ### System requirements
 
-- **REQ-1.1 (Create staff record)**: POST /staff accepts a JSON object with a non-empty string field email. The system creates a staff record with a generated unique id and stores the email as the only personal-data field. It returns HTTP 201 with JSON {id, email}. If email is missing, empty, or not a string, it returns HTTP 400 with a JSON error message. Validation is implemented by hand in application code.
-- **REQ-1.2 (Delete staff record only when no future bookings exist)**: DELETE /staff/{id} deletes the staff record and its email only if the staff member has no booking with slot_start greater than the current UTC time. If any future booking exists, the API returns HTTP 409 with a JSON error message and deletes nothing. If no future booking exists, the API deletes the staff record, sets staff_id to NULL on any retained past bookings, and returns HTTP 204. An unknown staff id returns HTTP 404 with a JSON error message.
-- **REQ-1.3 (Retrieve staff record)**: GET /staff/{id} returns HTTP 200 with JSON {id, email} for an existing staff member, or HTTP 404 with a JSON error message for an unknown id.
-- **REQ-2.1 (Create room)**: POST /rooms accepts a JSON object with a non-empty string field name. The system creates a room with a generated unique id and returns HTTP 201 with JSON {id, name}. If name is missing, empty, or not a string, it returns HTTP 400 with a JSON error message.
-- **REQ-2.2 (List rooms)**: GET /rooms returns HTTP 200 with a JSON array of room objects, each containing id and name.
-- **REQ-3.1 (Create single hourly booking)**: POST /bookings accepts JSON {staff_id, room_id, slot_start}. slot_start must be an ISO-8601 UTC timestamp on a full hour (minutes, seconds and fractional seconds are zero), strictly greater than the current UTC time, and no more than 30 days after the current UTC time. staff_id and room_id must reference existing records. On success the system creates one booking with a generated id and returns HTTP 201 with JSON {id, staff_id, room_id, slot_start}. An invalid slot_start returns HTTP 400 with a JSON error message. An unknown staff_id or room_id returns HTTP 404 with a JSON error message. Validation is implemented by hand in application code.
-- **REQ-3.2 (Prevent double booking of the same room and slot)**: The SQLite schema enforces UNIQUE(room_id, slot_start) on bookings. When an insert would violate this constraint, the API returns HTTP 409 with a JSON error message and does not create a second booking. The first successful request wins. The rule applies to sequential and concurrent requests.
-- **REQ-3.3 (No recurring bookings)**: The API supports only single-slot bookings. No recurrence fields or recurring-booking endpoints exist. Each POST /bookings creates exactly one booking for one hourly slot. A longer meeting requires multiple POST /bookings requests for consecutive slots.
-- **REQ-4.1 (Cancel booking with two-hour minimum notice)**: DELETE /bookings/{id} deletes the booking row and returns HTTP 204 only if the booking exists and its slot_start is at least 2 hours after the current UTC time. If slot_start is less than 2 hours after the current UTC time (including slots that have already started), the API returns HTTP 409 with a JSON error message and leaves the booking unchanged. An unknown booking id returns HTTP 404 with a JSON error message. After a successful cancellation, the same room and slot can be booked again. The two-hour minimum cancellation notice is enforced in the booking service (BookingService.cancelBooking) by raising a conflict error that maps to HTTP 409.
-- **REQ-4.2 (Retrieve booking)**: GET /bookings/{id} returns HTTP 200 with JSON {id, staff_id, room_id, slot_start} for an existing booking, or HTTP 404 with a JSON error message for an unknown id.
-- **REQ-4.3 (List bookings with optional room and date filters)**: GET /bookings returns HTTP 200 with a JSON array of booking objects, each containing id, staff_id, room_id and slot_start, sorted by slot_start ascending. Two optional query parameters filter the result and may be combined: room_id (an integer) restricts the result to bookings of that room, and date (an ISO-8601 calendar date YYYY-MM-DD, interpreted in UTC) restricts the result to bookings whose slot_start falls on that date. With no query parameters all bookings are returned. A room_id that is not an integer or a date that is not a valid YYYY-MM-DD date returns HTTP 400 with a JSON error message. A room_id that matches no room, or a date with no bookings, returns HTTP 200 with an empty JSON array rather than an error. The endpoint is read-only and does not modify any data.
-- **REQ-5.1 (Persist data in SQLite)**: The system stores staff, rooms and bookings in a SQLite database file whose path is read from the BOOKING_DB_PATH environment variable (default /tmp/booking.db). Data written by one request is visible to all subsequent requests for as long as the database file exists, including across API process restarts that reuse the same file. Persistence across Docker container restarts requires mounting a volume at the database directory and is optional. The bookings table includes the UNIQUE(room_id, slot_start) constraint.
-- **REQ-6.1 (Docker deployment)**: The project provides a Dockerfile that builds an image containing only a Python 3 runtime and the application source; no third-party Python package is installed. The API runs as a single process started with the standard library HTTP server (http.server.ThreadingHTTPServer). The container exposes a configurable HTTP port via the PORT environment variable with default 8000. The SQLite database path is configurable via the BOOKING_DB_PATH environment variable with default /tmp/booking.db. Mounting a volume for the database directory is optional and only needed to preserve data across container restarts.
-- **REQ-7.1 (JSON error responses)**: All error responses with status 400, 404 or 409 from the JSON API endpoints are JSON objects containing a string field error with a human-readable message. Success responses from JSON API endpoints are JSON. The HTML form endpoint POST /ui/bookings is the only exception: it returns HTML error pages. Input validation is implemented by hand in application code; no third-party validation library is used.
-- **REQ-8.1 (No authentication in this version)**: The API implements no authentication or authorization. All endpoints accept requests without credentials. The deployment documentation states that the API must be deployed only on a trusted internal network and that missing authentication is a documented limitation.
-- **REQ-9.1 (Health endpoint)**: GET /health returns HTTP 200 with Content-Type application/json and body {"status":"ok"} without requiring authentication. The endpoint does not modify any data.
-- **REQ-9.2 (Endpoint list in README)**: The README contains a plain list of every HTTP endpoint with method, path, purpose, request body or form fields, query parameters, and the success and error status codes. No OpenAPI or Swagger specification is required or produced.
-- **REQ-10.1 (Server-rendered HTML overview page)**: GET / returns HTTP 200 with Content-Type text/html and a server-rendered HTML page built from the SQLite database on each request. The page lists all rooms (id and name) and all bookings (booking id, room name, slot_start and staff email or staff id), and contains an HTML form to create a booking with inputs for staff, room and slot_start that submits to POST /ui/bookings. The page uses no JavaScript framework and no external client-side dependency.
-- **REQ-10.2 (Create booking from the HTML form)**: POST /ui/bookings accepts application/x-www-form-urlencoded fields staff_id, room_id and slot_start and applies the same validation and conflict rules as POST /bookings. On success it returns HTTP 303 with Location / and the booking is stored. On a validation error it returns HTTP 400, on an unknown staff_id or room_id HTTP 404, and on a slot conflict HTTP 409, each with an HTML page that displays the error message and the booking form again.
+- **REQ-1.1 (API token authentication)**: Every API request except the health check must include the staff member's personal API token in a request header. The API maps the token to exactly one active staff member and role. Missing, invalid or deleted-staff tokens are rejected with HTTP 401 and a JSON error containing a machine-readable code and human-readable message. Tokens must not be accepted after the staff member is deleted.
+- **REQ-1.2 (Role-based authorization)**: Normal staff may create bookings only for themselves and cancel only their own bookings. Room administrators may additionally create rooms, rename rooms, close rooms and delete staff members. Normal staff must receive HTTP 403 when attempting administrator actions or when attempting to cancel another staff member's booking.
+- **REQ-2.1 (Booking time and duration validation)**: A booking consists of a room, a staff member, a date, a start hour, an end hour and an optional title. Start and end must be whole hours. The booking must be on a weekday (Monday through Friday). The start hour must be at least 07:00 and the end hour must be at most 20:00. The duration must be between 1 and 4 hours inclusive. The booking start datetime must be strictly after the current time, so an hour that has already started cannot be booked. The booking start date must be no more than 30 calendar days after the current date. Recurring bookings are not supported and must be rejected. The optional booking title is validated according to REQ-2.4. Invalid requests return HTTP 400 with a JSON error code and message. The same validation rules apply to bookings submitted through the HTML page (REQ-4.5).
+- **REQ-2.2 (Atomic conflict prevention and next-free-hour response)**: When a booking is created, the system must atomically check for any overlapping booking in the same room. The first committed request wins. If the requested room is already booked for any part of the requested interval, the second request must be rejected with HTTP 409, a JSON error code ROOM_ALREADY_BOOKED, a human-readable message stating 'room already booked', and a next_free_hour field. The next_free_hour must be the earliest whole hour on the same weekday within 07:00-20:00 that starts after the requested start hour and is not booked for that room; if no such hour exists, next_free_hour is null and the message states that no free hour remains. No partial booking may be persisted. The same conflict rules and next-free-hour information apply to bookings submitted through the HTML page (REQ-4.5).
+- **REQ-2.3 (Booking cancellation)**: A staff member can cancel a booking by its identifier only if the booking belongs to that staff member. A successful cancellation deletes the booking and immediately frees the reserved hours for new bookings. Cancelling a non-existent booking returns HTTP 404. Cancelling another staff member's booking returns HTTP 403. Cancellation is available both through the JSON API and through the HTML page (REQ-4.5).
+- **REQ-2.4 (Booking title)**: A booking may include an optional short title. The title is a string of at most 60 characters. A title longer than 60 characters is rejected with HTTP 400 and a JSON error code and message, and no booking is stored. The title is persisted with the booking, returned in every API response that returns booking data (including create-booking and list-own-bookings responses), and displayed in the HTML room schedule next to the booking's time. An omitted or empty title is allowed and is returned as an empty string or null consistently.
+- **REQ-3.1 (Room administration)**: Room administrators can create a room with a unique name, rename an existing room, and close an existing room. A closed room cannot be used for new bookings. Closing a room does not automatically cancel existing future bookings. Creating a room with a duplicate name returns HTTP 409. Renaming to a duplicate name returns HTTP 409.
+- **REQ-3.2 (Staff deletion and future-booking removal)**: An administrator can delete a staff member by identifier. In one transaction, the system must delete the staff record and all future bookings belonging to that staff member (bookings whose start datetime is after the current time). Past bookings must remain for the one-year retention period, with the staff reference anonymized so the deleted staff member is no longer identifiable from them. After deletion, the staff member's API token must be invalid.
+- **REQ-4.1 (Persistent storage)**: Rooms, staff members and bookings, including the optional booking title, must be stored in a persistent SQLite database file accessed through the Python sqlite3 module. Confirmed bookings must survive restart of the API container and the database container when the configured persistent volume is retained. The system must not rely on in-memory storage for any booking, room or staff record.
+- **REQ-4.2 (Docker deployment)**: The system must be deployable with Docker. A Dockerfile must build the web API from a plain Python 3 base image without any package installation step, and a Docker Compose configuration must start the API and mount the persistent SQLite volume. Configuration must be supplied through environment variables. The API must expose a health-check endpoint that returns HTTP 200 when the API and database connection are ready. The application serves plain HTTP inside its container; HTTPS is terminated by the company reverse proxy in front of it, so no TLS certificate or TLS listener is configured in the application or the container.
+- **REQ-4.3 (Automatic one-year booking retention deletion)**: A scheduled job must run at least once per day and delete bookings whose end datetime is older than one year from the current time. The job must be idempotent, must not delete future bookings, and must log the number of deleted bookings. The job must be scheduled using standard-library facilities (for example sched or threading) or an OS cron entry, without third-party dependencies.
+- **REQ-4.4 (Web API contract and error format)**: The system must expose a JSON REST web API with at least these operations: create booking, cancel booking, list the authenticated staff member's bookings, create room, rename room, close room, and delete staff member. Booking responses must include the booking title when one was supplied. All error responses must be JSON objects containing a machine-readable code and a human-readable message. Conflict responses must additionally contain next_free_hour as specified in REQ-2.2. The API must be served by the Python standard-library HTTP server (http.server) in the same process that serves the HTML page.
+- **REQ-4.5 (HTML booking page)**: The application must serve a small server-rendered HTML page at GET / in addition to the JSON API. The page lets a staff member authenticate by pasting their personal API token into a form field; the token is kept in an HttpOnly session cookie for subsequent page requests and is never rendered into the HTML. The page lists the open rooms and, for a chosen room and weekday, the free whole hours between 07:00 and 20:00. The booking form includes an optional title field of at most 60 characters. The room schedule lists existing bookings for the chosen room and weekday with each booking's title next to its time. Submitting the form creates a booking through the same validation and conflict rules as the JSON API (REQ-2.1, REQ-2.2, REQ-2.4). On success the page shows the confirmed booking; on a conflict it shows the 'room already booked' message together with the next free hour; on validation errors it shows the error message and creates nothing. The page also lists the authenticated staff member's own bookings with a cancel action. The page must be plain HTML generated by the standard library with no external assets, no CDN references and no third-party JavaScript.
+- **REQ-4.6 (Standard-library-only implementation)**: The web API, the HTML page and the retention job must be implemented using only the Python 3 standard library: http.server (or socketserver) for HTTP, sqlite3 for persistence, plus standard modules such as json, sched, threading and logging. No third-party package may be imported at runtime or required at build time, and there is no pip install step. The application must start with a single documented command (for example python3 -m app) in an offline sandbox that has only CPython installed.
 
 ### Non-functional requirements
 
-- **NFR-1** [Performance]: Under the stated small-office load (up to 20 rooms, 200 staff and about 100 bookings per day), each API request completes in under 500 ms on a laptop. No load testing is required.
-- **NFR-2** [Performance]: The system supports at least 20 rooms, 200 staff and 100 bookings per day in a single process.
-- **NFR-3** [Security]: No authentication or authorization is implemented; deployment documentation must state that the API is intended only for a trusted internal network.
-- **NFR-4** [Privacy/GDPR]: Only the staff email address is stored as personal data; DELETE /staff/{id} removes the email when the staff member has no future bookings.
-- **NFR-5** [Availability]: The system runs as a single process; no high-availability, clustering or load-balancing capability is required.
-- **NFR-6** [Availability]: The SQLite database file path is taken from BOOKING_DB_PATH (default /tmp/booking.db); data must survive across requests and API process restarts while the file exists. Mounting a Docker volume to survive container restarts is optional.
-- **NFR-7** [Usability]: All error responses from JSON API endpoints are JSON objects with a human-readable error message; POST /ui/bookings returns HTML error pages instead.
-- **NFR-8** [Privacy/GDPR]: No automatic retention or purge period is required; past bookings are retained unless a staff deletion anonymizes their staff_id.
-- **NFR-9** [Usability]: The implementation uses only the Python standard library (http.server.ThreadingHTTPServer, sqlite3, json); no third-party package such as FastAPI, Uvicorn, Pydantic or Flask is installed or imported.
+- **NFR-1** [Performance]: Under a load profile of 200 staff, 20 rooms and up to 500 bookings per day, the 95th percentile response time for a booking request must be below 1000 ms.
+- **NFR-2** [Security]: API tokens must be stored hashed at rest and must never appear in application logs or in rendered HTML; every request except the health check must present a valid token that maps to exactly one active staff member and role. TLS is out of scope for the application: it serves plain HTTP inside its container and HTTPS is terminated by the company reverse proxy in front of it.
+- **NFR-3** [Privacy/GDPR]: When an administrator deletes a staff member, the staff record and all future bookings must be removed in a single transaction, and past bookings must be anonymized so the deleted staff member is not identifiable; retained bookings must be deleted no later than one year after their end datetime.
+- **NFR-4** [Availability]: Committed bookings must have zero data loss across API or database container restarts when the persistent volume is retained; the recovery point objective for committed transactions is 0.
+- **NFR-5** [Usability]: Every API error response must include a machine-readable code and a human-readable message; a room-conflict response must name the next free hour or explicitly state that no free hour remains.
+- **NFR-6** [Usability]: The HTML booking page must be usable without JavaScript and without external assets: it renders as server-side HTML, every action is reachable by a plain form submit, and the page must render within 1000 ms on the sandbox host.
+- **NFR-7** [Portability]: The application must run on a plain CPython 3 installation with only the standard library available: zero third-party runtime dependencies, no pip install step, and successful startup in an offline sandbox.
+- **NFR-8** [Usability]: Booking titles must be at most 60 characters; longer titles must be rejected with a clear error and must never be silently truncated, and a stored title must be displayed unchanged in the HTML room schedule next to the booking time.
 
 ---
 
@@ -59,43 +50,40 @@
 
 | ID | Title | Decision | Rationale |
 | :--- | :--- | :--- | :--- |
-| AD-1 | Single-process monolith inside one system boundary | All functionality (JSON API, server-rendered HTML page, health endpoint, validation and persistence) is implemented in one Python process started with http.server.ThreadingHTTPServer and deployed as one container. No external service, message broker or separate web tier is introduced. | NFR-2 and NFR-5 cap the load at 20 rooms, 200 staff and ~100 bookings per day and explicitly state that a single process suffices and no high availability is required. NFR-9 forbids third-party packages, so a framework-based multi-tier split is not even buildable within the constraint set. A single process keeps every request well under the 500 ms target of NFR-1. |
-| AD-2 | SQLite is an embedded component INSIDE the boundary; there are no external services or AI providers | The database is a SQLite file accessed in-process through the sqlite3 standard-library module, drawn inside the system boundary in the use case and component diagrams. No external AI/LLM, payment or third-party API sits outside the boundary, because the requirements define none. | REQ-5.1 and NFR-6 make the database a file whose path comes from BOOKING_DB_PATH, so it is a local resource of the same process, not a remote service; putting it outside the boundary would falsely imply a network hop and a trust boundary that does not exist. Because no personal data leaves the process (NFR-4: only the staff email is stored), there is no data-protection reason to introduce an external processor. The only genuine trust boundary is the internal network itself, which is why the client actor is drawn outside the boundary (NFR-3). |
-| AD-3 | Double-booking prevented by a database UNIQUE constraint, not by an application check | The bookings table carries UNIQUE(room_id, slot_start). The service attempts the INSERT and translates the resulting IntegrityError into HTTP 409; it does not perform a read-then-write availability check as the authoritative rule. Cancellation deletes the booking row, which frees the slot for rebooking under the same constraint. | REQ-3.2 requires the rule to hold for concurrent requests, and Q2 states the first request wins. A check-then-insert in application code has a race window between the SELECT and the INSERT; the constraint closes it atomically inside SQLite. This also keeps the rule in one place, so the JSON endpoint and the HTML form endpoint (REQ-10.2) share identical conflict behaviour. Because REQ-4.1 deletes the row on cancellation, the UNIQUE constraint naturally allows the same room and slot to be booked again. |
-| AD-4 | No authentication; the network perimeter is the security boundary | No authentication or authorization component is modelled. Every endpoint accepts unauthenticated callers, and the README documents the API as suitable only for a trusted internal network. | REQ-8.1 and NFR-3 explicitly exclude authentication in this version and require the limitation to be documented. Modelling a login use case or an auth component would invent a feature the requirements reject. The consequence is recorded as a deployment constraint rather than silently dropped: the deployment diagram shows clients reaching the container over plain HTTP inside the trusted network only. |
-| AD-5 | Server-rendered HTML UI in the same process, sharing the booking service | GET / renders HTML from the database on each request and POST /ui/bookings submits a urlencoded form; both delegate to the same BookingService and SlotValidator used by the JSON API. On success POST /ui/bookings returns HTTP 303 with Location /; on error it renders an HTML page. No JavaScript framework or client-side dependency is used. | REQ-10.1 and REQ-10.2 require a framework-free page and identical validation and conflict rules for the form path. Sharing the service guarantees that the 400/404/409 semantics cannot drift between the JSON and HTML entry points, and rendering on the server keeps the deliverable inside the standard-library-only constraint of NFR-9. The 303 redirect is the required form-success behaviour and is modelled explicitly in the activity diagram. |
-| AD-6 | Booking lifecycle is request-level; no persisted status column | The class diagram carries a request-level enumeration BookingStatus with the values Requested, Stored and Deleted, and the state machine uses exactly those three names. No status column is written to the bookings table: the enumeration describes the observable request-level life of a booking, not stored data. Cancellation deletes the row, so GET /bookings/{id} returns 404 and the slot becomes bookable again. | REQ-4.1 deletes the booking row on cancellation, so a persisted Cancelled state could never be observed through the API. Keeping a stored status enumeration would therefore describe data that does not exist and would contradict the deletion semantics. Naming the three request-level states in the class model keeps Rule 4 (state names match the status enumeration word for word) satisfiable without inventing a column, and the states match the actual observable behaviour: a request is validated, a row is stored, and a cancellation deletes it. |
-| AD-7 | Two-hour minimum cancellation notice enforced inside BookingService.cancelBooking | BookingService.cancelBooking loads the booking, compares its slot_start with now + 2 hours, and raises ConflictError (mapped to HTTP 409) without deleting the row when the notice is shorter than two hours; otherwise it deletes the row and the handler returns HTTP 204. The comparison is slot_start >= now + 2 hours, so exactly two hours of notice succeeds. No status column is written on either branch. | REQ-4.1 requires a booking starting exactly 2 hours ahead to be cancellable (204) and one starting 1 hour 59 minutes ahead to be rejected (409) with the booking kept, which fixes the comparison operator and its boundary. Keeping the row on rejection preserves the UNIQUE(room_id, slot_start) reservation, so a rejected cancellation cannot free the slot for someone else. Enforcing the rule in the service rather than in the HTTP handler keeps the JSON API and the HTML form path identical (AD-5) and makes the rule testable without HTTP; the guard is a pure time comparison, so it adds no measurable latency against the 500 ms target of NFR-1. |
+| AD-1 | Single-process standard-library monolith | The whole system (JSON API, HTML page, retention job) runs as one Python process built only on http.server, sqlite3, json, sched, threading and logging, started with a single command such as python3 -m app. The behaviour is organised into BookingHttpHandler, TokenAuthenticator, SessionStore, BookingService, RoomService, StaffService, SqliteRepository and RetentionJob. | REQ-4.6 and NFR-7 forbid any third-party package and require startup in an offline sandbox with only CPython installed; REQ-4.4 additionally requires the API and the HTML page to be served by the same http.server process. A single process also keeps the 500 bookings/day, 200 staff, 20 rooms load profile (NFR-1) far below any scaling limit, so no service split is justified. |
+| AD-2 | SQLite on a Docker volume as the only persistence, with BEGIN IMMEDIATE for conflict checks | All rooms, staff and bookings (including the optional booking title) live in one SQLite file on a mounted Docker volume; the overlap check and the insert of a booking are executed inside a single BEGIN IMMEDIATE transaction so the first committed request wins. Staff creation inserts the staff row with only the hashed token in the same transaction, and staff deletion runs in one transaction that removes the staff record, removes all future bookings and anonymizes past bookings. | REQ-4.1 and NFR-4 demand zero data loss for committed bookings across container restarts, which a volume-backed SQLite file satisfies without an external database server. REQ-2.2 requires an atomic overlap check with no partial booking persisted; SQLite's write lock acquired at transaction start serialises concurrent booking attempts and yields exactly one 201 and one 409. REQ-3.2 and NFR-3 require the staff record, the future bookings and the anonymization of past bookings to happen atomically, which the same transaction boundary provides. |
+| AD-3 | TokenAuthenticator in front of every business call, tokens stored hashed | Every request except the health check passes through a TokenAuthenticator that hashes the presented token, maps it to exactly one active staff member and role, and rejects missing, invalid or deleted-staff tokens with 401 before any business logic runs; role checks for administrator actions return 403. When an administrator creates a staff member, StaffService issues a personal token, returns the plaintext value exactly once in the 201 response and persists only its hash. | REQ-1.1, REQ-1.2 and NFR-2 require token authentication, role-based authorisation and hashed token storage with tokens never appearing in logs or rendered HTML. Placing the check ahead of booking validation makes the business argument visible in the sequence diagram (authorisation before any state change) and guarantees that a deleted staff member's token stops working immediately, as required by REQ-3.2. Issuing the token at creation time is what makes the Staff 'Active' state reachable while keeping the hash-only storage rule intact. |
+| AD-4 | No AI or third-party service inside the system boundary; only the reverse proxy is external | The system boundary contains no LLM, no external AI service and no third-party SaaS. The only external actors are the company reverse proxy (TLS termination and health probing) and the scheduler/clock that triggers the retention job; both sit outside the boundary. | The approved requirements contain no AI or machine-learning feature, and REQ-4.6/NFR-7 forbid third-party runtime dependencies, so pulling any external service inside the boundary would add a network dependency and a privacy surface that nothing in the requirements justifies. TLS is explicitly out of scope for the application (REQ-4.2, NFR-2), so HTTPS termination is delegated to the reverse proxy outside the boundary, keeping the container on plain HTTP and free of certificates. |
+| AD-5 | In-process RetentionJob thread for the one-year retention job | The RetentionJob runs as a background thread inside the API process, scheduled with sched/threading and firing at least once per day, deleting bookings whose end datetime is older than one year and logging the deleted count. | REQ-4.3 permits standard-library scheduling or an OS cron entry, but NFR-7 and REQ-4.6 forbid extra dependencies and the deployment must start with docker compose up without manual steps (REQ-4.2). An in-process thread keeps the deployment to a single container plus a volume, and idempotency is guaranteed because the delete predicate is purely time-based. |
+| AD-6 | Behaviour classes separated from persistent data classes | The class model separates persistent data classes (Staff, Room, Booking) from behaviour classes: BookingHttpHandler for HTTP and HTML, TokenAuthenticator for token-to-staff mapping, SessionStore for HTML sessions, BookingService for booking rules and conflicts, RoomService for room administration, StaffService for staff creation (with one-time token issuance) and staff deletion, SqliteRepository for persistence, and RetentionJob for the one-year purge. | Keeping transport, authorisation, validation and persistence out of the data classes makes each requirement traceable to one behaviour class and keeps the class view aligned with the component and sequence views. It also prevents the data classes from acquiring hidden dependencies on http.server or sqlite3, which would blur the boundary required by REQ-4.6 and NFR-7. |
+| AD-7 | HttpOnly session cookie for the HTML page, backed by an in-process SessionStore | The HTML page never carries the API token in a URL or in rendered markup. The staff member pastes the token once into a form, the server validates it, creates a session in the in-process SessionStore and returns a Set-Cookie header marked HttpOnly and SameSite=Strict. Every later page request resolves the cookie to a staff identity; the JSON API keeps using the token header and stays stateless. The SessionStore holds sessions only in process memory and has no dependency on SqliteRepository. | REQ-4.5 requires the token to be kept in an HttpOnly session cookie and never rendered into the HTML, and NFR-2 forbids tokens in rendered HTML or logs. A separate in-memory SessionStore keeps the cookie concern out of TokenAuthenticator and BookingService, so the JSON API path remains stateless and unaffected by the browser flow, while the page flow reuses exactly the same validation and conflict rules (REQ-2.1, REQ-2.2). Persisting sessions is unnecessary because a lost session only forces the user to paste the token again. |
+| AD-8 | Physical deletion instead of soft-delete status flags | Cancelling a booking deletes its row, the retention job deletes expired rows, and deleting a staff member deletes the staff record and all future bookings while anonymizing past bookings. Consequently the class model carries no BookingStatus or StaffStatus enumeration; only RoomStatus (Open/Closed) remains, because closing a room must not remove it or its existing future bookings. | REQ-2.3 states that a cancellation deletes the booking and frees the hours, REQ-4.3 deletes bookings older than one year, and REQ-3.2 deletes the staff record. Modelling Cancelled, Expired or Deleted as persisted status values would contradict those requirements and would leave personal data behind, breaching NFR-3. Keeping only RoomStatus keeps the State Machine Diagram and the class diagram word-for-word consistent. |
+| AD-9 | Optional persisted booking title, validated and shown in API and HTML schedule | A booking carries an optional title of at most 60 characters. BookingService.validateRules validates the title length together with the other booking rules and rejects longer titles with HTTP 400 before any row is written; the title is stored in the Booking row, returned by create-booking and list-own-bookings responses, and rendered in the HTML room schedule next to the booking time and in the booking form. An omitted title is stored and returned consistently as an empty string or null. | REQ-2.4, UR-11 and NFR-8 require the title to be persisted, returned with booking data, displayed in the HTML schedule, and never silently truncated. Keeping validation in BookingService means the JSON API and the HTML form share exactly the same rule, and keeping the title on the Booking row means it survives container restarts with the rest of the booking (REQ-4.1). The title is not a staff identifier, so retaining it with an anonymized past booking does not undermine the staff anonymization required by REQ-3.2 and NFR-3. |
 
 ### Consistency audit
 
-- Consistent: False
-- Checks performed: 13
-  - Rule 1 (Guards): compared the booking-creation guards across Activity (full hour; future AND <= 30 days), Sequence (isFullHour; isFuture and isWithin30Days) and State Machine (validation passed AND slot free AND row inserted) - all agree.
-  - Rule 1 (Guards): compared the cancellation guard across Activity (slot_start >= now + 2 hours), Sequence (slot_start >= now + 2 hours) and State Machine ([slot_start >= now + 2 hours] for Stored -> Deleted, [slot_start < now + 2 hours] for the rejected self-transition) - all agree with REQ-4.1, including the exactly-two-hours boundary.
-  - Rule 1 (Guards): compared the staff-deletion guard across Activity (any booking with slot_start > now), Sequence (hasFutureBookings) and REQ-1.2 - all agree.
-  - Rule 2 (Participants): every Sequence lifeline (JsonApiHandler, BookingService, StaffService, SlotValidator, BookingRepository, SqliteAdapter) exists as a class in the Class Diagram and as a component in the Component Diagram; the Staff actor is external.
-  - Rule 2 (Participants): every Component Diagram component is deployed inside the single booking_api.py artifact on the Python 3 stdlib runtime in the Deployment Diagram, and booking.db is deployed as an artifact on the Docker host volume.
-  - Rule 3 (Boundary and data protection): the only personal data is the staff email; it is written to and read from the SQLite file inside the container and never crosses the system boundary to an external service, satisfying NFR-4 and NFR-8. No authentication boundary is claimed, consistent with NFR-3 and AD-4.
-  - Rule 3 (Boundary and data protection): the deployment data path labels show only HTTP payloads (staff_id, room_id, slot_start) and file I/O for SQLite pages; no PII leaves the trusted network.
-  - Rule 4 (State/Enum): the State Machine states Requested, Stored and Deleted match the Class Diagram enumeration BookingStatus word for word, and the %% entities: Booking declaration is accurate.
-  - Rule 5 (Actors): Staff Member and Operator both appear as Activity lanes; Staff appears as a Sequence actor; every Use Case actor is therefore represented.
-  - Checked that the new cancellation path appears in the Use Case (UC9 includes UC17), Activity, Sequence and State Machine diagrams and in AD-7, so the change did not leave any view behind.
-  - Checked unhappy paths for every decision point: 400/404/409 on booking creation, 404/409 on cancellation, 404/409 on staff deletion, and the HTML form 303 success path.
-  - Checked that the duplicate staff-deletion responsibility was removed: only StaffService.deleteStaff exists, and the Sequence Diagram calls it.
+- Consistent: True
+- Checks performed: 14
+  - Rule 1 (Guards): compared booking guards across Activity D2, State Machine create transition and Sequence Flow 1/Flow 4, including weekday, 07:00-20:00, 1-4 hours, future start, <=30 days, no recurrence and title <=60 characters.
+  - Rule 1 (Guards): compared conflict guards across Activity D5/D6, State Machine Confirmed transition and Sequence Flow 1/Flow 4, including ROOM_ALREADY_BOOKED with next_free_hour and the null-next-free-hour case.
+  - Rule 1 (Guards): compared cancellation, room administration, staff creation/deletion, health check and retention guards across Activity, State Machine and Sequence views.
+  - Rule 2 (Participants): verified every Sequence lifeline maps to a class or component: Staff, Room Administrator, BookingHttpHandler, TokenAuthenticator, SessionStore, BookingService, RoomService, StaffService, Staff, SqliteRepository, SQLite Database, RetentionJob and Scheduler/Clock.
+  - Rule 2 (Participants): verified every component in the component diagram is placed in the deployment view, with the SQLite database file on the Docker volume and the application in the api container.
+  - Rule 3 (Boundary and data protection): checked that tokens are hashed at rest, never rendered into HTML and never logged; the HTML page uses an HttpOnly session cookie; staff deletion removes future bookings and anonymizes past bookings; booking titles are not staff identifiers and are retained only with the booking row.
+  - Rule 3 (Boundary and data protection): checked the deployment data path: plain HTTP inside the container, HTTPS terminated by the reverse proxy, SQLite file I/O on the persistent volume, no external service or third-party dependency.
+  - Rule 4 (State/Enum): verified RoomStatus {Open, Closed} matches the State Machine Room states word for word; Booking and Staff have no status enumeration because their rows are physically deleted; the State Machine entities declaration lists Booking, Room and Staff.
+  - Rule 5 (Actors): verified Staff Member, Room Administrator, Company Reverse Proxy and Scheduler/Clock each appear in an Activity lane and/or Sequence lifeline, and that every Use Case actor has a corresponding Activity lane or Sequence lifeline.
+  - CR-1 propagation: verified the optional booking title appears in the Use Case Diagram, Activity Diagram, Class Diagram, Sequence Diagram, Deployment data label and AD-9, and that the State Machine notes the title is persisted with the confirmed booking row.
+  - Checked the HTML flow for token form, HttpOnly session cookie, open-room listing, free-hour listing, booking form with optional title, schedule titles, conflict message, validation error, cancel action and absence of token in rendered HTML.
+  - Checked the administrator flow for role enforcement, target existence, duplicate room name, single-transaction staff deletion, staff creation with one-time token return, and room rename/close paths.
+  - Checked the retention flow in both Activity and Sequence views for daily tick, one-year cutoff, idempotent delete and logged deleted count.
   - Deterministic structural checks re-run after the class diagram was aligned to the code.
 
-Issues:
-- Class Diagram has no <<enumeration>> for the primary status.
-- State 'Deleted' from the State Machine Diagram does not appear in the Class Diagram status enumeration (Rule 4).
-- State 'Requested' from the State Machine Diagram does not appear in the Class Diagram status enumeration (Rule 4).
-- State 'Stored' from the State Machine Diagram does not appear in the Class Diagram status enumeration (Rule 4).
-
 Suggestions:
-- The Activity Diagram now covers booking creation, cancellation, staff deletion and browsing; staff creation/retrieval, room creation and booking retrieval are still only represented as use cases, which is an accepted scope simplification rather than a contradiction.
-- Consider adding a short note on the State Machine that the Stored -> Stored self-transition for a reached slot_start is a documentation aid, since the row is retained and no status changes.
-- The Deployment Diagram shows BOOKING_DB_PATH defaulting to /tmp/booking.db while the optional volume is mounted at /data; the README should state that operators must set BOOKING_DB_PATH to the mounted path to get persistence across container restarts.
-- If a second caller of cancellation is ever added, extract the two-hour comparison into a named predicate so the boundary rule stays in one place.
+- The implementation should choose one representation for an omitted title (empty string or null) and use it consistently in API responses and HTML rendering, as allowed by REQ-2.4.
+- The deployment view intentionally shows one api container with an embedded SQLite file on a volume rather than a separate database container; this matches the standard-library-only and Docker requirements and avoids an unnecessary network dependency.
+- The SessionStore is intentionally in-memory; a lost session only requires the staff member to paste the API token again and does not affect booking persistence.
+- The booking title is not indexed or searched; the requirements only require persistence, API return and HTML schedule display, so no additional query path is modelled.
 
 ---
 
@@ -105,470 +93,883 @@ Suggestions:
 
 ```mermaid
 flowchart LR
-    Staff(["Staff Member"])
-    Operator(["Operator"])
-
-    subgraph SystemBoundary["Room Booking System"]
-        UC1(["Create Staff Record"])
-        UC2(["Delete Staff Record"])
-        UC3(["View Staff Record"])
-        UC4(["Create Room"])
-        UC5(["List Rooms"])
-        UC6(["Create Booking"])
-        UC7(["List Bookings"])
-        UC8(["View Booking"])
-        UC9(["Cancel Booking"])
-        UC10(["View Overview Page"])
-        UC11(["Submit Booking Form"])
-        UC12(["Check Service Health"])
-        UC13(["Validate Slot Window"])
-        UC14(["Enforce Unique Room Slot"])
-        UC15(["Check Future Bookings"])
-        UC16(["Filter Bookings"])
-        UC17(["Enforce Two-Hour Cancellation Notice"])
-    end
-
-    Staff --> UC1
-    Staff --> UC2
-    Staff --> UC3
-    Staff --> UC4
-    Staff --> UC5
-    Staff --> UC6
-    Staff --> UC7
-    Staff --> UC8
-    Staff --> UC9
-    Staff --> UC10
-    Staff --> UC11
-    Operator --> UC12
-
-    UC6 -.->|"<<include>>"| UC13
-    UC6 -.->|"<<include>>"| UC14
-    UC11 -.->|"<<include>>"| UC6
-    UC2 -.->|"<<include>>"| UC15
-    UC9 -.->|"<<include>>"| UC17
-    UC16 -.->|"<<extend>>"| UC7
-    UC10 -.->|"<<include>>"| UC5
-    UC10 -.->|"<<include>>"| UC7
+  Staff(["Staff Member"])
+  Admin(["Room Administrator"])
+  Proxy(["Company Reverse Proxy"])
+  Clock(["Scheduler / Clock"])
+  Admin -.->|"inherits staff permissions"| Staff
+  subgraph SystemBoundary["Room Booking System"]
+    UC1(["Book Room"])
+    UC2(["Cancel Own Booking"])
+    UC3(["List Own Bookings"])
+    UC4(["Use HTML Booking Page"])
+    UC5(["Authenticate with API Token"])
+    UC6(["Enforce Role and Ownership Permission"])
+    UC7(["Create Room"])
+    UC8(["Rename Room"])
+    UC9(["Close Room"])
+    UC10(["Delete Staff Member"])
+    UC11(["Purge Bookings Older Than One Year"])
+    UC12(["Check Health"])
+    UC13(["Suggest Next Free Hour"])
+    UC14(["Validate Booking Rules"])
+    UC15(["Manage Session Cookie"])
+    UC16(["Create Staff Member"])
+    UC17(["Provide Optional Booking Title"])
+  end
+  Staff --> UC1
+  Staff --> UC2
+  Staff --> UC3
+  Staff --> UC4
+  Staff --> UC17
+  Admin --> UC7
+  Admin --> UC8
+  Admin --> UC9
+  Admin --> UC10
+  Admin --> UC16
+  Clock --> UC11
+  Proxy --> UC12
+  Proxy --> UC4
+  UC1 -.->|"<<include>>"| UC5
+  UC1 -.->|"<<include>>"| UC14
+  UC1 -.->|"<<include>>"| UC6
+  UC2 -.->|"<<include>>"| UC5
+  UC2 -.->|"<<include>>"| UC6
+  UC3 -.->|"<<include>>"| UC5
+  UC4 -.->|"<<include>>"| UC5
+  UC4 -.->|"<<include>>"| UC14
+  UC4 -.->|"<<include>>"| UC15
+  UC7 -.->|"<<include>>"| UC6
+  UC8 -.->|"<<include>>"| UC6
+  UC9 -.->|"<<include>>"| UC6
+  UC10 -.->|"<<include>>"| UC6
+  UC16 -.->|"<<include>>"| UC6
+  UC13 -.->|"<<extend>>"| UC1
+  UC13 -.->|"<<extend>>"| UC4
+  UC17 -.->|"<<extend>>"| UC1
+  UC17 -.->|"<<extend>>"| UC4
 ```
 
 ### 3.2 Activity Diagram
 
 ```mermaid
 flowchart TD
-    subgraph StaffLane["Staff (User)"]
-        S1(["Start: create booking"])
-        S2["POST /bookings (JSON)"]
-        S2H["POST /ui/bookings (HTML form)"]
-        S3["Read error message (JSON or HTML)"]
-        S4(["End: 201 Created"])
-        S5(["End: request rejected"])
-        S6(["End: 303 redirect to GET /"])
-        S7(["Start: cancel booking"])
-        S8["DELETE /bookings/{id}"]
-        S9(["End: 204 cancelled"])
-        S10(["End: 409 booking kept"])
-        S11(["Start: delete staff"])
-        S12["DELETE /staff/{id}"]
-        S13(["End: 204 deleted"])
-        S14(["End: 409 staff kept"])
-        S15(["Start: browse"])
-        S16["GET / , GET /rooms or GET /bookings"]
-        S17(["End: 200 HTML or JSON"])
-    end
-
-    subgraph OperatorLane["Operator"]
-        O1(["Start"])
-        O2["GET /health"]
-        O3(["End: 200 {status: ok}"])
-    end
-
-    subgraph ApiLane["System / API"]
-        A1["Receive booking request"]
-        A2{"slot_start on a full hour?"}
-        A3{"slot_start in future AND <= 30 days ahead?"}
-        A4["Look up staff and room"]
-        A5{"staff and room exist?"}
-        A6["Insert booking row"]
-        A7{"UNIQUE(room_id, slot_start) violated?"}
-        A14{"HTML form request?"}
-        A8["Return 201 Created (JSON)"]
-        A13["Return 303 with Location /"]
-        A9["Return 400 with error message (JSON or HTML page)"]
-        A10["Return 404 with error message (JSON or HTML page)"]
-        A11["Return 409 with error message (JSON or HTML page)"]
-        A16["HealthHandler returns 200 {status: ok}"]
-        A20["Receive cancellation request"]
-        A21{"booking exists?"}
-        A22{"slot_start >= now + 2 hours?"}
-        A23["Delete booking row"]
-        A24["Return 204 No Content"]
-        A25["Return 404 with error message"]
-        A26["Return 409 ConflictError, booking kept"]
-        A30["Receive staff deletion request"]
-        A31{"staff exists?"}
-        A32{"any booking with slot_start > now?"}
-        A33["Delete staff row and set staff_id NULL on retained past bookings"]
-        A34["Return 204 No Content"]
-        A35["Return 404 with error message"]
-        A36["Return 409 with error message"]
-        A40["Render page or list rows"]
-        A41["Return 200 HTML or JSON"]
-    end
-
-    subgraph DbLane["Database (SQLite)"]
-        D1[("SELECT staff, room")]
-        D2[("INSERT INTO bookings")]
-        D3[("SELECT booking by id")]
-        D4[("DELETE FROM bookings")]
-        D5[("SELECT future bookings of staff")]
-        D6[("DELETE FROM staff; UPDATE bookings SET staff_id = NULL")]
-        D7[("SELECT rooms and bookings")]
-    end
-
-    S1 --> S2
-    S1 --> S2H
-    S2 --> A1
-    S2H --> A1
-    A1 --> A2
-    A2 -->|no| A9
-    A2 -->|yes| A3
-    A3 -->|no| A9
-    A3 -->|yes| A4
-    A4 --> D1
-    D1 --> A5
-    A5 -->|no| A10
-    A5 -->|yes| A6
-    A6 --> D2
-    D2 --> A7
-    A7 -->|yes| A11
-    A7 -->|no| A14
-    A14 -->|yes| A13
-    A14 -->|no| A8
-    A8 --> S4
-    A13 --> S6
-    A9 --> S3
-    A10 --> S3
-    A11 --> S3
-    S3 --> S5
-    S7 --> S8
-    S8 --> A20
-    A20 --> D3
-    D3 --> A21
-    A21 -->|no| A25
-    A21 -->|yes| A22
-    A22 -->|no| A26
-    A22 -->|yes| A23
-    A23 --> D4
-    D4 --> A24
-    A24 --> S9
-    A25 --> S10
-    A26 --> S10
-    S11 --> S12
-    S12 --> A30
-    A30 --> A31
-    A31 -->|no| A35
-    A31 -->|yes| D5
-    D5 --> A32
-    A32 -->|yes| A36
-    A32 -->|no| A33
-    A33 --> D6
-    D6 --> A34
-    A34 --> S13
-    A35 --> S14
-    A36 --> S14
-    S15 --> S16
-    S16 --> A40
-    A40 --> D7
-    D7 --> A41
-    A41 --> S17
-    O1 --> O2
-    O2 --> A16
-    A16 --> O3
+  subgraph ProxyLane["Company Reverse Proxy"]
+    X0(["Receive HTTPS, terminate TLS, forward plain HTTP"])
+    X1{"Path = /health?"}
+    X3{"Path = /session?"}
+    X2(["Health status returned to proxy"])
+  end
+  subgraph StaffLane["Staff Member"]
+    S0(["Start: staff wants a room"])
+    S1["Enter room, weekday, start hour, end hour, optional title (<=60 chars)"]
+    S2["Show error message, nothing stored"]
+    S3["Show confirmed booking with title (JSON or HTML page)"]
+    S4(["End"])
+    S5["Show 'room already booked' with next free hour"]
+    C0(["Start: staff cancels a booking"])
+    C1["Pick own booking and submit cancel"]
+    C2["Show booking removed, hours freed"]
+    L0(["Start: staff lists own bookings"])
+    L1["Request own bookings"]
+    L2["Show own bookings with titles"]
+    H0(["Start: staff opens HTML page"])
+    H1["Paste personal API token into form"]
+    H2["Browse open rooms, free hours and schedule with titles"]
+    H3["Submit booking form with optional title or cancel form"]
+  end
+  subgraph SystemLane["System / API"]
+    P1["Authenticate API token"]
+    D1{"Token valid?"}
+    E1["Return 401 JSON error"]
+    RT["Route request by endpoint"]
+    P2["Validate booking rules including title length"]
+    D2{"Rules valid?"}
+    E2["Return 400 JSON error"]
+    P3["Load room"]
+    D3{"Room exists?"}
+    E7["Return 404 ROOM_NOT_FOUND"]
+    D4{"Room open?"}
+    E3["Return 409 ROOM_CLOSED"]
+    P4["BEGIN IMMEDIATE, check overlap"]
+    D5{"Overlap found?"}
+    P5["Compute next free hour"]
+    D6{"Free hour found?"}
+    E4["Return 409 ROOM_ALREADY_BOOKED with next_free_hour"]
+    E4B["Return 409 ROOM_ALREADY_BOOKED, next_free_hour null"]
+    P6["INSERT booking with title, COMMIT"]
+    P7["Return 201 with booking id and title"]
+    P8["Load booking by id"]
+    D7{"Booking exists?"}
+    E8["Return 404 BOOKING_NOT_FOUND"]
+    D8{"Owned by caller?"}
+    E9["Return 403 FORBIDDEN"]
+    P9["DELETE booking, COMMIT"]
+    P10["Return 204 No Content"]
+    P11["SELECT bookings of authenticated staff"]
+    P12["Return 200 with own bookings and titles"]
+    P13["Probe SQLite connection"]
+    D9{"Database reachable?"}
+    P14["Return 200 healthy"]
+    E10["Return 503 DB_UNAVAILABLE"]
+    P15["Render HTML page with title form, schedule titles, no token"]
+    P16["Set HttpOnly session cookie"]
+    P17["Resolve session cookie to staff"]
+    D10{"Session valid?"}
+    E11["Return 401 and token form"]
+    P1H["Authenticate pasted token"]
+    D1H{"Token valid?"}
+    E1H["Return 401 and token form"]
+    P18["List free hours for chosen room and weekday"]
+  end
+  subgraph AdminLane["Room Administrator"]
+    A0(["Start: admin action"])
+    A1["Submit room create/rename/close, staff create or staff delete"]
+    A2["Check administrator role"]
+    D11{"Administrator?"}
+    E5["Return 403 FORBIDDEN"]
+    A3["Load target room or staff if action needs target (rename/close/delete)"]
+    D12{"Target required and missing?"}
+    E12["Return 404 NOT_FOUND"]
+    D13{"Room create or rename and name duplicate?"}
+    E6["Return 409 DUPLICATE_NAME"]
+    A4["Apply change in one transaction (staff create: insert staff with hashed token; staff delete: remove staff and future bookings, anonymize past bookings)"]
+    A5["Commit change"]
+    A6(["End"])
+  end
+  subgraph SchedulerLane["Scheduler / Retention Job"]
+    R0(["Start: daily tick"])
+    R1["Delete bookings ended more than one year ago"]
+    R2["Log number of deleted bookings"]
+    R3(["End"])
+  end
+  S0 --> S1
+  S1 --> X0
+  C0 --> C1
+  C1 --> X0
+  L0 --> L1
+  L1 --> X0
+  A0 --> A1
+  A1 --> X0
+  H0 --> H1
+  H1 --> X0
+  X0 --> X1
+  X1 -->|"yes"| P13
+  X1 -->|"no"| X3
+  X3 -->|"yes"| P1H
+  X3 -->|"no"| P1
+  P1 --> D1
+  D1 -->|"no"| E1
+  E1 --> S2
+  D1 -->|"yes"| RT
+  RT -->|"POST /bookings"| P2
+  RT -->|"DELETE /bookings/{id}"| P8
+  RT -->|"GET /bookings"| P11
+  RT -->|"GET /"| P15
+  RT -->|"admin endpoints"| A2
+  P2 --> D2
+  D2 -->|"no"| E2
+  E2 --> S2
+  D2 -->|"yes"| P3
+  P3 --> D3
+  D3 -->|"no"| E7
+  E7 --> S2
+  D3 -->|"yes"| D4
+  D4 -->|"no"| E3
+  E3 --> S2
+  D4 -->|"yes"| P4
+  P4 --> D5
+  D5 -->|"yes"| P5
+  P5 --> D6
+  D6 -->|"yes"| E4
+  E4 --> S5
+  D6 -->|"no"| E4B
+  E4B --> S5
+  D5 -->|"no"| P6
+  P6 --> P7
+  P7 --> S3
+  S3 --> S4
+  S5 --> S4
+  S2 --> S4
+  P8 --> D7
+  D7 -->|"no"| E8
+  E8 --> S2
+  D7 -->|"yes"| D8
+  D8 -->|"no"| E9
+  E9 --> S2
+  D8 -->|"yes"| P9
+  P9 --> P10
+  P10 --> C2
+  C2 --> S4
+  P11 --> P12
+  P12 --> L2
+  L2 --> S4
+  P1H --> D1H
+  D1H -->|"no"| E1H
+  E1H --> S2
+  D1H -->|"yes"| P16
+  P16 --> P15
+  P15 --> H2
+  H2 --> P18
+  P18 --> H3
+  H3 --> P17
+  P17 --> D10
+  D10 -->|"no"| E11
+  E11 --> S2
+  D10 -->|"yes, booking form"| P2
+  D10 -->|"yes, cancel form"| P8
+  P13 --> D9
+  D9 -->|"yes"| P14
+  P14 --> X2
+  D9 -->|"no"| E10
+  E10 --> X2
+  A2 --> D11
+  D11 -->|"no"| E5
+  E5 --> A6
+  D11 -->|"yes"| A3
+  A3 --> D12
+  D12 -->|"yes"| E12
+  E12 --> A6
+  D12 -->|"no"| D13
+  D13 -->|"yes"| E6
+  E6 --> A6
+  D13 -->|"no"| A4
+  A4 --> A5
+  A5 --> A6
+  R0 --> R1
+  R1 --> R2
+  R2 --> R3
 ```
 
 ### 3.3 Class Diagram
 
 ```mermaid
 classDiagram
-    class Staff {
-        +int id
-        +String email
-        +create()
-        +delete()
-    }
-
-    class Room {
-        +int id
-        +String name
-        +create()
-        +list()
-    }
-
-    class Booking {
-        +int id
-        +datetime slotStart
-        +create()
-        +cancel()
-        +isFuture()
-    }
-
-
-    class StaffService {
-        +createStaff(email)
-        +deleteStaff(staffId)
-        +getStaff(staffId)
-    }
-
-    class RoomService {
-        +createRoom(name)
-        +listRooms()
-    }
-
-    class BookingService {
-        +createBooking(staffId, roomId, slotStart)
-        +cancelBooking(bookingId)
-        +listBookings(roomId, date)
-        +deleteStaff(staffId)
-    }
-
-    class SlotValidator {
-        +isFullHour(slotStart)
-        +isFuture(slotStart)
-        +isWithin30Days(slotStart)
-    }
-
-    class BookingRepository {
-        +findStaff(staffId)
-        +findRoom(roomId)
-        +insertBooking(staffId, roomId, slotStart)
-        +getBooking(bookingId)
-        +deleteBooking(bookingId)
-        +listBookings(roomId, date)
-        +hasFutureBookings(staffId, now)
-        +deleteStaff(staffId)
-        +insertRoom(name)
-        +insertStaff(email)
-        +listRooms()
-    }
-
-    class SqliteAdapter {
-        +query(sql, params)
-        +execute(sql, params)
-    }
-
-
-
-
-  class BookingRequestHandler {
-    +protocol_version
-    +server_version
-    +services
-    +do_GET()
-    +do_POST()
-    +do_DELETE()
+  class Staff {
+    +int id
+    +String name
+    +String email
+    +String tokenHash
+    +authenticate(token) Staff
+    +issueToken() String
+    +delete() void
   }
-    Booking "0..*" --> "0..1" Staff : reserved by
-    Room "1" --> "0..*" Booking : hosts
-    StaffService "1" --> "0..*" Staff : manages
-    RoomService "1" --> "0..*" Room : manages
-    BookingService "1" --> "0..*" Booking : manages
-    BookingService --> SlotValidator : uses
-    BookingService --> BookingRepository : uses
-    StaffService --> BookingRepository : uses
-    RoomService --> BookingRepository : uses
-    BookingRepository --> SqliteAdapter : uses
+  class Room {
+    +int id
+    +String name
+    +RoomStatus status
+    +rename(newName) void
+    +close() void
+  }
+  class Booking {
+    +int id
+    +Integer staffId
+    +date bookingDate
+    +int startHour
+    +int endHour
+    +String title
+    +create() Booking
+    +cancel() void
+    +overlaps(other) bool
+  }
+  class BookingConflict {
+    +String code
+    +String message
+    +Integer nextFreeHour
+  }
+  class BookingHttpHandler {
+    +handleRequest(request) Response
+    +renderHtmlPage(staff, rooms, bookings, freeHours) String
+    +parseJsonBody(request) dict
+    +readSessionCookie(request) String
+    +setSessionCookie(response, sessionId) void
+    +healthCheck() Response
+  }
+  class SessionStore {
+    +createSession(staffId) String
+    +resolveSession(sessionId) Session
+    +destroySession(sessionId) void
+    +buildSetCookieHeader(sessionId) String
+  }
+  class TokenAuthenticator {
+    +authenticate(tokenHeader) Session
+    +hashToken(token) String
+    +requireRole(session, role) void
+  }
+  class BookingService {
+    +createBooking(staff, roomId, date, startHour, endHour, title) Booking
+    +cancelBooking(staff, bookingId) void
+    +listOwnBookings(staff) Booking[]
+    +validateRules(roomId, date, startHour, endHour, title) void
+    +findNextFreeHour(roomId, date, startHour) Integer
+  }
+  class RoomService {
+    +createRoom(name) Room
+    +renameRoom(roomId, newName) Room
+    +closeRoom(roomId) void
+    +listOpenRooms() Room[]
+  }
+  class StaffService {
+    +createStaff(name, email, role) Staff
+    +deleteStaff(staffId) void
+  }
+  class SqliteRepository {
+    +findStaffByTokenHash(hash) Staff
+    +findStaff(staffId) Staff
+    +findRoom(roomId) Room
+    +findRoomByName(name) Room
+    +findBooking(bookingId) Booking
+    +findOverlappingBookings(roomId, date, startHour, endHour) Booking[]
+    +listBookingsForRoom(roomId, date) Booking[]
+    +insertBooking(booking) int
+    +deleteBooking(bookingId) void
+    +listBookingsByStaff(staffId) Booking[]
+    +insertRoom(room) int
+    +updateRoom(room) void
+    +insertStaff(staff) int
+    +deleteStaffAndFutureBookings(staffId) void
+    +anonymizePastBookings(staffId) int
+    +deleteBookingsEndedBefore(cutoff) int
+    +healthCheck() bool
+    +beginImmediate() void
+    +commit() void
+    +rollback() void
+    +listOpenRooms()
+    +listStaff()
+  }
+  class RetentionJob {
+    +runOnce() int
+    +startScheduler() void
+  }
+  class RoomStatus {
+    <<enumeration>>
+    Open
+    Closed
+  }
+  class Handler {
+    +app
+    +do_DELETE
+    +do_GET
+    +do_PATCH
+    +do_POST
+    +log_message()
+  }
+  Staff "0..1" --> "0..*" Booking : owns (nullable after staff deletion)
+  Room "1" --> "0..*" Booking : hosts
+  Room "1" --> "1" RoomStatus : has
+  Booking "0..1" --> "0..1" BookingConflict : reports
+  BookingHttpHandler --> TokenAuthenticator : authenticates via
+  BookingHttpHandler --> SessionStore : keeps HTML sessions
+  BookingHttpHandler --> BookingService : delegates booking calls
+  BookingHttpHandler --> RoomService : delegates room admin calls
+  BookingHttpHandler --> StaffService : delegates staff admin calls
+  TokenAuthenticator --> SqliteRepository : looks up staff
+  SessionStore ..> Staff : resolves
+  BookingService --> SqliteRepository : reads and writes bookings
+  RoomService --> SqliteRepository : reads and writes rooms
+  StaffService --> SqliteRepository : creates staff, deletes staff and future bookings, anonymizes past bookings
+  StaffService ..> Staff : creates and deletes
+  StaffService ..> TokenAuthenticator : hashes issued token
+  RetentionJob --> SqliteRepository : deletes expired bookings
+  BookingService ..> Booking : creates
+  BookingService ..> BookingConflict : returns
+  RoomService ..> Room : manages
 ```
 
 ### 3.4 State Machine Diagram
 
 ```mermaid
 stateDiagram-v2
-    %% entities: Booking
-    [*] --> Requested : POST /bookings or POST /ui/bookings received
-    Requested --> Stored : validation passed AND slot free AND row inserted
-    Requested --> [*] : validation failed or conflict (400/404/409)
-    Stored --> Deleted : DELETE /bookings/{id} [slot_start >= now + 2 hours]
-    Stored --> Stored : DELETE /bookings/{id} [slot_start < now + 2 hours] / ConflictError, 409, booking kept
-    Stored --> Stored : slot_start reached / row retained, no status change
-    Deleted --> [*]
-    note right of Requested
-        Guards: full hour AND future AND <= 30 days AND slot free.
-    end note
-    note right of Stored
-        Row exists; GET /bookings/{id} returns 200.
-        Cancellation needs at least 2 hours notice (REQ-4.1).
-    end note
-    note right of Deleted
-        Row is deleted; GET /bookings/{id} returns 404;
-        UNIQUE(room_id, slot_start) frees the slot for rebooking.
-    end note
+  %% entities: Booking, Room, Staff
+  %% Booking (a booking row exists only while confirmed; cancel and retention delete the row; optional title is persisted with the confirmed row)
+  [*] --> Confirmed : create booking (rules valid, room open, no overlap, title <=60 or omitted)
+  Confirmed --> [*] : cancel by owning staff member (row deleted, hours freed)
+  Confirmed --> [*] : retention job (end datetime older than one year, row deleted)
+  %% Room
+  [*] --> Open : create room (admin, unique name)
+  Open --> Closed : close room (admin)
+  Closed --> Closed : remains closed (record and existing future bookings retained)
+  %% Staff
+  [*] --> Active : create staff member (admin, personal token issued and stored hashed)
+  Active --> [*] : delete staff (record and future bookings removed, past bookings anonymized)
 ```
 
 ### 3.5 Sequence Diagram
 
 ```mermaid
 sequenceDiagram
-    actor Staff
-    participant API as JsonApiHandler
-    participant SVC as BookingService
-    participant STF as StaffService
-    participant VAL as SlotValidator
-    participant REPO as BookingRepository
-    participant DB as SqliteAdapter
-
-    Note over Staff,DB: Create booking (POST /bookings; POST /ui/bookings uses the same branches)
-    Staff->>API: POST /bookings {staff_id, room_id, slot_start}
-    API->>SVC: createBooking(staff_id, room_id, slot_start)
-    SVC->>VAL: isFullHour(slot_start)
-    VAL-->>SVC: boolean
-    alt slot_start not on a full hour
-        SVC-->>API: ValidationError
-        API-->>Staff: 400 JSON {error}
-    else full hour
-        SVC->>VAL: isFuture(slot_start) and isWithin30Days(slot_start)
-        VAL-->>SVC: boolean
-        alt outside the allowed window
-            SVC-->>API: ValidationError
-            API-->>Staff: 400 JSON {error}
-        else valid window
-            SVC->>REPO: findStaff(staff_id)
-            REPO->>DB: SELECT id, email FROM staff WHERE id = ?
-            DB-->>REPO: row or none
-            REPO-->>SVC: Staff or none
-            SVC->>REPO: findRoom(room_id)
-            REPO->>DB: SELECT id, name FROM rooms WHERE id = ?
-            DB-->>REPO: row or none
-            REPO-->>SVC: Room or none
-            alt staff or room missing
-                SVC-->>API: NotFoundError
-                API-->>Staff: 404 JSON {error}
-            else both exist
-                SVC->>REPO: insertBooking(staff_id, room_id, slot_start)
-                REPO->>DB: INSERT INTO bookings
-                alt UNIQUE(room_id, slot_start) violated
-                    DB-->>REPO: IntegrityError
-                    REPO-->>SVC: ConflictError
-                    SVC-->>API: ConflictError
-                    API-->>Staff: 409 JSON {error}
-                else insert succeeded
-                    DB-->>REPO: booking row
-                    REPO-->>SVC: Booking
-                    SVC-->>API: Booking
-                    API-->>Staff: 201 JSON {id, staff_id, room_id, slot_start}
-                end
-            end
+  actor Staff
+  actor Admin as Room Administrator
+  participant Proxy as Company Reverse Proxy
+  participant API as BookingHttpHandler
+  participant Auth as TokenAuthenticator
+  participant Sessions as SessionStore
+  participant Booking as BookingService
+  participant Rooms as RoomService
+  participant StaffSvc as StaffService
+  participant StaffRecord as Staff
+  participant Repo as SqliteRepository
+  participant DB as SQLite Database
+  participant Retention as RetentionJob
+  participant Scheduler as Scheduler / Clock
+  Note over Staff,DB: Flow 1 - create booking (JSON API)
+  Staff->>Proxy: HTTPS POST /bookings (token header, JSON body incl. optional title)
+  Proxy->>API: HTTP POST /bookings (token header, JSON body incl. optional title)
+  API->>Auth: authenticate(token)
+  Auth->>Repo: findStaffByTokenHash(hash(token))
+  Repo->>DB: SELECT staff WHERE token_hash = ?
+  DB-->>Repo: staff row or none
+  Repo-->>Auth: staff row or none
+  alt token missing, invalid or staff deleted
+    Auth-->>API: 401 UNAUTHORIZED
+    API-->>Proxy: 401 JSON {code, message}
+    Proxy-->>Staff: 401 JSON {code, message}
+  else token valid
+    Auth-->>API: staff identity + role
+    API->>Booking: createBooking(staff, roomId, date, startHour, endHour, title)
+    Booking->>Booking: validate rules (weekday, 07:00-20:00, 1-4h, future start, <=30 days, no recurrence, title <=60)
+    alt validation fails
+      Booking-->>API: 400 VALIDATION_ERROR
+      API-->>Proxy: 400 JSON {code, message}
+      Proxy-->>Staff: 400 JSON {code, message}
+    else validation passes
+      Booking->>Repo: findRoom(roomId)
+      Repo->>DB: SELECT room
+      DB-->>Repo: room row or none
+      Repo-->>Booking: room or none
+      alt room not found
+        Booking-->>API: 404 ROOM_NOT_FOUND
+        API-->>Proxy: 404 JSON {code, message}
+        Proxy-->>Staff: 404 JSON {code, message}
+      else room is Closed
+        Booking-->>API: 409 ROOM_CLOSED
+        API-->>Proxy: 409 JSON {code, message}
+        Proxy-->>Staff: 409 JSON {code, message}
+      else room is Open
+        Booking->>Repo: beginImmediate()
+        Repo->>DB: BEGIN IMMEDIATE
+        Booking->>Repo: findOverlappingBookings(roomId, date, startHour, endHour)
+        Repo->>DB: SELECT bookings WHERE overlap
+        DB-->>Repo: overlapping rows
+        Repo-->>Booking: overlapping bookings
+        alt overlap found
+          Booking->>Repo: listBookingsForRoom(roomId, date)
+          Repo->>DB: SELECT bookings WHERE room and date
+          DB-->>Repo: rows
+          Repo-->>Booking: bookings
+          Booking->>Booking: compute next free hour
+          Booking->>Repo: rollback()
+          Repo->>DB: ROLLBACK
+          alt a free hour exists
+            Booking-->>API: 409 ROOM_ALREADY_BOOKED + next_free_hour
+            API-->>Proxy: 409 JSON {code, message, next_free_hour}
+            Proxy-->>Staff: 409 JSON {code, message, next_free_hour}
+          else no free hour remains
+            Booking-->>API: 409 ROOM_ALREADY_BOOKED, next_free_hour null
+            API-->>Proxy: 409 JSON {code, message: no free hour remains, next_free_hour: null}
+            Proxy-->>Staff: 409 JSON {code, message: no free hour remains, next_free_hour: null}
+          end
+        else no overlap
+          Booking->>Repo: insertBooking(booking with title)
+          Repo->>DB: INSERT booking; COMMIT
+          DB-->>Repo: bookingId
+          Repo-->>Booking: bookingId
+          Booking-->>API: 201 created booking with title
+          API-->>Proxy: 201 JSON {id, room, date, startHour, endHour, title}
+          Proxy-->>Staff: 201 JSON {id, room, date, startHour, endHour, title}
         end
+      end
     end
-
-    Note over Staff,DB: Cancel booking with two-hour minimum notice (REQ-4.1)
-    Staff->>API: DELETE /bookings/{id}
-    API->>SVC: cancelBooking(booking_id)
-    SVC->>REPO: getBooking(booking_id)
-    REPO->>DB: SELECT id, room_id, slot_start FROM bookings WHERE id = ?
-    DB-->>REPO: row or none
-    REPO-->>SVC: Booking or none
+  end
+  Note over Staff,DB: Flow 2 - cancel own booking
+  Staff->>Proxy: HTTPS DELETE /bookings/{id} (token header)
+  Proxy->>API: HTTP DELETE /bookings/{id}
+  API->>Auth: authenticate(token)
+  Auth->>Repo: findStaffByTokenHash(hash(token))
+  Repo->>DB: SELECT staff WHERE token_hash = ?
+  DB-->>Repo: staff row or none
+  Repo-->>Auth: staff row or none
+  alt token missing, invalid or staff deleted
+    Auth-->>API: 401 UNAUTHORIZED
+    API-->>Proxy: 401 JSON {code, message}
+    Proxy-->>Staff: 401 JSON {code, message}
+  else token valid
+    API->>Booking: cancelBooking(staff, bookingId)
+    Booking->>Repo: findBooking(bookingId)
+    Repo->>DB: SELECT booking
+    DB-->>Repo: booking row or none
+    Repo-->>Booking: booking or none
     alt booking not found
-        SVC-->>API: NotFoundError
-        API-->>Staff: 404 JSON {error}
-    else booking exists
-        SVC->>SVC: slot_start >= now + 2 hours?
-        alt slot_start < now + 2 hours
-            SVC-->>API: ConflictError
-            API-->>Staff: 409 JSON {error}, booking kept
-        else at least 2 hours notice
-            SVC->>REPO: deleteBooking(booking_id)
-            REPO->>DB: DELETE FROM bookings WHERE id = ?
-            DB-->>REPO: rowcount 1
-            REPO-->>SVC: ok
-            SVC-->>API: ok
-            API-->>Staff: 204 No Content
+      Booking-->>API: 404 BOOKING_NOT_FOUND
+      API-->>Proxy: 404 JSON {code, message}
+      Proxy-->>Staff: 404 JSON {code, message}
+    else booking belongs to another staff member
+      Booking-->>API: 403 FORBIDDEN
+      API-->>Proxy: 403 JSON {code, message}
+      Proxy-->>Staff: 403 JSON {code, message}
+    else booking belongs to caller
+      Booking->>Repo: deleteBooking(bookingId)
+      Repo->>DB: DELETE booking; COMMIT
+      DB-->>Repo: ok
+      Repo-->>Booking: ok
+      Booking-->>API: 204 No Content
+      API-->>Proxy: 204 No Content
+      Proxy-->>Staff: 204 No Content (hours freed for new bookings)
+    end
+  end
+  Note over Staff,DB: Flow 3 - list own bookings
+  Staff->>Proxy: HTTPS GET /bookings (token header)
+  Proxy->>API: HTTP GET /bookings
+  API->>Auth: authenticate(token)
+  Auth->>Repo: findStaffByTokenHash(hash(token))
+  Repo->>DB: SELECT staff WHERE token_hash = ?
+  DB-->>Repo: staff row or none
+  Repo-->>Auth: staff row or none
+  alt token missing, invalid or staff deleted
+    Auth-->>API: 401 UNAUTHORIZED
+    API-->>Proxy: 401 JSON {code, message}
+    Proxy-->>Staff: 401 JSON {code, message}
+  else token valid
+    API->>Booking: listOwnBookings(staff)
+    Booking->>Repo: listBookingsByStaff(staff.id)
+    Repo->>DB: SELECT bookings WHERE staff_id = ?
+    DB-->>Repo: rows
+    Repo-->>Booking: bookings
+    Booking-->>API: 200 own bookings with titles
+    API-->>Proxy: 200 JSON [bookings with titles]
+    Proxy-->>Staff: 200 JSON [bookings with titles]
+  end
+  Note over Staff,DB: Flow 4 - HTML booking page with HttpOnly session cookie
+  Staff->>Proxy: HTTPS GET /
+  Proxy->>API: HTTP GET /
+  API->>API: renderHtmlPage() with token form, no token in HTML
+  API-->>Proxy: 200 text/html (token form, open rooms)
+  Proxy-->>Staff: 200 text/html
+  Staff->>Proxy: HTTPS POST /session (token in form body)
+  Proxy->>API: HTTP POST /session
+  API->>Auth: authenticate(token)
+  Auth->>Repo: findStaffByTokenHash(hash(token))
+  Repo->>DB: SELECT staff WHERE token_hash = ?
+  DB-->>Repo: staff row or none
+  Repo-->>Auth: staff row or none
+  alt token invalid
+    Auth-->>API: 401 UNAUTHORIZED
+    API-->>Proxy: 401 text/html with token form and error
+    Proxy-->>Staff: 401 text/html with token form and error
+  else token valid
+    Auth-->>API: staff identity + role
+    API->>Sessions: createSession(staff.id)
+    Sessions-->>API: sessionId
+    API-->>Proxy: 303 redirect to / with Set-Cookie session; HttpOnly; SameSite=Strict
+    Proxy-->>Staff: 303 redirect, HttpOnly session cookie stored
+    Staff->>Proxy: HTTPS GET / (session cookie)
+    Proxy->>API: HTTP GET / (session cookie)
+    API->>Sessions: resolveSession(sessionId)
+    alt session invalid
+      Sessions-->>API: none
+      API-->>Proxy: 401 text/html with token form
+      Proxy-->>Staff: 401 text/html with token form
+    else session valid
+      Sessions-->>API: staff identity
+      API->>Rooms: listOpenRooms()
+      Rooms->>Repo: SELECT rooms WHERE status = Open
+      Repo->>DB: SELECT rooms
+      DB-->>Repo: rows
+      Repo-->>Rooms: rooms
+      Rooms-->>API: open rooms
+      API->>Booking: listFreeHours(roomId, date)
+      Booking->>Repo: listBookingsForRoom(roomId, date)
+      Repo->>DB: SELECT bookings WHERE room and date
+      DB-->>Repo: rows
+      Repo-->>Booking: bookings
+      Booking-->>API: free whole hours 07:00-20:00
+      API->>Booking: listOwnBookings(staff)
+      Booking->>Repo: listBookingsByStaff(staff.id)
+      Repo->>DB: SELECT bookings WHERE staff_id = ?
+      DB-->>Repo: rows
+      Repo-->>Booking: bookings
+      Booking-->>API: own bookings with titles
+      API-->>Proxy: 200 text/html (rooms, free hours, schedule with titles, own bookings, cancel forms; no token)
+      Proxy-->>Staff: 200 text/html
+      Staff->>Proxy: HTTPS POST /bookings (form body incl. optional title, session cookie)
+      Proxy->>API: HTTP POST /bookings (form body incl. optional title, session cookie)
+      API->>Sessions: resolveSession(sessionId)
+      Sessions-->>API: staff identity
+      API->>Booking: createBooking(staff, roomId, date, startHour, endHour, title)
+      Booking->>Booking: validate rules (same rules as JSON API, title <=60)
+      alt validation fails
+        Booking-->>API: 400 VALIDATION_ERROR
+        API-->>Proxy: 400 text/html with error message, nothing stored
+        Proxy-->>Staff: 400 text/html with error message
+      else room already booked
+        Booking-->>API: 409 ROOM_ALREADY_BOOKED + next_free_hour
+        API-->>Proxy: 409 text/html with 'room already booked' and next free hour
+        Proxy-->>Staff: 409 text/html with 'room already booked' and next free hour
+      else booking created
+        Booking-->>API: 201 created booking with title
+        API-->>Proxy: 201 text/html showing confirmed booking and title
+        Proxy-->>Staff: 201 text/html showing confirmed booking and title
+      end
+      Staff->>Proxy: HTTPS POST /bookings/{id}/cancel (form body, session cookie)
+      Proxy->>API: HTTP POST /bookings/{id}/cancel (form body, session cookie)
+      API->>Sessions: resolveSession(sessionId)
+      alt session invalid
+        Sessions-->>API: none
+        API-->>Proxy: 401 text/html with token form
+        Proxy-->>Staff: 401 text/html with token form
+      else session valid
+        Sessions-->>API: staff identity
+        API->>Booking: cancelBooking(staff, bookingId)
+        Booking->>Repo: findBooking(bookingId)
+        Repo->>DB: SELECT booking
+        DB-->>Repo: booking row or none
+        Repo-->>Booking: booking or none
+        alt booking not found
+          Booking-->>API: 404 BOOKING_NOT_FOUND
+          API-->>Proxy: 404 text/html with error
+          Proxy-->>Staff: 404 text/html with error
+        else booking belongs to another staff member
+          Booking-->>API: 403 FORBIDDEN
+          API-->>Proxy: 403 text/html with error
+          Proxy-->>Staff: 403 text/html with error
+        else booking belongs to caller
+          Booking->>Repo: deleteBooking(bookingId)
+          Repo->>DB: DELETE booking; COMMIT
+          DB-->>Repo: ok
+          Repo-->>Booking: ok
+          Booking-->>API: 204 No Content
+          API-->>Proxy: 204 text/html booking removed
+          Proxy-->>Staff: 204 text/html booking removed
         end
+      end
     end
-
-    Note over Staff,DB: Delete staff only when no future bookings (REQ-1.2)
-    Staff->>API: DELETE /staff/{id}
-    API->>STF: deleteStaff(staff_id)
-    STF->>REPO: hasFutureBookings(staff_id, now)
-    REPO->>DB: SELECT 1 FROM bookings WHERE staff_id = ? AND slot_start > ?
-    DB-->>REPO: row or none
-    REPO-->>STF: boolean
-    alt future booking exists
-        STF-->>API: ConflictError
-        API-->>Staff: 409 JSON {error}
-    else no future booking
-        STF->>REPO: deleteStaff(staff_id)
-        REPO->>DB: DELETE FROM staff WHERE id = ?; UPDATE bookings SET staff_id = NULL WHERE staff_id = ?
-        DB-->>REPO: ok
-        REPO-->>STF: ok
-        STF-->>API: ok
-        API-->>Staff: 204 No Content
+  end
+  Note over Proxy,DB: Flow 5 - health check (no token required)
+  Proxy->>API: HTTP GET /health
+  API->>Repo: healthCheck()
+  Repo->>DB: SELECT 1
+  alt database reachable
+    DB-->>Repo: ok
+    Repo-->>API: true
+    API-->>Proxy: 200 JSON {status: ok}
+  else database unavailable
+    DB-->>Repo: error
+    Repo-->>API: false
+    API-->>Proxy: 503 JSON {code: DB_UNAVAILABLE, message}
+  end
+  Note over Admin,DB: Flow 6 - administrator creates a room
+  Admin->>Proxy: HTTPS POST /rooms (admin token header, JSON body)
+  Proxy->>API: HTTP POST /rooms
+  API->>Auth: authenticate(token)
+  Auth->>Repo: findStaffByTokenHash(hash(token))
+  Repo->>DB: SELECT staff WHERE token_hash = ?
+  DB-->>Repo: staff row or none
+  Repo-->>Auth: staff row or none
+  alt token missing, invalid or staff deleted
+    Auth-->>API: 401 UNAUTHORIZED
+    API-->>Proxy: 401 JSON {code, message}
+    Proxy-->>Admin: 401 JSON {code, message}
+  else token valid but role is normal staff
+    Auth-->>API: 403 FORBIDDEN
+    API-->>Proxy: 403 JSON {code, message}
+    Proxy-->>Admin: 403 JSON {code, message}
+  else token valid and role is administrator
+    Auth-->>API: administrator identity
+    API->>Rooms: createRoom(name)
+    Rooms->>Repo: findRoomByName(name)
+    Repo->>DB: SELECT room WHERE name = ?
+    DB-->>Repo: room row or none
+    Repo-->>Rooms: room or none
+    alt duplicate name
+      Rooms-->>API: 409 DUPLICATE_NAME
+      API-->>Proxy: 409 JSON {code, message}
+      Proxy-->>Admin: 409 JSON {code, message}
+    else name free
+      Rooms->>Repo: insertRoom(room)
+      Repo->>DB: INSERT room; COMMIT
+      DB-->>Repo: roomId
+      Repo-->>Rooms: roomId
+      Rooms-->>API: 201 created room
+      API-->>Proxy: 201 JSON {room}
+      Proxy-->>Admin: 201 JSON {room}
     end
+  end
+  Note over Admin,DB: Flow 6b - administrator deletes a staff member
+  Admin->>Proxy: HTTPS DELETE /staff/{id} (admin token header)
+  Proxy->>API: HTTP DELETE /staff/{id}
+  API->>Auth: authenticate(token)
+  Auth->>Repo: findStaffByTokenHash(hash(token))
+  Repo->>DB: SELECT staff WHERE token_hash = ?
+  DB-->>Repo: staff row or none
+  Repo-->>Auth: staff row or none
+  alt token missing, invalid or staff deleted
+    Auth-->>API: 401 UNAUTHORIZED
+    API-->>Proxy: 401 JSON {code, message}
+    Proxy-->>Admin: 401 JSON {code, message}
+  else token valid but role is normal staff
+    Auth-->>API: 403 FORBIDDEN
+    API-->>Proxy: 403 JSON {code, message}
+    Proxy-->>Admin: 403 JSON {code, message}
+  else token valid and role is administrator
+    Auth-->>API: administrator identity
+    API->>StaffSvc: deleteStaff(staffId)
+    StaffSvc->>Repo: findStaff(staffId)
+    Repo->>DB: SELECT staff WHERE id = ?
+    DB-->>Repo: staff row or none
+    Repo-->>StaffSvc: staff or none
+    alt staff not found
+      StaffSvc-->>API: 404 STAFF_NOT_FOUND
+      API-->>Proxy: 404 JSON {code, message}
+      Proxy-->>Admin: 404 JSON {code, message}
+    else staff exists
+      StaffSvc->>Repo: beginImmediate()
+      Repo->>DB: BEGIN IMMEDIATE
+      StaffSvc->>Repo: deleteStaffAndFutureBookings(staffId)
+      Repo->>DB: DELETE future bookings; DELETE staff
+      StaffSvc->>Repo: anonymizePastBookings(staffId)
+      Repo->>DB: UPDATE past bookings SET staff_id = NULL, anonymized_staff_ref = ?
+      StaffSvc->>Repo: commit()
+      Repo->>DB: COMMIT
+      DB-->>Repo: ok
+      Repo-->>StaffSvc: ok
+      StaffSvc-->>API: 204 No Content
+      API-->>Proxy: 204 No Content
+      Proxy-->>Admin: 204 No Content (deleted staff token now returns 401)
+    end
+  end
+  Note over Admin,DB: Flow 6c - administrator creates a staff member
+  Admin->>Proxy: HTTPS POST /staff (admin token header, JSON body: name, email, role)
+  Proxy->>API: HTTP POST /staff
+  API->>Auth: authenticate(token)
+  Auth->>Repo: findStaffByTokenHash(hash(token))
+  Repo->>DB: SELECT staff WHERE token_hash = ?
+  DB-->>Repo: staff row or none
+  Repo-->>Auth: staff row or none
+  alt token missing, invalid or staff deleted
+    Auth-->>API: 401 UNAUTHORIZED
+    API-->>Proxy: 401 JSON {code, message}
+    Proxy-->>Admin: 401 JSON {code, message}
+  else token valid but role is normal staff
+    Auth-->>API: 403 FORBIDDEN
+    API-->>Proxy: 403 JSON {code, message}
+    Proxy-->>Admin: 403 JSON {code, message}
+  else token valid and role is administrator
+    Auth-->>API: administrator identity
+    API->>StaffSvc: createStaff(name, email, role)
+    StaffSvc->>StaffRecord: issueToken()
+    StaffRecord-->>StaffSvc: plaintext token
+    StaffSvc->>Auth: hashToken(token)
+    Auth-->>StaffSvc: tokenHash
+    StaffSvc->>Repo: insertStaff(staff with tokenHash)
+    Repo->>DB: INSERT staff; COMMIT
+    DB-->>Repo: staffId
+    Repo-->>StaffSvc: staffId
+    StaffSvc-->>API: 201 created staff + one-time plaintext token
+    API-->>Proxy: 201 JSON {id, name, email, role, token}
+    Proxy-->>Admin: 201 JSON (token shown once, stored only as hash)
+  end
+  Note over Admin,DB: Flow 6d - administrator renames or closes a room
+  Admin->>Proxy: HTTPS PATCH /rooms/{id} or POST /rooms/{id}/close (admin token header)
+  Proxy->>API: HTTP PATCH /rooms/{id} or POST /rooms/{id}/close
+  API->>Auth: authenticate(token)
+  Auth->>Repo: findStaffByTokenHash(hash(token))
+  Repo->>DB: SELECT staff WHERE token_hash = ?
+  DB-->>Repo: staff row or none
+  Repo-->>Auth: staff row or none
+  alt token missing, invalid or staff deleted
+    Auth-->>API: 401 UNAUTHORIZED
+    API-->>Proxy: 401 JSON {code, message}
+    Proxy-->>Admin: 401 JSON {code, message}
+  else token valid but role is normal staff
+    Auth-->>API: 403 FORBIDDEN
+    API-->>Proxy: 403 JSON {code, message}
+    Proxy-->>Admin: 403 JSON {code, message}
+  else token valid and role is administrator
+    Auth-->>API: administrator identity
+    API->>Rooms: renameRoom(roomId, newName) or closeRoom(roomId)
+    Rooms->>Repo: findRoom(roomId)
+    Repo->>DB: SELECT room WHERE id = ?
+    DB-->>Repo: room row or none
+    Repo-->>Rooms: room or none
+    alt room not found
+      Rooms-->>API: 404 ROOM_NOT_FOUND
+      API-->>Proxy: 404 JSON {code, message}
+      Proxy-->>Admin: 404 JSON {code, message}
+    else rename to duplicate name
+      Rooms->>Repo: findRoomByName(newName)
+      Repo->>DB: SELECT room WHERE name = ?
+      DB-->>Repo: room row or none
+      Repo-->>Rooms: room or none
+      Rooms-->>API: 409 DUPLICATE_NAME
+      API-->>Proxy: 409 JSON {code, message}
+      Proxy-->>Admin: 409 JSON {code, message}
+    else change accepted
+      Rooms->>Repo: updateRoom(room) or closeRoom(roomId)
+      Repo->>DB: UPDATE room; COMMIT
+      DB-->>Repo: ok
+      Repo-->>Rooms: ok
+      Rooms-->>API: 200 renamed room or 204 closed
+      API-->>Proxy: 200 JSON {room} or 204 No Content
+      Proxy-->>Admin: 200 JSON {room} or 204 No Content
+    end
+  end
+  Note over Scheduler,DB: Flow 7 - daily retention job
+  Scheduler->>Retention: daily tick
+  Retention->>Repo: deleteBookingsEndedBefore(cutoff)
+  Repo->>DB: DELETE bookings WHERE end_datetime < cutoff
+  DB-->>Repo: deleted count
+  Repo-->>Retention: deleted count
+  Retention->>Retention: log number of deleted bookings
 ```
 
 ### 3.6 Component Diagram
 
 ```mermaid
 flowchart LR
-    Client(["Internal Network Client"])
-
-    subgraph App["Room Booking Application (single process)"]
-        Router["<<component>><br/>HttpRouter"]
-        JsonApi["<<component>><br/>JsonApiHandler"]
-        HtmlUi["<<component>><br/>HtmlUiHandler"]
-        Health["<<component>><br/>HealthHandler"]
-        StaffSvc["<<component>><br/>StaffService"]
-        RoomSvc["<<component>><br/>RoomService"]
-        BookingSvc["<<component>><br/>BookingService"]
-        Validator["<<component>><br/>SlotValidator"]
-        Repo["<<component>><br/>BookingRepository"]
-        DbAdapter["<<component>><br/>SqliteAdapter"]
-    end
-
-    Db[("<<artifact>><br/>booking.db")]
-
-    Client -->|"HTTP: JSON and HTML payloads"| Router
-    Router -.->|"<<use>>"| JsonApi
-    Router -.->|"<<use>>"| HtmlUi
-    Router -.->|"<<use>>"| Health
-    JsonApi -.->|"<<use>>"| StaffSvc
-    JsonApi -.->|"<<use>>"| RoomSvc
-    JsonApi -.->|"<<use>>"| BookingSvc
-    HtmlUi -.->|"<<use>>"| BookingSvc
-    HtmlUi -.->|"<<use>>"| RoomSvc
-    BookingSvc -.->|"<<use>>"| Validator
-    BookingSvc -.->|"<<use>>"| Repo
-    StaffSvc -.->|"<<use>>"| Repo
-    RoomSvc -.->|"<<use>>"| Repo
-    Repo -.->|"<<use>>"| DbAdapter
-    DbAdapter -->|"SQL: staff, room and booking rows"| Db
+  Proxy(["Company Reverse Proxy"])
+  subgraph App["Booking Application (single Python process)"]
+    HTTP["<<component>>\nBookingHttpHandler"]
+    AUTH["<<component>>\nTokenAuthenticator"]
+    SESS["<<component>>\nSessionStore"]
+    BOOK["<<component>>\nBookingService"]
+    ROOMS["<<component>>\nRoomService"]
+    STAFFS["<<component>>\nStaffService"]
+    RET["<<component>>\nRetentionJob"]
+    REPO["<<component>>\nSqliteRepository"]
+  end
+  DB[("<<component>>\nSQLite Database")]
+  Proxy -.->|"<<use>> health probe, JSON API, HTML forms"| HTTP
+  HTTP -.->|"<<use>>"| AUTH
+  HTTP -.->|"<<use>>"| SESS
+  HTTP -.->|"<<use>>"| BOOK
+  HTTP -.->|"<<use>>"| ROOMS
+  HTTP -.->|"<<use>>"| STAFFS
+  AUTH -.->|"<<use>>"| REPO
+  BOOK -.->|"<<use>>"| REPO
+  ROOMS -.->|"<<use>>"| REPO
+  STAFFS -.->|"<<use>>"| REPO
+  STAFFS -.->|"<<use>> hash issued token"| AUTH
+  RET -.->|"<<use>>"| REPO
+  REPO -.->|"<<use>>"| DB
 ```
 
 ### 3.7 Deployment Diagram
 
 ```mermaid
 flowchart TB
-    subgraph ClientDevice["<<device>> Staff Workstation"]
-        Browser["<<artifact>><br/>WebBrowser"]
+  subgraph ProxyNode["<<device>>\nCompany Reverse Proxy Host"]
+    PROXY["<<artifact>>\nreverse-proxy.conf"]
+  end
+  subgraph DockerHost["<<device>>\nDocker Host"]
+    subgraph ApiContainer["<<executionEnvironment>>\napi container (python:3, plain HTTP; embedded SQLite, no separate DB container)"]
+      APP["<<artifact>>\napp (BookingHttpHandler, SessionStore, services, RetentionJob, sqlite3)"]
     end
-
-    OperatorDevice["<<device>> Operator Console"]
-
-    subgraph DockerHost["<<executionEnvironment>> Docker Host"]
-        EnvConfig["<<artifact>><br/>env: PORT=8000, BOOKING_DB_PATH=/tmp/booking.db"]
-        subgraph Container["<<executionEnvironment>> Container booking-api"]
-            ApiArtifact["<<artifact>><br/>booking_api.py"]
-            Runtime["<<artifact>><br/>Python 3 stdlib runtime"]
-        end
-        subgraph Volume["<<executionEnvironment>> Mounted volume (optional, e.g. /data)"]
-            DbFile["<<artifact>><br/>booking.db"]
-        end
+    subgraph DataVolume["<<executionEnvironment>>\nvolume booking-data"]
+      DBFILE["<<artifact>>\nbookings.sqlite3 (rooms, staff, bookings incl. optional title)"]
     end
-
-    Browser -->|"HTTP: HTML form fields (staff_id, room_id, slot_start) and JSON payloads"| ApiArtifact
-    OperatorDevice -->|"HTTP: GET /health, no payload"| ApiArtifact
-    EnvConfig -.->|"configures listening port and database file path"| ApiArtifact
-    ApiArtifact -->|"file I/O: SQLite pages containing staff email, room name and booking rows"| DbFile
-    Runtime -.->|"in-process library calls: http.server, sqlite3, json"| ApiArtifact
+  end
+  PROXY -->|"HTTPS from clients, terminated here; plain HTTP inside: JSON API with token header, HTML forms with HttpOnly session cookie, GET /health probe (no TLS in container)"| APP
+  APP -->|"file I/O: SQLite pages and transactions (sqlite3, no network); booking title persisted and read back"| DBFILE
 ```
 
 ---

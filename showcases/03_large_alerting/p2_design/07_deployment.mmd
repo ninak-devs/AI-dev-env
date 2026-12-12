@@ -1,22 +1,23 @@
 flowchart TB
-  Browser["<<device>>\nUser Browser"]
-  Operator["<<device>>\nOperator Workstation"]
-  subgraph Host["<<device>>\nDocker Host"]
-    subgraph Compose["<<executionEnvironment>>\ndocker-compose project"]
-      WebC["<<artifact>>\nweb container\nweb_server.py"]
-      ColC["<<artifact>>\ncollector container\ncollector.py"]
-      EvalC["<<artifact>>\nevaluator container\nevaluator.py"]
+  Browser(["<<device>>\nUser Browser"])
+  subgraph DockerHost["<<device>>\nDocker Host"]
+    subgraph CollectorEnv["<<executionEnvironment>>\ncollector container"]
+      CollectorArt["<<artifact>>\ncollector.py"]
     end
-    subgraph Single["<<executionEnvironment>>\nsingle-container mode"]
-      Proc["<<artifact>>\nrun.sh starting web, collector and evaluator processes"]
+    subgraph EvaluatorEnv["<<executionEnvironment>>\nevaluator container"]
+      EvaluatorArt["<<artifact>>\nevaluator.py"]
     end
-    Vol[("<<artifact>>\nshared volume: alerts.db (SQLite)")]
+    subgraph WebEnv["<<executionEnvironment>>\nweb container"]
+      WebArt["<<artifact>>\nweb_server.py"]
+    end
+    subgraph VolumeNode["<<device>>\nDocker named volume alertdata"]
+      DBArt["<<artifact>>\nalerts.sqlite3"]
+    end
   end
-  Browser -->|"HTTP: HTML page and JSON API (username, rules, metrics, alerts)"| WebC
-  Browser -->|"HTTP: HTML page and JSON API (single-container mode)"| Proc
-  Operator -->|"HTTP: GET /health"| WebC
-  Operator -->|"HTTP: GET /health (single-container mode)"| Proc
-  WebC -->|"SQLite file I/O: users, rules, alerts, metrics"| Vol
-  ColC -->|"SQLite file I/O: measurements, events, purge deletes"| Vol
-  EvalC -->|"SQLite file I/O: events, rules, alerts"| Vol
-  Proc -->|"SQLite file I/O: all tables in one process group"| Vol
+  Browser -->|"HTTP: HTML pages, rule forms, alert list"| WebArt
+  CollectorEnv -->|"mounts named volume alertdata"| VolumeNode
+  EvaluatorEnv -->|"mounts named volume alertdata"| VolumeNode
+  WebEnv -->|"mounts named volume alertdata"| VolumeNode
+  CollectorArt -->|"SQLite file I/O: measurements and measurement events (no PII)"| DBArt
+  EvaluatorArt -->|"SQLite file I/O: queue events, rules, alerts"| DBArt
+  WebArt -->|"SQLite file I/O: rules, metrics, alerts and alert queue events"| DBArt

@@ -1,8 +1,7 @@
 stateDiagram-v2
-    [*] --> open : add(title) [title length 1-200]
-    open --> open : update(id, title|tags) [valid input and id exists]
-    open --> done : done(id) [id exists]
-    done --> done : update(id, title|tags) [valid input and id exists]
-    done --> open : reopen(id) [id exists]
-    open --> [*] : delete(id) [id exists]
-    done --> [*] : delete(id) [id exists]
+  %% entities: Task
+  [*] --> Open : create task with valid title
+  Open --> Completed : mark completed
+  Completed --> Open : mark open
+  Open --> [*] : delete task
+  Completed --> [*] : delete task

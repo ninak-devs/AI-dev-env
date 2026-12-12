@@ -1,28 +1,29 @@
 {
   "showcase": "02_medium_booking",
   "bug_id": "BUG-1",
-  "requirement": "REQ-3.2 Prevent double booking of the same room and slot",
-  "description": "The `UNIQUE (room_id, slot_start)` constraint is dropped from the bookings table, so the same room can be booked twice for one slot.",
-  "file": "p4_code/app/repository.py",
-  "diff": "--- p4_code/app/repository.py (committed)\n+++ p4_code/app/repository.py (bug injected)\n@@ -24,6 +24,5 @@\n     staff_id INTEGER REFERENCES staff(id) ON DELETE SET NULL,\n     room_id INTEGER NOT NULL REFERENCES rooms(id),\n-    slot_start TEXT NOT NULL,\n-    UNIQUE (room_id, slot_start)\n+    slot_start TEXT NOT NULL\n );\n \"\"\"\n",
-  "run_at": "2026-12-05T15:03:06+00:00",
+  "requirement": "REQ-2.2 Atomic conflict prevention and next-free-hour response",
+  "description": "The conflict check is skipped: the overlapping bookings are looked up but ignored, so a room can be booked twice for the same hour.",
+  "file": "p4_code/app/service.py",
+  "diff": "--- p4_code/app/service.py (committed)\n+++ p4_code/app/service.py (bug injected)\n@@ -77,5 +77,5 @@\n         try:\n             overlaps = self.repo.findOverlappingBookings(roomId, date, startHour, endHour)\n-            if overlaps:\n+            if False:\n                 nxt = self.findNextFreeHour(roomId, date, startHour)\n                 self.repo.rollback()\n",
+  "run_at": "2026-12-12T20:32:25+00:00",
   "with_bug": {
     "passed": false,
-    "summary": "5 failed, 68 passed in 45.00s",
+    "summary": "6 failed, 63 passed in 2.49s",
     "failing_tests": [
-      "tests/test_bookings.py::test_double_booking_sequential_conflict - asse...",
-      "tests/test_bookings.py::test_double_booking_concurrent_conflict - asse...",
-      "tests/test_errors.py::test_conflict_error_is_json - assert 201 == 409",
-      "tests/test_persistence.py::test_duplicate_after_restart_still_conflicts",
-      "tests/test_ui_bookings.py::test_ui_booking_conflict_returns_html_409"
+      "tests/test_booking.py::test_conflict_409 - assert 201 == 409",
+      "tests/test_booking.py::test_conflict_next_free_hour_is_free - assert 2...",
+      "tests/test_booking.py::test_conflict_no_free_hour - assert 201 == 409",
+      "tests/test_booking.py::test_no_overlapping_bookings_in_db - AssertionE...",
+      "tests/test_booking.py::test_concurrent_booking - assert [201, 201] == ...",
+      "tests/test_web.py::test_booking_form_conflict_shows_message - assert 2..."
     ],
-    "seconds": 47.1
+    "seconds": 4.0
   },
   "after_fix": {
     "passed": true,
-    "summary": "73 passed in 45.80s",
-    "coverage_percent": 92.0,
-    "seconds": 48.1
+    "summary": "69 passed in 2.14s",
+    "coverage_percent": 90.0,
+    "seconds": 3.6
   },
   "bug_caught": true,
   "fix_verified": true

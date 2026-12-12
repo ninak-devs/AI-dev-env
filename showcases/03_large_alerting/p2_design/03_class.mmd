@@ -1,159 +1,211 @@
 classDiagram
-  class User {
-    +String username
-    +String createdAt
-    +createRule()
-    +deleteAccount()
-  }
   class Rule {
-    +int ruleId
-    +String metricId
-    +RuleType type
+    +String ruleId
+    +String name
+    +RuleStatus status
+    +bool lastResult
+    +DateTime createdAt
+    +evaluate(Measurement) bool
+    +isSatisfied(List) bool
+    +recordEvaluation(bool) void
+  }
+  class Condition {
+    +String conditionId
+    +String metric
+    +Operator operator
     +float threshold
-    +float percentChange
+    +Aggregation aggregation
     +int windowMinutes
-    +RuleState state
-    +validate()
-    +evaluate(Measurement)
+    +evaluate(List) bool
   }
   class Metric {
     +String metricId
-    +String kind
-    +String location
-    +String unit
-    +latestMeasurement()
+    +String name
+    +MetricKind kind
+    +String locationOrSymbol
+    +StaleStatus staleStatus
+    +markStale() void
+    +clearStale() void
   }
   class Measurement {
-    +int measurementId
+    +String measurementId
+    +String metric
     +float value
-    +String collectedAt
-    +MeasurementState state
-    +isStale()
-  }
-  class Event {
-    +int eventId
-    +String eventType
-    +EventStatus status
-    +String processedAt
-    +markProcessed()
+    +DateTime sourceTimestamp
+    +DateTime collectedAt
+    +StaleStatus staleFlag
+    +MeasurementStatus status
+    +isWithinWindow(int) bool
   }
   class Alert {
-    +int alertId
-    +float triggerValue
-    +String triggeredAt
+    +String alertId
+    +String ruleId
+    +String metric
+    +float observedValue
+    +float threshold
+    +DateTime triggeredAt
     +AlertStatus status
-    +markDelivered()
+    +deliver() void
+  }
+  class QueueEvent {
+    +String eventId
+    +EventType eventType
+    +String payload
+    +QueueEventStatus status
+    +DateTime createdAt
+    +DateTime consumedAt
+    +markConsumed() void
   }
   class ProviderAdapter {
     <<interface>>
-    +fetch(metricId) Measurement
+    +fetchMeasurements() List
   }
   class SimulatedWeatherProvider {
-    +fetch(metricId) Measurement
+    +fetchMeasurements() List
   }
-  class SimulatedStockProvider {
-    +fetch(metricId) Measurement
-  }
-  class RuleEngine {
-    +evaluate(Rule, Measurement) bool
-    +hasBaseline(Rule) bool
-    +rearm(Rule)
+  class SimulatedMarketProvider {
+    +fetchMeasurements() List
   }
   class CollectorWorker {
     +float collectionInterval
-    +float[] retryBackoff
-    +run()
-    +collectOnce()
-    +retryFetch(metricId)
-    +markStale(metricId)
+    +float retryBackoff
+    +run() void
+    +collectCycle() void
+    +publishMeasurement(Measurement) void
   }
   class EvaluatorWorker {
-    +run()
-    +consumeEvent(Event)
-    +evaluateRules(Measurement)
-    +rearmRules(Measurement)
-  }
-  class WebServer {
-    +int port
-    +serve()
-    +handleRequest()
-    +health()
+    +float pollInterval
+    +run() void
+    +consumeEvents() void
+    +evaluateRule(Rule, Measurement) bool
   }
   class EventQueue {
-    +enqueue(Event)
-    +dequeuePending() Event
-    +markProcessed(eventId)
-    +purgeOlderThan(hours)
+    +enqueue(QueueEvent) void
+    +dequeue() QueueEvent
+    +markConsumed(QueueEvent) void
   }
-  class Repository {
-    +saveMeasurement(Measurement)
-    +findMetric(metricId)
-    +saveRule(Rule)
-    +deleteUser(username)
-    +saveAlert(Alert)
-    +markAlertDelivered(alertId)
-    +purgeExpired()
+  class RuleRepository {
+    +save(Rule) void
+    +findActive(String metric) List
+    +updateLastResult(String ruleId, bool result) void
+    +delete(String) void
   }
-  class Config {
+  class MeasurementRepository {
+    +save(Measurement) void
+    +findWindow(String, int) List
+    +findCurrentMetrics() List
+    +markMetricStale(String) void
+    +markMetricFresh(String) void
+    +purgeOlderThan(int) void
+  }
+  class AlertRepository {
+    +save(Alert) void
+    +findRecent(int) List
+    +markDelivered(Alert) void
+    +purgeOlderThan(int) void
+  }
+  class AlertWebServer {
+    +float alertPollInterval
+    +serve() void
+    +handleRuleRequest() void
+    +handleMetricsRequest() void
+    +handleAlertsRequest() void
+    +deliverPendingAlerts() void
+  }
+  class Scheduler {
     +float collectionInterval
-    +float[] retryBackoff
-    +float frontendRefresh
-    +load()
+    +float pollInterval
+    +float retryBackoff
+    +float purgeInterval
+    +float webAlertPollInterval
+    +tick() void
+    +purgeCycle() void
   }
-  class RuleState {
-    <<enumeration>>
-    Armed
-    Triggered
+  class SQLiteAdapter {
+    +execute(String, List) List
   }
-  class MeasurementState {
+  class RuleStatus {
     <<enumeration>>
-    Fresh
-    Stale
-  }
-  class EventStatus {
-    <<enumeration>>
-    Pending
-    Processed
+    Active
+    Deleted
   }
   class AlertStatus {
     <<enumeration>>
     Pending
     Delivered
+    Purged
   }
-  class RuleType {
+  class QueueEventStatus {
     <<enumeration>>
-    Threshold
-    PercentChange
+    Pending
+    Consumed
   }
-  User "1" --> "0..*" Rule : owns
-  User "1" --> "0..*" Alert : receives
-  Rule "0..*" --> "1" Metric : references
-  Rule "1" --> "0..*" Alert : generates
-  Rule "1" --> "1" RuleState : has
-  Rule "1" --> "1" RuleType : has
-  Metric "1" --> "0..*" Measurement : has
-  Measurement "1" --> "1" MeasurementState : has
-  Measurement "1" --> "0..1" Event : produces
-  Event "1" --> "1" EventStatus : has
-  Event "1" --> "0..*" Alert : triggers
-  Alert "1" --> "1" AlertStatus : has
-  EventQueue "1" o-- "0..*" Event : holds
-  ProviderAdapter <.. SimulatedWeatherProvider : implements
-  ProviderAdapter <.. SimulatedStockProvider : implements
-  CollectorWorker ..> ProviderAdapter : fetches through
-  CollectorWorker ..> EventQueue : enqueues
-  CollectorWorker ..> Repository : persists measurements
-  EvaluatorWorker ..> EventQueue : consumes
-  EvaluatorWorker ..> RuleEngine : delegates evaluation
-  EvaluatorWorker ..> Repository : writes alerts and rule state
-  WebServer ..> Repository : reads and writes
-  WebServer ..> Rule : validates
-  Repository ..> EventQueue : manages
-  Repository ..> Measurement : stores
-  Repository ..> Alert : stores
-  RuleEngine ..> Rule : evaluates
-  RuleEngine ..> Measurement : reads
-  Config ..> RuleEngine : configures
-  Config ..> CollectorWorker : configures
-  Config ..> EvaluatorWorker : configures
-  Config ..> WebServer : configures
+  class StaleStatus {
+    <<enumeration>>
+    Fresh
+    Stale
+  }
+  class MeasurementStatus {
+    <<enumeration>>
+    Stored
+    Purged
+  }
+  class Operator {
+    <<enumeration>>
+    Above
+    Below
+  }
+  class Aggregation {
+    <<enumeration>>
+    Latest
+    Average
+  }
+  class MetricKind {
+    <<enumeration>>
+    Weather
+    Market
+  }
+  class EventType {
+    <<enumeration>>
+    Measurement
+    Alert
+  }
+  Rule "1" --> "1..2" Condition : composedOf
+  Condition "0..*" --> "1" Metric : references
+  Measurement "0..*" --> "1" Metric : measures
+  Alert "1" --> "1" Rule : triggeredBy
+  Alert "0..*" --> "1" Metric : observes
+  QueueEvent "0..*" --> "0..1" Measurement : carries
+  QueueEvent "0..*" --> "0..1" Alert : carries
+  ProviderAdapter <|.. SimulatedWeatherProvider : implements
+  ProviderAdapter <|.. SimulatedMarketProvider : implements
+  CollectorWorker --> ProviderAdapter : uses
+  CollectorWorker --> MeasurementRepository : writes
+  CollectorWorker --> EventQueue : publishes
+  CollectorWorker --> Scheduler : scheduledBy
+  EvaluatorWorker --> EventQueue : consumes and marks consumed
+  EvaluatorWorker --> RuleRepository : reads
+  EvaluatorWorker --> MeasurementRepository : reads
+  EvaluatorWorker --> AlertRepository : writes
+  EvaluatorWorker --> Scheduler : scheduledBy
+  AlertWebServer --> RuleRepository : uses
+  AlertWebServer --> MeasurementRepository : uses
+  AlertWebServer --> AlertRepository : uses
+  AlertWebServer --> EventQueue : polls and marks alert events consumed
+  AlertWebServer --> Scheduler : scheduledBy
+  RuleRepository --> SQLiteAdapter : uses
+  MeasurementRepository --> SQLiteAdapter : uses
+  AlertRepository --> SQLiteAdapter : uses
+  EventQueue --> SQLiteAdapter : uses
+  Scheduler --> MeasurementRepository : purges
+  Scheduler --> AlertRepository : purges
+  Rule --> RuleStatus : status
+  Alert --> AlertStatus : status
+  QueueEvent --> QueueEventStatus : status
+  Metric --> StaleStatus : staleStatus
+  Measurement --> StaleStatus : staleFlag
+  Metric --> MetricKind : kind
+  Measurement --> MeasurementStatus : status
+  Condition --> Operator : operator
+  Condition --> Aggregation : aggregation
+  QueueEvent --> EventType : eventType

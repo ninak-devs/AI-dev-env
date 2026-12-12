@@ -5,13 +5,13 @@ expects one build context with the generated code (`../p4_code/`) and these
 files side by side, so put them together first. From the repository root:
 
 ```bash
-# writes showcases/01_small_task_tracker/dist/
-python scripts/package_deployment.py showcases/01_small_task_tracker
-cd showcases/01_small_task_tracker/dist
+# writes C:/Users/ninak/AI-dev-env/showcases/01_small_task_tracker/dist/
+python scripts/package_deployment.py C:/Users/ninak/AI-dev-env/showcases/01_small_task_tracker
+cd C:/Users/ninak/AI-dev-env/showcases/01_small_task_tracker/dist
 docker compose up -d --build
 ```
 
-`python scripts/package_deployment.py showcases/01_small_task_tracker --check` builds the bundle,
+`python scripts/package_deployment.py C:/Users/ninak/AI-dev-env/showcases/01_small_task_tracker --check` builds the bundle,
 starts it with docker compose, waits until every service is running (and
 healthy, where a health check is defined) and removes it again.
 

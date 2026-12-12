@@ -1,8 +1,0 @@
-feat: added persisted low/normal/high task priority with normal defau...
-
-Maintenance CR-1 (additive, minor): 1.0.0 -> 1.1.0
-
-Request: Each task should get a priority of low, normal or high that defaults to normal, can be chosen when creating or editing a task, and the task list should show high-priority tasks first.
-Fix: Added persisted low/normal/high task priority with normal default, create/edit support, CLI prompts, and high-priority-first ordering.
-Aligned in this commit: requirements, all seven diagrams (P3 refine), code, tests, CHANGELOG.md, deployment (regenerated in P6)
-New tests: tests/test_cr1_priority.py

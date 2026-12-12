@@ -1,81 +1,68 @@
-"""Tests for REQ-2.1 and REQ-2.2: SQLite persistence, schema, and durability."""
+'''Persistence across app restarts (REQ-3.1, REQ-1.5).'''
+from __future__ import annotations
 
-import os
-import sqlite3
-
-import pytest
-
-from app.repository import TaskRepository
+from app.models import SearchQuery, TaskStatus
+from app.repository import SqliteTaskRepository
+from app.service import SearchService, TaskService
 
 
-def test_first_run_creates_file_and_tables(db_path):
-    assert not os.path.exists(db_path)
-    TaskRepository()
-    assert os.path.exists(db_path)
-    conn = sqlite3.connect(db_path)
-    try:
-        tables = {
-            row[0]
-            for row in conn.execute(
-                "SELECT name FROM sqlite_master WHERE type='table'"
-            ).fetchall()
-        }
-    finally:
-        conn.close()
-    assert {"tasks", "tags"}.issubset(tables)
+def _restart(path):
+    repo = SqliteTaskRepository(path)
+    repo.open()
+    return repo, TaskService(repo), SearchService(repo)
 
 
-def test_env_path_used(tmp_path, monkeypatch):
-    custom = tmp_path / "nested" / "custom.db"
-    custom.parent.mkdir(parents=True, exist_ok=True)
-    monkeypatch.setenv("TODO_DB_PATH", str(custom))
-    from app.cli import main
+def test_created_task_survives_restart(tmp_path):
+    path = str(tmp_path / 'todo.db')
+    repo = SqliteTaskRepository(path)
+    repo.open()
+    service = TaskService(repo)
+    task = service.createTask('Persisted task', 'with description')
 
-    assert main(["add", "--title", "abc"]) == 0
-    assert custom.exists()
-
-
-def test_check_constraint_rejects_invalid_state(db_path):
-    TaskRepository()
-    conn = sqlite3.connect(db_path)
-    try:
-        with pytest.raises(sqlite3.IntegrityError):
-            conn.execute(
-                "INSERT INTO tasks (title, state, priority, created_at) "
-                "VALUES (?, ?, ?, ?)",
-                ("x", "invalid", "medium", "2024-01-01T00:00:00+00:00"),
-            )
-            conn.commit()
-    finally:
-        conn.close()
+    _, service2, _ = _restart(path)
+    tasks = service2.listTasks()
+    assert len(tasks) == 1
+    assert tasks[0].id == task.id
+    assert tasks[0].title == 'Persisted task'
+    assert tasks[0].description == 'with description'
+    assert tasks[0].status is TaskStatus.Open
 
 
-def test_delete_cascades_to_tags(run_cli, db_path):
-    code, out, err = run_cli(["add", "--title", "X", "--tags", "a,b"])
-    assert code == 0
-    tid = int(out.strip())
-    run_cli(["delete", str(tid)])
-    conn = sqlite3.connect(db_path)
-    try:
-        n = conn.execute(
-            "SELECT COUNT(*) FROM tags WHERE task_id = ?", (tid,)
-        ).fetchone()[0]
-    finally:
-        conn.close()
-    assert n == 0
+def test_edit_survives_restart(tmp_path):
+    path = str(tmp_path / 'todo.db')
+    repo = SqliteTaskRepository(path)
+    repo.open()
+    service = TaskService(repo)
+    task = service.createTask('Before')
+    service.editTask(task.id, 'After', 'new desc')
+
+    _, service2, _ = _restart(path)
+    stored = service2.listTasks()[0]
+    assert stored.title == 'After'
+    assert stored.description == 'new desc'
 
 
-def test_data_survives_between_invocations(run_cli):
-    run_cli(["add", "--title", "Persisted"])
-    code, out, err = run_cli(["list"])
-    assert code == 0
-    assert "Persisted" in out
+def test_completion_survives_restart(tmp_path):
+    path = str(tmp_path / 'todo.db')
+    repo = SqliteTaskRepository(path)
+    repo.open()
+    service = TaskService(repo)
+    task = service.createTask('Toggle')
+    service.toggleCompletion(task.id)
+
+    _, service2, _ = _restart(path)
+    assert service2.listTasks()[0].status is TaskStatus.Completed
 
 
-def test_failed_mutation_leaves_db_unchanged(run_cli):
-    code, out, err = run_cli(["add", "--title", "Original"])
-    tid = int(out.strip())
-    code, out, err = run_cli(["update", str(tid), "--title", ""])
-    assert code == 2
-    code, out, err = run_cli(["list"])
-    assert "Original" in out
+def test_delete_survives_restart(tmp_path):
+    path = str(tmp_path / 'todo.db')
+    repo = SqliteTaskRepository(path)
+    repo.open()
+    service = TaskService(repo)
+    service.createTask('Keep')
+    gone = service.createTask('Gone')
+    service.deleteTask(gone.id)
+
+    _, service2, search2 = _restart(path)
+    assert [t.title for t in service2.listTasks()] == ['Keep']
+    assert search2.search(SearchQuery(text='gone')) == []

@@ -1,139 +1,178 @@
-from __future__ import annotations
+import logging, secrets, threading, time
+from datetime import date as Date, datetime, time as dtime, timedelta
+from .models import Staff, Room, RoomStatus, Booking, ApiError, hash_token
 
-from datetime import date, datetime, timedelta, timezone
-
-from .models import (
-    Booking,
-    ConflictError,
-    NotFoundError,
-    Room,
-    SlotValidator,
-    Staff,
-    ValidationError,
-    parse_slot_start,
-)
-from .repository import BookingRepository
-
-
-class StaffService:
-    """Business logic for staff records."""
-
-    def __init__(self, repository: BookingRepository) -> None:
-        self.repository = repository
-
-    def createStaff(self, email: str) -> Staff:
-        if not isinstance(email, str) or not email.strip():
-            raise ValidationError("email must be a non-empty string")
-        return self.repository.insertStaff(email.strip())
-
-    def deleteStaff(self, staffId: int) -> None:
-        staff = self.repository.findStaff(staffId)
-        if staff is None:
-            raise NotFoundError(f"staff {staffId} not found")
-        if self.repository.hasFutureBookings(staffId, datetime.now(timezone.utc)):
-            raise ConflictError(
-                "staff member has future bookings and cannot be deleted"
-            )
-        self.repository.deleteStaff(staffId)
-
-    def getStaff(self, staffId: int) -> Staff:
-        staff = self.repository.findStaff(staffId)
-        if staff is None:
-            raise NotFoundError(f"staff {staffId} not found")
+class TokenAuthenticator:
+    def __init__(self, repo):
+        self.repo = repo
+    def hashToken(self, token: str) -> str:
+        return hash_token(token)
+    def authenticate(self, tokenHeader):
+        if not tokenHeader:
+            raise ApiError(401, 'UNAUTHORIZED', 'missing token')
+        token = tokenHeader.strip()
+        if token.lower().startswith('bearer '):
+            token = token[7:].strip()
+        staff = self.repo.findStaffByTokenHash(self.hashToken(token))
+        if not staff:
+            raise ApiError(401, 'UNAUTHORIZED', 'invalid token')
         return staff
+    def requireRole(self, session, role: str) -> None:
+        if session.role != role:
+            raise ApiError(403, 'FORBIDDEN', 'forbidden')
 
-
-class RoomService:
-    """Business logic for meeting rooms."""
-
-    def __init__(self, repository: BookingRepository) -> None:
-        self.repository = repository
-
-    def createRoom(self, name: str) -> Room:
-        if not isinstance(name, str) or not name.strip():
-            raise ValidationError("name must be a non-empty string")
-        return self.repository.insertRoom(name.strip())
-
-    def listRooms(self) -> list[Room]:
-        return self.repository.listRooms()
-
+class SessionStore:
+    def __init__(self, repo):
+        self.repo = repo
+        self.sessions = {}
+    def createSession(self, staffId: int) -> str:
+        sid = secrets.token_urlsafe(24)
+        self.sessions[sid] = staffId
+        return sid
+    def resolveSession(self, sessionId: str):
+        if not sessionId or sessionId not in self.sessions:
+            return None
+        return self.repo.findStaff(self.sessions[sessionId])
+    def destroySession(self, sessionId: str) -> None:
+        self.sessions.pop(sessionId, None)
+    def buildSetCookieHeader(self, sessionId: str) -> str:
+        return f'session={sessionId}; HttpOnly; SameSite=Strict; Path=/'
 
 class BookingService:
-    """Business logic for single hourly bookings."""
+    def __init__(self, repo):
+        self.repo = repo
+    def validateRules(self, roomId, date, startHour, endHour) -> None:
+        if not isinstance(date, Date):
+            raise ApiError(400, 'VALIDATION_ERROR', 'invalid date')
+        if not isinstance(startHour, int) or not isinstance(endHour, int):
+            raise ApiError(400, 'VALIDATION_ERROR', 'hours must be integers')
+        if date.weekday() >= 5:
+            raise ApiError(400, 'VALIDATION_ERROR', 'booking must be on a weekday')
+        if startHour < 7 or endHour > 20:
+            raise ApiError(400, 'VALIDATION_ERROR', 'booking must be between 07:00 and 20:00')
+        if endHour <= startHour:
+            raise ApiError(400, 'VALIDATION_ERROR', 'end hour must be after start hour')
+        if endHour - startHour > 4:
+            raise ApiError(400, 'VALIDATION_ERROR', 'booking may last at most 4 hours')
+        start_dt = datetime.combine(date, dtime(startHour))
+        now = datetime.now()
+        if start_dt <= now:
+            raise ApiError(400, 'VALIDATION_ERROR', 'booking start must be in the future')
+        if date > now.date() + timedelta(days=30):
+            raise ApiError(400, 'VALIDATION_ERROR', 'booking may be at most 30 days ahead')
+    def createBooking(self, staff, roomId, date, startHour, endHour, title=''):
+        self.validateRules(roomId, date, startHour, endHour)
+        if title is None:
+            title = ''
+        if not isinstance(title, str):
+            raise ApiError(400, 'VALIDATION_ERROR', 'title must be text')
+        if len(title) > 60:
+            raise ApiError(400, 'VALIDATION_ERROR', 'title must be at most 60 characters')
+        room = self.repo.findRoom(roomId)
+        if not room:
+            raise ApiError(404, 'ROOM_NOT_FOUND', 'room not found')
+        if room.status == RoomStatus.Closed:
+            raise ApiError(409, 'ROOM_CLOSED', 'room is closed')
+        self.repo.beginImmediate()
+        try:
+            overlaps = self.repo.findOverlappingBookings(roomId, date, startHour, endHour)
+            if overlaps:
+                nxt = self.findNextFreeHour(roomId, date, startHour)
+                self.repo.rollback()
+                msg = 'room already booked' if nxt is not None else 'room already booked; no free hour remains'
+                raise ApiError(409, 'ROOM_ALREADY_BOOKED', msg, nxt)
+            b = Booking(bookingDate=date, startHour=startHour, endHour=endHour, roomId=roomId, staffId=staff.id, title=title)
+            b.id = self.repo.insertBooking(b)
+            self.repo.commit()
+            return b
+        except ApiError:
+            raise
+        except Exception:
+            self.repo.rollback()
+            raise
+    def cancelBooking(self, staff, bookingId) -> None:
+        b = self.repo.findBooking(bookingId)
+        if not b:
+            raise ApiError(404, 'BOOKING_NOT_FOUND', 'booking not found')
+        if b.staffId != staff.id:
+            raise ApiError(403, 'FORBIDDEN', 'not your booking')
+        self.repo.deleteBooking(bookingId)
+    def listOwnBookings(self, staff):
+        return self.repo.listBookingsByStaff(staff.id)
+    def findNextFreeHour(self, roomId, date, startHour):
+        booked = self.repo.listBookingsForRoom(roomId, date)
+        for h in range(startHour + 1, 20):
+            if not any(b.startHour < h + 1 and h < b.endHour for b in booked):
+                return h
+        return None
 
-    MIN_CANCELLATION_NOTICE = timedelta(hours=2)
+class RoomService:
+    def __init__(self, repo):
+        self.repo = repo
+    def createRoom(self, name: str):
+        if not name or not name.strip():
+            raise ApiError(400, 'VALIDATION_ERROR', 'room name required')
+        name = name.strip()
+        if self.repo.findRoomByName(name):
+            raise ApiError(409, 'DUPLICATE_NAME', 'room name already exists')
+        r = Room(name=name)
+        r.id = self.repo.insertRoom(r)
+        return r
+    def renameRoom(self, roomId, newName: str):
+        r = self.repo.findRoom(roomId)
+        if not r:
+            raise ApiError(404, 'ROOM_NOT_FOUND', 'room not found')
+        if not newName or not newName.strip():
+            raise ApiError(400, 'VALIDATION_ERROR', 'room name required')
+        newName = newName.strip()
+        other = self.repo.findRoomByName(newName)
+        if other and other.id != roomId:
+            raise ApiError(409, 'DUPLICATE_NAME', 'room name already exists')
+        r.rename(newName)
+        self.repo.updateRoom(r)
+        return r
+    def closeRoom(self, roomId) -> None:
+        r = self.repo.findRoom(roomId)
+        if not r:
+            raise ApiError(404, 'ROOM_NOT_FOUND', 'room not found')
+        r.close()
+        self.repo.updateRoom(r)
+    def listOpenRooms(self):
+        return self.repo.listOpenRooms()
 
-    def __init__(
-        self, repository: BookingRepository, validator: SlotValidator | None = None
-    ) -> None:
-        self.repository = repository
-        self.validator = validator or SlotValidator()
+class StaffService:
+    def __init__(self, repo):
+        self.repo = repo
+    def createStaff(self, name: str, email: str, role: str):
+        if not name or not email:
+            raise ApiError(400, 'VALIDATION_ERROR', 'name and email required')
+        if role not in ('staff', 'admin'):
+            raise ApiError(400, 'VALIDATION_ERROR', 'invalid role')
+        s = Staff(name=name, email=email, role=role)
+        token = s.issueToken()
+        s.id = self.repo.insertStaff(s)
+        s.token = token
+        return s
+    def deleteStaff(self, staffId) -> None:
+        s = self.repo.findStaff(staffId)
+        if not s:
+            raise ApiError(404, 'STAFF_NOT_FOUND', 'staff not found')
+        self.repo.deleteStaffAndFutureBookings(staffId)
 
-    def createBooking(
-        self, staffId: int, roomId: int, slotStart: datetime | str
-    ) -> Booking:
-        slot = self._coerceSlot(slotStart)
-        if not self.validator.isFullHour(slot):
-            raise ValidationError("slot_start must be on a full hour")
-        now = datetime.now(timezone.utc)
-        if not self.validator.isFuture(slot, now):
-            raise ValidationError("slot_start must be in the future")
-        if not self.validator.isWithin30Days(slot, now):
-            raise ValidationError("slot_start must be at most 30 days in the future")
-
-        staff_id = self._coerceId(staffId, "staff_id")
-        room_id = self._coerceId(roomId, "room_id")
-
-        if self.repository.findStaff(staff_id) is None:
-            raise NotFoundError(f"staff {staff_id} not found")
-        if self.repository.findRoom(room_id) is None:
-            raise NotFoundError(f"room {room_id} not found")
-
-        return self.repository.insertBooking(staff_id, room_id, slot)
-
-    def cancelBooking(self, bookingId: int) -> None:
-        booking = self.repository.getBooking(bookingId)
-        if booking is None:
-            raise NotFoundError(f"booking {bookingId} not found")
-        if not booking.isFuture():
-            raise ConflictError("booking has already started and cannot be cancelled")
-        now = datetime.now(timezone.utc)
-        slot = booking.slotStart
-        if slot is None or slot < now + self.MIN_CANCELLATION_NOTICE:
-            raise ConflictError(
-                "booking starts in less than 2 hours and cannot be cancelled"
-            )
-        self.repository.deleteBooking(bookingId)
-
-    def listBookings(
-        self, roomId: int | None = None, date: date | None = None
-    ) -> list[Booking]:
-        return self.repository.listBookings(roomId, date)
-
-    def deleteStaff(self, staffId: int) -> None:
-        staff = self.repository.findStaff(staffId)
-        if staff is None:
-            raise NotFoundError(f"staff {staffId} not found")
-        if self.repository.hasFutureBookings(staffId, datetime.now(timezone.utc)):
-            raise ConflictError(
-                "staff member has future bookings and cannot be deleted"
-            )
-        self.repository.deleteStaff(staffId)
-
-    @staticmethod
-    def _coerceSlot(value: datetime | str) -> datetime:
-        if isinstance(value, datetime):
-            slot = value
-        elif isinstance(value, str):
-            slot = parse_slot_start(value)
-        else:
-            raise ValidationError("slot_start must be an ISO-8601 UTC timestamp")
-        if slot.tzinfo is None:
-            slot = slot.replace(tzinfo=timezone.utc)
-        return slot.astimezone(timezone.utc)
-
-    @staticmethod
-    def _coerceId(value: object, field: str) -> int:
-        if isinstance(value, bool) or not isinstance(value, int):
-            raise ValidationError(f"{field} must be an integer")
-        return value
+class RetentionJob:
+    def __init__(self, repo):
+        self.repo = repo
+    def runOnce(self) -> int:
+        cutoff = datetime.now() - timedelta(days=365)
+        n = self.repo.deleteBookingsEndedBefore(cutoff)
+        logging.getLogger('retention').info('deleted %s bookings', n)
+        return n
+    def startScheduler(self) -> None:
+        def loop():
+            while True:
+                try:
+                    self.runOnce()
+                except Exception:
+                    logging.exception('retention failed')
+                time.sleep(86400)
+        threading.Thread(target=loop, daemon=True).start()

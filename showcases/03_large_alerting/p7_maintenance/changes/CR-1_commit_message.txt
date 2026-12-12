@@ -1,8 +1,8 @@
-fix: set the SQLite busy timeout before switching to WAL mode and ret...
+feat: added a Paused rule status with pause/resume endpoints and repo...
 
-Maintenance CR-1 (corrective, patch): 1.0.0 -> 1.0.1
+Maintenance CR-1 (additive, minor): 1.0.0 -> 1.1.0
 
-Request: Bug: when the web server, collector and evaluator start at the same time on a new database, one of them sometimes crashes with "sqlite3.OperationalError: database is locked" while creating the schema and switching to WAL mode. In single-container mode the container then stops. Expected: all processes start reliably; schema creation and the WAL switch wait for the lock (busy timeout) and are safe when several processes initialise the same database at the same time.
-Fix: Set the SQLite busy timeout before switching to WAL mode and retry schema creation/WAL switching on lock errors so concurrent process startup on a fresh database succeeds.
-Aligned in this commit: requirements, all seven diagrams (P3 refine), class diagram (aligned to code: Metric.state, Metric.isStale, MetricState, _SqliteStore.busyTimeout, _SqliteStore.enableWalMode, _SqliteStore.initializeSchema, _SqliteStore.retryOnLock), code, tests, CHANGELOG.md
-New tests: tests/test_cr1_concurrent_startup.py
+Request: Users should be able to pause a rule and resume it later: a paused rule keeps all its settings and stays in the list marked as paused, but it is not evaluated and never fires until it is resumed.
+Fix: Added a Paused rule status with pause/resume endpoints and repository support so paused rules remain visible but are excluded from evaluation until resumed.
+Aligned in this commit: requirements, all seven diagrams (P3 refine), code, tests, CHANGELOG.md, deployment (regenerated in P6)
+New tests: tests/test_cr1_pause_resume.py

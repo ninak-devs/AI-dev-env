@@ -1,136 +1,248 @@
 {
   "items": [
     {
-      "kind": "attribute",
-      "direction": "missing_in_uml",
-      "class_name": "Booking",
-      "member": "room_id",
-      "severity": "info",
-      "location": "app/models.py:74",
-      "detail": "Attribute not in the conceptual diagram (implementation detail)."
-    },
-    {
-      "kind": "attribute",
-      "direction": "missing_in_uml",
-      "class_name": "Booking",
-      "member": "staff_id",
-      "severity": "info",
-      "location": "app/models.py:73",
-      "detail": "Attribute not in the conceptual diagram (implementation detail)."
-    },
-    {
-      "kind": "attribute",
-      "direction": "missing_in_uml",
-      "class_name": "BookingRepository",
-      "member": "adapter",
-      "severity": "info",
-      "location": "app/repository.py:80",
-      "detail": "Attribute not in the conceptual diagram (implementation detail)."
-    },
-    {
-      "kind": "attribute",
-      "direction": "missing_in_uml",
-      "class_name": "BookingService",
-      "member": "MIN_CANCELLATION_NOTICE",
-      "severity": "info",
-      "location": "app/service.py:64",
-      "detail": "Attribute not in the conceptual diagram (implementation detail)."
-    },
-    {
-      "kind": "attribute",
-      "direction": "missing_in_uml",
-      "class_name": "BookingService",
-      "member": "repository",
-      "severity": "info",
-      "location": "app/service.py:69",
-      "detail": "Attribute not in the conceptual diagram (implementation detail)."
-    },
-    {
-      "kind": "attribute",
-      "direction": "missing_in_uml",
-      "class_name": "BookingService",
-      "member": "validator",
-      "severity": "info",
-      "location": "app/service.py:70",
-      "detail": "Attribute not in the conceptual diagram (implementation detail)."
-    },
-    {
       "kind": "class",
       "direction": "missing_in_uml",
-      "class_name": "ConflictError",
+      "class_name": "ApiError",
       "member": "",
       "severity": "info",
-      "location": "app/models.py:15",
+      "location": "app/models.py:61",
       "detail": "Exception class: implementation detail, not modelled."
     },
     {
-      "kind": "class",
+      "kind": "attribute",
       "direction": "missing_in_uml",
-      "class_name": "NotFoundError",
-      "member": "",
+      "class_name": "Booking",
+      "member": "roomId",
       "severity": "info",
-      "location": "app/models.py:11",
-      "detail": "Exception class: implementation detail, not modelled."
+      "location": "app/models.py:45",
+      "detail": "Attribute not in the conceptual diagram (implementation detail)."
+    },
+    {
+      "kind": "attribute",
+      "direction": "missing_in_uml",
+      "class_name": "BookingHttpHandler",
+      "member": "auth",
+      "severity": "info",
+      "location": "app/web.py:10",
+      "detail": "Attribute not in the conceptual diagram (implementation detail)."
+    },
+    {
+      "kind": "attribute",
+      "direction": "missing_in_uml",
+      "class_name": "BookingHttpHandler",
+      "member": "booking_service",
+      "severity": "info",
+      "location": "app/web.py:12",
+      "detail": "Attribute not in the conceptual diagram (implementation detail)."
+    },
+    {
+      "kind": "attribute",
+      "direction": "missing_in_uml",
+      "class_name": "BookingHttpHandler",
+      "member": "repo",
+      "severity": "info",
+      "location": "app/web.py:9",
+      "detail": "Attribute not in the conceptual diagram (implementation detail)."
+    },
+    {
+      "kind": "attribute",
+      "direction": "missing_in_uml",
+      "class_name": "BookingHttpHandler",
+      "member": "room_service",
+      "severity": "info",
+      "location": "app/web.py:13",
+      "detail": "Attribute not in the conceptual diagram (implementation detail)."
+    },
+    {
+      "kind": "attribute",
+      "direction": "missing_in_uml",
+      "class_name": "BookingHttpHandler",
+      "member": "sessions",
+      "severity": "info",
+      "location": "app/web.py:11",
+      "detail": "Attribute not in the conceptual diagram (implementation detail)."
+    },
+    {
+      "kind": "attribute",
+      "direction": "missing_in_uml",
+      "class_name": "BookingHttpHandler",
+      "member": "staff_service",
+      "severity": "info",
+      "location": "app/web.py:14",
+      "detail": "Attribute not in the conceptual diagram (implementation detail)."
+    },
+    {
+      "kind": "attribute",
+      "direction": "missing_in_uml",
+      "class_name": "BookingService",
+      "member": "repo",
+      "severity": "info",
+      "location": "app/service.py:43",
+      "detail": "Attribute not in the conceptual diagram (implementation detail)."
+    },
+    {
+      "kind": "attribute",
+      "direction": "missing_in_uml",
+      "class_name": "RetentionJob",
+      "member": "repo",
+      "severity": "info",
+      "location": "app/service.py:164",
+      "detail": "Attribute not in the conceptual diagram (implementation detail)."
     },
     {
       "kind": "attribute",
       "direction": "missing_in_uml",
       "class_name": "RoomService",
-      "member": "repository",
+      "member": "repo",
       "severity": "info",
-      "location": "app/service.py:50",
+      "location": "app/service.py:111",
       "detail": "Attribute not in the conceptual diagram (implementation detail)."
     },
     {
       "kind": "attribute",
       "direction": "missing_in_uml",
-      "class_name": "SlotValidator",
-      "member": "MAX_DAYS",
+      "class_name": "SessionStore",
+      "member": "repo",
       "severity": "info",
-      "location": "app/models.py:97",
+      "location": "app/service.py:26",
       "detail": "Attribute not in the conceptual diagram (implementation detail)."
     },
     {
       "kind": "attribute",
       "direction": "missing_in_uml",
-      "class_name": "SqliteAdapter",
-      "member": "db_path",
+      "class_name": "SessionStore",
+      "member": "sessions",
       "severity": "info",
-      "location": "app/repository.py:38",
+      "location": "app/service.py:27",
+      "detail": "Attribute not in the conceptual diagram (implementation detail)."
+    },
+    {
+      "kind": "attribute",
+      "direction": "missing_in_uml",
+      "class_name": "SqliteRepository",
+      "member": "conn",
+      "severity": "info",
+      "location": "app/repository.py:16",
+      "detail": "Attribute not in the conceptual diagram (implementation detail)."
+    },
+    {
+      "kind": "attribute",
+      "direction": "missing_in_uml",
+      "class_name": "SqliteRepository",
+      "member": "lock",
+      "severity": "info",
+      "location": "app/repository.py:15",
+      "detail": "Attribute not in the conceptual diagram (implementation detail)."
+    },
+    {
+      "kind": "attribute",
+      "direction": "missing_in_uml",
+      "class_name": "SqliteRepository",
+      "member": "path",
+      "severity": "info",
+      "location": "app/repository.py:14",
+      "detail": "Attribute not in the conceptual diagram (implementation detail)."
+    },
+    {
+      "kind": "attribute",
+      "direction": "missing_in_uml",
+      "class_name": "Staff",
+      "member": "role",
+      "severity": "info",
+      "location": "app/models.py:19",
       "detail": "Attribute not in the conceptual diagram (implementation detail)."
     },
     {
       "kind": "attribute",
       "direction": "missing_in_uml",
       "class_name": "StaffService",
-      "member": "repository",
+      "member": "repo",
       "severity": "info",
-      "location": "app/service.py:22",
+      "location": "app/service.py:145",
       "detail": "Attribute not in the conceptual diagram (implementation detail)."
     },
     {
-      "kind": "class",
+      "kind": "attribute",
       "direction": "missing_in_uml",
-      "class_name": "ValidationError",
-      "member": "",
+      "class_name": "TokenAuthenticator",
+      "member": "repo",
       "severity": "info",
-      "location": "app/models.py:7",
-      "detail": "Exception class: implementation detail, not modelled."
+      "location": "app/service.py:7",
+      "detail": "Attribute not in the conceptual diagram (implementation detail)."
     }
   ],
   "checked_classes": [
+    "ApiError",
     "Booking",
-    "BookingRepository",
-    "BookingRequestHandler",
+    "BookingConflict",
+    "BookingHttpHandler",
     "BookingService",
-    "ConflictError",
-    "NotFoundError",
+    "Handler",
+    "RetentionJob",
     "Room",
     "RoomService",
-    "SlotValidator",
-    "SqliteAdapter",
+    "RoomStatus",
+    "SessionStore",
+    "SqliteRepository",
     "Staff",
     "StaffService",
-    "ValidationError"
+    "TokenAuthenticator"
+  ],
+  "diagram_items": [
+    {
+      "kind": "participant",
+      "direction": "missing_in_code",
+      "class_name": "Company Reverse Proxy",
+      "member": "",
+      "severity": "info",
+      "location": "sequence diagram",
+      "detail": "'Company Reverse Proxy' is no class in the code or the class diagram: a component, or a class that was renamed."
+    },
+    {
+      "kind": "participant",
+      "direction": "missing_in_code",
+      "class_name": "SQLite Database",
+      "member": "",
+      "severity": "info",
+      "location": "sequence diagram",
+      "detail": "'SQLite Database' is no class in the code or the class diagram: a component, or a class that was renamed."
+    },
+    {
+      "kind": "participant",
+      "direction": "missing_in_code",
+      "class_name": "Scheduler / Clock",
+      "member": "",
+      "severity": "info",
+      "location": "sequence diagram",
+      "detail": "'Scheduler / Clock' is no class in the code or the class diagram: a component, or a class that was renamed."
+    },
+    {
+      "kind": "sequence_call",
+      "direction": "missing_in_code",
+      "class_name": "BookingService",
+      "member": "listFreeHours",
+      "severity": "warning",
+      "location": "sequence diagram, line 181",
+      "detail": "The sequence diagram calls BookingService.listFreeHours(), which the code does not have."
+    },
+    {
+      "kind": "state",
+      "direction": "missing_in_code",
+      "class_name": "Confirmed",
+      "member": "",
+      "severity": "warning",
+      "location": "state machine diagram",
+      "detail": "State 'Confirmed' is not in the code as an enum value, string or name. It may be implicit (e.g. a deleted row) or missing."
+    },
+    {
+      "kind": "state",
+      "direction": "missing_in_code",
+      "class_name": "Active",
+      "member": "",
+      "severity": "warning",
+      "location": "state machine diagram",
+      "detail": "State 'Active' is not in the code as an enum value, string or name. It may be implicit (e.g. a deleted row) or missing."
+    }
   ]
 }

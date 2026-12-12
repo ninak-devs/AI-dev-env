@@ -1,21 +1,15 @@
 flowchart LR
-  User(["User"])
-  subgraph App["<<component>>\nTodoCLI Application"]
-    CP["<<component>>\nCommandParser"]
-    VAL["<<component>>\nInputValidator"]
-    SVC["<<component>>\nTaskService"]
-    REPO["<<component>>\nTaskRepository"]
-    FMT["<<component>>\nOutputFormatter"]
-    SCH["<<component>>\nSchemaInitializer"]
-  end
-  ADP["<<component>>\nSQLiteAdapter"]
-  DB[("todo.db\nSQLite file, mode 0600")]
-  User -->|"argv, exit code"| CP
-  CP -.->|"<<use>>"| VAL
-  CP -.->|"<<use>>"| SVC
-  CP -.->|"<<use>>"| FMT
-  SVC -.->|"<<use>>"| REPO
-  REPO -.->|"<<use>>"| ADP
-  SCH -.->|"<<use>>"| ADP
-  ADP -->|"parameterised SQL statements (incl. due_date, overdue predicate)"| DB
-  FMT -->|"stdout task lines; stderr overdue warning line"| User
+  CLI["<<component>>\nTaskCli"]
+  TaskService["<<component>>\nTaskService"]
+  SearchService["<<component>>\nSearchService"]
+  Validator["<<component>>\nTitleValidator"]
+  Repo["<<interface>>\nTaskRepository\n+open()\n+search()\n+save()\n+delete()"]
+  SqliteRepo["<<component>>\nSqliteTaskRepository"]
+  Store[("SQLite data file\ntodo.db")]
+  CLI -.->|"<<use>>"| TaskService
+  CLI -.->|"<<use>>"| SearchService
+  TaskService -.->|"<<use>>"| Validator
+  TaskService -.->|"<<use>>"| Repo
+  SearchService -.->|"<<use>>"| Repo
+  SqliteRepo -.->|"implements"| Repo
+  SqliteRepo -.->|"local file I/O: SQL statements and rows"| Store

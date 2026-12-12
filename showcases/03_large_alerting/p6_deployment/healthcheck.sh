@@ -1,19 +1,24 @@
 #!/bin/sh
 set -eu
 
-PORT="${WEB_PORT:-${PORT:-8000}}"
+export PYTHONPATH=/app
 
-python3 - "$PORT" <<'PY'
+python - <<'PY'
+import os
 import sys
+import urllib.error
 import urllib.request
 
-port = sys.argv[1]
-url = f"http://127.0.0.1:{port}/health"
+port = os.environ.get("WEB_PORT", "8080")
+url = f"http://127.0.0.1:{port}/"
 try:
-    with urllib.request.urlopen(url, timeout=2) as response:
-        if response.status == 200:
-            sys.exit(0)
-except Exception:
-    pass
-sys.exit(1)
+    with urllib.request.urlopen(url, timeout=5) as response:
+        if response.status >= 500:
+            sys.exit(1)
+except urllib.error.HTTPError as exc:
+    if exc.code >= 500:
+        sys.exit(1)
+except Exception as exc:
+    print(f"healthcheck failed: {exc}", file=sys.stderr)
+    sys.exit(1)
 PY

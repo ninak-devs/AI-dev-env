@@ -1,120 +1,116 @@
 sequenceDiagram
-  actor User
-  actor Operator
-  actor Provider as Simulated Provider
-  participant Web as WebServer
-  participant DB as SqliteDatabase
-  participant Store as _SqliteStore
-  participant Cfg as ConfigLoader
-  participant Col as CollectorWorker
-  participant PA as ProviderAdapter
-  participant Eval as EvaluatorWorker
-
-  Note over Web,Store: Startup: busy timeout before schema/WAL; retry on lock
-  Web->>Cfg: load()
-  Cfg-->>Web: intervals
-  Web->>Store: connect()
-  Store->>DB: open connection
-  Store->>DB: set busy_timeout
-  loop retry on sqlite3.OperationalError lock
-    Store->>DB: initializeSchema()
-  end
-  loop retry on sqlite3.OperationalError lock
-    Store->>DB: enableWalMode()
-  end
-  Col->>Cfg: load()
-  Cfg-->>Col: intervals
-  Col->>Store: connect(); set busy_timeout; initializeSchema(); enableWalMode()
-  Eval->>Cfg: load()
-  Cfg-->>Eval: intervals
-  Eval->>Store: connect(); set busy_timeout; initializeSchema(); enableWalMode()
-
-  Operator->>Web: GET /health
-  Web->>DB: SELECT 1 (connectivity check)
-  DB-->>Web: ok
-  Web-->>Operator: 200 {"status":"healthy"}
-
-  User->>Web: POST /api/users (username)
-  Web->>DB: INSERT user
-  Web-->>User: 201 user created
-
-  User->>Web: POST /api/rules (username, metricId, type, threshold, percentChange, windowMinutes)
-  Web->>DB: SELECT metric by metricId
-  DB-->>Web: metric or empty
-  Web->>Web: validate rule (metric exists, numeric, X>0, N>0, single metric class)
-  alt rule invalid
-    Web-->>User: 400 validation error
-  else rule valid
-    Web->>DB: INSERT rule (state=Armed)
-    Web-->>User: 201 rule created
-  end
-
-  User->>Web: GET /api/rules?username=alice
-  Web->>DB: SELECT rules for user
-  DB-->>Web: rules
-  Web-->>User: 200 rules
-
-  User->>Web: PUT /api/rules/{ruleId}
-  Web->>DB: UPDATE rule after validation
-  Web-->>User: 200 rule updated
-
-  User->>Web: DELETE /api/rules/{ruleId}
-  Web->>DB: DELETE rule
-  Web-->>User: 204 no content
-
-  User->>Web: GET /api/metrics
-  Web->>DB: SELECT metrics with stale state
-  DB-->>Web: metrics
-  Web-->>User: 200 metrics
-
-  User->>Web: DELETE /api/users/alice
-  Web->>DB: DELETE rules, alerts and user for alice
-  DB-->>Web: rows deleted
-  Web-->>User: 204 no content
-
-  loop every COLLECTION_INTERVAL_SECONDS
-    Col->>PA: fetch(metricId)
-    PA->>Provider: fetch(metricId)
-    alt fetch fails
-      Provider-->>PA: provider error
-      PA-->>Col: provider error
-      loop up to 3 retries with RETRY_BACKOFF_SECONDS
-        Col->>PA: fetch(metricId) retry
-        PA->>Provider: fetch(metricId) retry
-      end
-      Col->>DB: INSERT measurement (state=Stale), set metric stale flag
-    else fetch succeeds
-      Provider-->>PA: value
-      PA-->>Col: value
-      Col->>DB: INSERT measurement (state=Fresh), clear metric stale flag
+  autonumber
+  participant U as User
+  participant W as AlertWebServer
+  participant S as Scheduler
+  participant C as CollectorWorker
+  participant PW as SimulatedWeatherProvider
+  participant PM as SimulatedMarketProvider
+  participant Q as EventQueue
+  participant E as EvaluatorWorker
+  participant RR as RuleRepository
+  participant MR as MeasurementRepository
+  participant AR as AlertRepository
+  Note over S,C: Collection cycle, interval read from environment
+  S->>C: tick (collection interval elapsed)
+  C->>PW: fetchMeasurements()
+  alt weather provider responds with fresh data
+    PW-->>C: weather measurements (temperature, wind)
+    C->>MR: mark weather Metrics Fresh (clear stale)
+    C->>MR: save weather measurements (staleFlag copied from Metric = Fresh)
+    C->>Q: enqueue weather measurement events
+  else weather provider unreachable, rate-limited or returns stale data
+    loop up to 3 retries with configured backoff
+      C->>PW: fetchMeasurements() retry
+      PW-->>C: error or stale data
     end
-    Col->>DB: INSERT event (status=Pending)
+    C->>MR: mark weather Metrics Stale, alerts suppressed
   end
-
-  loop evaluator cycle
-    Eval->>DB: SELECT events WHERE status=Pending
-    DB-->>Eval: event with measurement
-    alt metric is Stale
-      Eval->>DB: UPDATE event status=Processed (evaluation skipped)
-    else metric is Fresh
-      Eval->>Eval: evaluate rules (threshold or percent-change with baseline)
-      alt condition false to true and rule Armed
-        Eval->>DB: INSERT alert (status=Pending)
-        Eval->>DB: INSERT alert event (status=Pending)
-        Eval->>DB: UPDATE rule state=Triggered
-      else rule Triggered and condition now false
-        Eval->>DB: UPDATE rule state=Armed (rearm)
-      else no crossing or no baseline
-        Eval->>Eval: keep rule state unchanged
-      end
-      Eval->>DB: UPDATE event status=Processed
+  C->>PM: fetchMeasurements()
+  alt market provider responds with fresh data
+    PM-->>C: market measurements (prices)
+    C->>MR: mark market Metrics Fresh (clear stale)
+    C->>MR: save market measurements (staleFlag copied from Metric = Fresh)
+    C->>Q: enqueue market measurement events
+  else market provider unreachable, rate-limited or returns stale data
+    loop up to 3 retries with configured backoff
+      C->>PM: fetchMeasurements() retry
+      PM-->>C: error or stale data
     end
+    C->>MR: mark market Metrics Stale, alerts suppressed
   end
-
-  loop every FRONTEND_REFRESH_SECONDS
-    User->>Web: GET /api/alerts?username=alice
-    Web->>DB: SELECT alerts for user
-    DB-->>Web: alerts with status
-    Web->>DB: UPDATE alert status=Delivered
-    Web-->>User: alerts with delivery status
+  Note over S,E: Evaluator poll loop, interval read from environment
+  S->>E: tick (poll interval elapsed)
+  loop every poll interval
+    E->>Q: dequeue unconsumed measurement events
+    Q-->>E: measurement event
+    alt Metric is Stale
+      E->>E: skip evaluation, no alert
+    else Metric is Fresh
+      E->>RR: findActive(metric) (excludes Paused rules)
+      RR-->>E: rules
+      E->>MR: findWindow(metric, windowMinutes)
+      MR-->>E: measurement series
+      E->>E: compute latest or average, check AND conditions
+      alt false-to-true crossing (Rule.lastResult == false)
+        E->>AR: save alert
+        E->>Q: enqueue alert event
+        E->>RR: updateLastResult(ruleId, true)
+      else no crossing
+        E->>RR: updateLastResult(ruleId, computedResult)
+      end
+    end
+    E->>Q: markConsumed(measurement event)
   end
+  Note over S,MR,AR: Purge cycle, interval read from environment
+  S->>MR: purgeOlderThan(48 hours)
+  S->>AR: purgeOlderThan(30 days)
+  loop alert delivery poll
+    W->>Q: dequeue alert events
+    Q-->>W: alert event
+    W->>AR: markDelivered(alert)
+    W->>Q: markConsumed(alert event)
+  end
+  U->>W: POST /rules (conditions, operator, threshold, aggregation, window)
+  W->>W: validate: max 2 conditions, AND only, above/below, window 5-60 min
+  alt invalid
+    W-->>U: 400 validation error
+  else valid
+    W->>RR: save rule
+    RR-->>W: ruleId
+    W-->>U: 201 created
+  end
+  U->>W: PUT /rules/{id} (edited rule definition)
+  W->>W: validate: max 2 conditions, AND only, above/below, window 5-60 min
+  alt invalid
+    W-->>U: 400 validation error
+  else valid
+    W->>RR: save rule
+    W-->>U: 200 updated
+  end
+  U->>W: DELETE /rules/{id}
+  W->>RR: delete(ruleId) without rule-definition validation
+  W-->>U: 204 deleted
+  U->>W: POST /rules/{id}/pause
+  W->>RR: findById(ruleId)
+  RR-->>W: rule including status
+  W->>RR: updateStatus(ruleId, Paused)
+  RR-->>W: status persisted
+  W-->>U: 200 paused
+  U->>W: POST /rules/{id}/resume
+  W->>RR: findById(ruleId)
+  RR-->>W: rule including status
+  W->>RR: updateStatus(ruleId, Active)
+  W->>RR: updateLastResult(ruleId, false)
+  RR-->>W: status persisted, lastResult reset
+  W-->>U: 200 resumed
+  U->>W: GET /rules
+  W->>RR: findVisible()
+  RR-->>W: active and paused rules
+  W-->>U: rule list with status (paused marked)
+  U->>W: GET /alerts
+  W->>AR: findRecent(30 days)
+  AR-->>W: alert rows
+  W->>MR: findCurrentMetrics()
+  MR-->>W: metrics with stale status
+  W-->>U: HTML/JSON with alerts, metrics, stale badges and rule list

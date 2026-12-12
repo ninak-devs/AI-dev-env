@@ -1,68 +1,117 @@
 classDiagram
-    class Staff {
-        +int id
-        +String email
-        +create()
-        +delete()
-    }
-
-    class Room {
-        +int id
-        +String name
-        +create()
-        +list()
-    }
-
-    class Booking {
-        +int id
-        +datetime slotStart
-        +create()
-        +cancel()
-        +isFuture()
-    }
-
-    class StaffService {
-        +createStaff(email)
-        +deleteStaff(staffId)
-        +getStaff(staffId)
-    }
-
-    class RoomService {
-        +createRoom(name)
-        +listRooms()
-    }
-
-    class BookingService {
-        +createBooking(staffId, roomId, slotStart)
-        +cancelBooking(bookingId)
-        +listBookings(roomId, date)
-        +deleteStaff(staffId)
-    }
-
-    class SlotValidator {
-        +isFullHour(slotStart)
-        +isFuture(slotStart)
-        +isWithin30Days(slotStart)
-    }
-
-    class BookingRepository {
-        +findStaff(staffId)
-        +findRoom(roomId)
-        +insertBooking(staffId, roomId, slotStart)
-        +deleteBooking(bookingId)
-        +listBookings(roomId, date)
-    }
-
-    class SqliteAdapter {
-        +query(sql, params)
-        +execute(sql, params)
-    }
-
-    Booking "0..*" --> "0..1" Staff : reserved by
-    Room "1" --> "0..*" Booking : hosts
-    StaffService "1" --> "0..*" Staff : manages
-    RoomService "1" --> "0..*" Room : manages
-    BookingService "1" --> "0..*" Booking : manages
-    BookingService --> SlotValidator : uses
-    BookingService --> BookingRepository : uses
-    BookingRepository --> SqliteAdapter : uses
+  class Staff {
+    +int id
+    +String name
+    +String email
+    +String tokenHash
+    +authenticate(token) Staff
+    +issueToken() String
+    +delete() void
+  }
+  class Room {
+    +int id
+    +String name
+    +RoomStatus status
+    +rename(newName) void
+    +close() void
+  }
+  class Booking {
+    +int id
+    +date bookingDate
+    +int startHour
+    +int endHour
+    +create() Booking
+    +cancel() void
+    +overlaps(other) bool
+  }
+  class BookingConflict {
+    +String code
+    +String message
+    +Integer nextFreeHour
+  }
+  class BookingHttpHandler {
+    +handleRequest(request) Response
+    +renderHtmlPage(staff, rooms, bookings) String
+    +parseJsonBody(request) dict
+    +readSessionCookie(request) String
+    +setSessionCookie(response, sessionId) void
+    +healthCheck() Response
+  }
+  class SessionStore {
+    +createSession(staffId) String
+    +resolveSession(sessionId) Staff
+    +destroySession(sessionId) void
+    +buildSetCookieHeader(sessionId) String
+  }
+  class TokenAuthenticator {
+    +authenticate(tokenHeader) Session
+    +hashToken(token) String
+    +requireRole(session, role) void
+  }
+  class BookingService {
+    +createBooking(staff, roomId, date, startHour, endHour) Booking
+    +cancelBooking(staff, bookingId) void
+    +listOwnBookings(staff) Booking[]
+    +validateRules(roomId, date, startHour, endHour) void
+    +findNextFreeHour(roomId, date, startHour) Integer
+  }
+  class RoomService {
+    +createRoom(name) Room
+    +renameRoom(roomId, newName) Room
+    +closeRoom(roomId) void
+    +listOpenRooms() Room[]
+  }
+  class StaffService {
+    +createStaff(name, email, role) Staff
+    +deleteStaff(staffId) void
+  }
+  class SqliteRepository {
+    +findStaffByTokenHash(hash) Staff
+    +findStaff(staffId) Staff
+    +findRoom(roomId) Room
+    +findRoomByName(name) Room
+    +findBooking(bookingId) Booking
+    +findOverlappingBookings(roomId, date, startHour, endHour) Booking[]
+    +listBookingsForRoom(roomId, date) Booking[]
+    +insertBooking(booking) int
+    +deleteBooking(bookingId) void
+    +listBookingsByStaff(staffId) Booking[]
+    +insertRoom(room) int
+    +updateRoom(room) void
+    +insertStaff(staff) int
+    +deleteStaffAndFutureBookings(staffId) void
+    +anonymizePastBookings(staffId) int
+    +deleteBookingsEndedBefore(cutoff) int
+    +healthCheck() bool
+    +beginImmediate() void
+    +commit() void
+    +rollback() void
+  }
+  class RetentionJob {
+    +runOnce() int
+    +startScheduler() void
+  }
+  class RoomStatus {
+    <<enumeration>>
+    Open
+    Closed
+  }
+  Staff "1" --> "0..*" Booking : owns
+  Room "1" --> "0..*" Booking : hosts
+  Room "1" --> "1" RoomStatus : has
+  Booking "0..1" --> "0..1" BookingConflict : reports
+  BookingHttpHandler --> TokenAuthenticator : authenticates via
+  BookingHttpHandler --> SessionStore : keeps HTML sessions
+  BookingHttpHandler --> BookingService : delegates booking calls
+  BookingHttpHandler --> RoomService : delegates room admin calls
+  BookingHttpHandler --> StaffService : delegates staff admin calls
+  TokenAuthenticator --> SqliteRepository : looks up staff
+  SessionStore ..> Staff : resolves
+  BookingService --> SqliteRepository : reads and writes bookings
+  RoomService --> SqliteRepository : reads and writes rooms
+  StaffService --> SqliteRepository : creates staff, deletes staff and future bookings, anonymizes past bookings
+  RetentionJob --> SqliteRepository : deletes expired bookings
+  BookingService ..> Booking : creates
+  BookingService ..> BookingConflict : returns
+  RoomService ..> Room : manages
+  StaffService ..> Staff : creates and deletes

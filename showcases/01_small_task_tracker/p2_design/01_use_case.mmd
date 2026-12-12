@@ -1,44 +1,29 @@
 flowchart LR
-    User(["User"])
-    subgraph SystemBoundary["Todo CLI Application"]
-        UC1(["Add Task"])
-        UC2(["List Tasks"])
-        UC3(["Update Task"])
-        UC4(["Complete Task"])
-        UC5(["Reopen Task"])
-        UC6(["Delete Task"])
-        UC7(["Search Tasks"])
-        UC8(["View Help and Exit Codes"])
-        UC9(["Validate Input"])
-        UC10(["Report Input Error"])
-        UC11(["Persist Task Data"])
-        UC12(["Report Storage Failure"])
-        UC13(["Initialise Database Schema"])
-        UC14(["Read Task Data"])
-    end
-    User --> UC1
-    User --> UC2
-    User --> UC3
-    User --> UC4
-    User --> UC5
-    User --> UC6
-    User --> UC7
-    User --> UC8
-    UC1 -.->|"<<include>>"| UC9
-    UC3 -.->|"<<include>>"| UC9
-    UC4 -.->|"<<include>>"| UC9
-    UC5 -.->|"<<include>>"| UC9
-    UC6 -.->|"<<include>>"| UC9
-    UC7 -.->|"<<include>>"| UC9
-    UC2 -.->|"<<include>>"| UC14
-    UC7 -.->|"<<include>>"| UC14
-    UC1 -.->|"<<include>>"| UC11
-    UC3 -.->|"<<include>>"| UC11
-    UC4 -.->|"<<include>>"| UC11
-    UC5 -.->|"<<include>>"| UC11
-    UC6 -.->|"<<include>>"| UC11
-    UC11 -.->|"<<include>>"| UC13
-    UC14 -.->|"<<include>>"| UC13
-    UC10 -.->|"<<extend>>"| UC9
-    UC12 -.->|"<<extend>>"| UC11
-    UC12 -.->|"<<extend>>"| UC14
+  User(["User"])
+  subgraph SystemBoundary["To-Do App"]
+    UC1(["Create Task"])
+    UC2(["View Task List"])
+    UC3(["Edit Task"])
+    UC4(["Toggle Task Completion"])
+    UC5(["Delete Task"])
+    UC6(["Search Tasks"])
+    UC7(["Filter Tasks by Completion State"])
+    UC8(["Validate Task Title"])
+    UC9(["Show No Tasks Found Message"])
+    UC10(["Report Storage Failure"])
+  end
+  User --> UC1
+  User --> UC2
+  User --> UC3
+  User --> UC4
+  User --> UC5
+  User --> UC6
+  UC1 -.->|"<<include>>"| UC8
+  UC3 -.->|"<<include>>"| UC8
+  UC1 -.->|"<<include>>"| UC2
+  UC3 -.->|"<<include>>"| UC2
+  UC4 -.->|"<<include>>"| UC2
+  UC5 -.->|"<<include>>"| UC2
+  UC7 -.->|"<<extend>>"| UC6
+  UC9 -.->|"<<extend>>"| UC6
+  UC10 -.->|"<<extend>>"| UC2

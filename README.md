@@ -30,18 +30,22 @@ disciplined maintenance, with a human review gate after every phase.
 All showcases have been run end to end (P1 to P7) with DeepSeek and Docker,
 each from the first description to a tested, verified container plus at least
 one maintenance change. They are the required small, medium and larger
-projects:
+projects. On 2026-12-12 they were run a second time with the current
+environment, from the same initial descriptions, with the compose check on;
+the first runs are in the git history (before commit `1f433d5`). Each
+showcase's `review_log/` holds every decision given at a review gate
+(`cmd_NNN.json`) and the agent's report after it (`out_NNN.txt`).
 
 | Showcase | Scope | Tests | Maintenance change | Limit found |
 | :--- | :--- | :--- | :--- | :--- |
-| `01_small_task_tracker` | CLI + SQLite | 66 tests, 90 % coverage | overdue warning, additive, 1.0.0 to 1.1.0 | first P6 repair weakened the smoke checks |
-| `02_medium_booking` | web API + HTML page + SQLite, standard library only | 73 tests, 92 % coverage | 2 h cancellation notice, additive, 1.0.0 to 2.0.0 (breaking) | a bugfix regenerates all code; a class the tests import vanished |
-| `03_large_alerting` | collector, evaluator, web server, SQLite event queue, frontend | 56 tests, 83 % coverage | startup race "database is locked", corrective, 1.0.0 to 1.0.1 | 32k token cap; the race was reproduced only with a developer hint |
+| `01_small_task_tracker` | CLI + SQLite | 130 tests, 94 % coverage | task priority (low, normal, high), additive, 1.0.0 to 1.1.0 | the P3 audit needed four rounds; each fix uncovered a new inconsistency |
+| `02_medium_booking` | web API + HTML page + SQLite, standard library only | 69 tests, 90 % coverage | booking title (at most 60 characters), additive, 1.0.0 to 1.1.0 | P4 answer cut off once; the compose file needed an `.env` that was not shipped, and P6 repeated that after the change request; the tests miss partial overlaps |
+| `03_large_alerting` | collector, evaluator, web server, SQLite event queue, frontend | 80 tests, 86 % coverage | pause and resume a rule, additive, 1.0.0 to 1.1.0 | P4 answer cut off once; the design audit did not converge; the sequence diagram calls `tick()` on the workers, which only the scheduler has |
 
-Showcase 2 uses only the standard library instead of FastAPI because the P5
-sandbox and the P6 verifier run without network and install no packages. The
-decisions and failures of every run are in [`docs/ai_log.md`](docs/ai_log.md);
-the demo steps are in [`docs/demo_p7.md`](docs/demo_p7.md).
+Showcases 2 and 3 use only the standard library instead of FastAPI because the
+P5 sandbox and the P6 verifier run without network and install no packages. The
+decisions and failures of the first runs are in [`docs/ai_log.md`](docs/ai_log.md);
+the presentation demo, made with the first runs, is in [`docs/demo_p7.md`](docs/demo_p7.md).
 
 ---
 
@@ -138,9 +142,10 @@ flowchart LR
   `create_game`), and every state must appear in the code as an enum value, a
   string or a name. Findings are *warnings* in their own table: they do not
   count as drift, because *Update diagram from code* repairs only the class
-  diagram. In the showcases this flags showcase 2's states Requested, Stored and
-  Deleted (see Known limitations); a method renamed in the code shows up as a
-  stale call in the sequence diagram.
+  diagram. In the showcases this flags, for example, showcase 3's sequence
+  diagram, which calls `tick()` on both workers while only the scheduler has
+  it; a method renamed in the code shows up as a stale call in the sequence
+  diagram.
 - **Bidirectional repair:** *Update diagram from code* rewrites the class
   diagram deterministically; *Update code from diagram* asks the LLM for the
   smallest change and checks the result again. Code changed in P7 is tested and
@@ -317,8 +322,9 @@ relations look alike and stereotypes are hidden, so Mermaid stays the default.
 .venv/bin/python scripts/run_pipeline_showcase.py 01_small_task_tracker --strict-p6-review
 ```
 
-The runs of showcases 1 (P7), 2 and 3, with every review decision and feedback text
-given at the gates, are in [`scripts/showcase_runs/`](scripts/showcase_runs/README.md).
+Every review decision and feedback text of the current showcase runs is in
+each showcase's `review_log/`; the driver that replayed them and the drivers of
+the first runs are in [`scripts/showcase_runs/`](scripts/showcase_runs/README.md).
 
 ### Run a generated deployment
 
@@ -373,19 +379,19 @@ The step-by-step script is [`docs/demo_p7.md`](docs/demo_p7.md). In short:
 
 1. Start Docker, start the app, keep *Use LLM Cache* ON, load
    `01_small_task_tracker`, open the **Start** tab.
-2. **Drift:** *Start drift check (P7)*, rename `markDone` to `complete` in
-   `showcases/01_small_task_tracker/p4_code/app/models.py`, *Reload code from
-   disk*, then repair with *Update code from diagram* and *Update diagram from
-   code*.
-3. **Maintenance:** paste the exact change request from the demo script into
-   *Maintenance* and approve the five steps: red tests, green fix,
-   additive / minor (1.0.0 to 1.1.0), aligned requirements and diagrams,
-   commit message.
+2. **Drift:** *Start drift check (P7)*, rename `toggleStatus` to `toggle` in
+   `showcases/01_small_task_tracker/p4_code/app/models.py` (or run
+   `scripts/demo_drift.py`, which adds a method), *Reload code from disk*, then
+   repair with *Update code from diagram* or *Update diagram from code*.
+3. **Maintenance:** describe a change in *Maintenance* and approve the five
+   steps: red tests, green fix, classification and version, aligned
+   requirements and diagrams with a commit message. P6 then generates the
+   deployment again for the changed code.
 
-All LLM answers for these exact inputs were cached in a dry run, so the demo
-runs fast and costs nothing on that machine. **Warm the cache on the demo
-machine first** (`.llm_cache/` is gitignored). Approvals write into
-`showcases/01_small_task_tracker/`; reset with `git checkout` afterwards.
+The presentation used the first runs of the showcases with cached LLM answers
+([`docs/demo_p7.md`](docs/demo_p7.md)); with the current showcases the LLM
+calls are new. Approvals write into `showcases/01_small_task_tracker/`; reset
+with `scripts/demo_reset.ps1` (or `git checkout`) afterwards.
 
 ---
 
@@ -394,7 +400,7 @@ machine first** (`.llm_cache/` is gitignored). Approvals write into
 Offline, no API key, no network, no Docker:
 
 ```bash
-.venv/bin/python -m pytest -q          # 250 tests, 1 opt-in Docker test skipped
+.venv/bin/python -m pytest -q          # 251 tests, 1 opt-in Docker test skipped
 ```
 
 Live Docker fixture of Person 2 (no LLM):
@@ -439,17 +445,20 @@ No LLM is involved, so the run is free and reproducible (needs Docker):
 
 | Showcase | Injected bug | Requirement | With bug | After fix |
 | :--- | :--- | :--- | :--- | :--- |
-| `01_small_task_tracker` | `markDone()` leaves the task open | REQ-1.4 | 6 failed, 60 passed | 66 passed |
-| `02_medium_booking` | `UNIQUE (room_id, slot_start)` dropped | REQ-3.2 | 5 failed, 68 passed | 73 passed |
-| `03_large_alerting` | `Armed` guard removed, rule re-fires | REQ-2.3 | 3 failed, 53 passed | 56 passed |
+| `01_small_task_tracker` | `toggleStatus()` leaves an open task open | REQ-1.4 | 11 failed, 119 passed | 130 passed |
+| `02_medium_booking` | the conflict check is skipped, a room is booked twice | REQ-2.2 | 6 failed, 63 passed | 69 passed |
+| `03_large_alerting` | the last result is ignored, a rule fires on every evaluation | REQ-2.2 | 3 failed, 77 passed | 80 passed |
 
 The evidence, including the diff and the names of the failing tests, is in
 `showcases/<name>/p5_tests/injected_bug.md` (and `.json`).
 
-A finding from choosing the bugs: making the task-tracker search case-sensitive
+Findings from choosing the bugs: making the task-tracker search case-sensitive
 is *not* a useful mutation, because SQLite's `LIKE` is already case-insensitive
 for ASCII, so the bug cannot change behaviour. A mutation is only evidence if
-it breaks a requirement.
+it breaks a requirement. And showcase 2's suite did **not** catch an overlap
+check that compares only start hours (a booking from 10 to 12 no longer blocks
+11 to 12): its tests only book identical hours, so partial overlaps are a gap
+in the generated tests.
 
 ---
 
@@ -480,11 +489,11 @@ docker/sandbox/                 # image for P5 test runs
 scripts/
   run_pipeline_showcase.py      # run a showcase through the graph from P4
   run_showcase.py, run_showcase_from_file.py, inspect_design.py   # left-wing helpers
-  showcase_runs/                # drivers and review decisions for showcases 1 (P7), 2 and 3
+  showcase_runs/                # driver of the current runs, drivers of the first runs
 showcases/
-  01_small_task_tracker/        # P1-P7
-  02_medium_booking/            # P1-P7, maintenance CR-1 (2.0.0)
-  03_large_alerting/            # P1-P7, maintenance CR-1 (1.0.1)
+  01_small_task_tracker/        # P1-P7, CR-1 task priority (1.1.0), review_log/
+  02_medium_booking/            # P1-P7, CR-1 booking title (1.1.0), review_log/
+  03_large_alerting/            # P1-P7, CR-1 pause and resume a rule (1.1.0), review_log/
 tests/                          # offline suite and opt-in Docker smoke test
 docs/                           # course brief, plan, per-person notes, AI log, demo
 ```
@@ -570,7 +579,7 @@ LLM or from the deterministic checks, forces `is_consistent = false`
   ```
   p1_requirements/   requirements.json, requirements.md
   p2_design/         01_use_case.mmd ... 07_deployment.mmd, design.json
-  p3_refined/        refined design (showcase 1)
+  p3_refined/        refined design (left-wing CLI only)
   docs/design.md     all seven views, Piz Alva style
   p4_code/           generated source + code.json
   p5_tests/          generated pytest suite + tests.json
@@ -617,8 +626,8 @@ visibly rather than quietly.
   random ports, so a replay of P5 is not deterministic. Start a demo of P7 from
   the exported artefacts instead of replaying P4 to P6.
 - Unit tests, the design audit and the health probe do not see failures between
-  processes. In showcase 3 all of them passed while a startup race crashed about
-  one start in ten.
+  processes. In the first run of showcase 3 all of them passed while a startup
+  race crashed about one start in ten.
 
 ## Known limitations
 
@@ -626,10 +635,9 @@ visibly rather than quietly.
 - By default the P6 verification runs the generated `run.sh` and
   `healthcheck.sh` in an image built from a fixed, locked-down Dockerfile; it
   does not build the generated Dockerfile or start the generated compose file.
-  Showcase 3's compose file passed that check, but its services could not
-  write to the `/data` volume and its workers inherited a web health check
-  (both fixed by hand, see its `CHANGELOG.md`; the first is now a P6
-  validation rule). The opt-in *compose check* closes the gap (see
+  In the first run of showcase 3 the compose file passed that check, but its
+  services could not write to the `/data` volume and its workers inherited a
+  web health check (both fixed by hand; the first is now a P6 validation rule). The opt-in *compose check* closes the gap (see
   [P6: the compose check](#p6-the-compose-check)); it runs the generated build
   with network access, so it is off by default.
 - The compose check runs only after the locked-down check passed, and that
@@ -642,17 +650,22 @@ visibly rather than quietly.
   plain Mermaid).
 - The *Traceability* tab links requirements to code by class and method
   names, because generated code carries no requirement ids. Only showcase 1's
-  tests name ids (for example `REQ-1.4` in a module docstring); for the others
+  tests name ids (for example `REQ-2.1` in `test_search.py`); for the others
   the link to the tests also runs by name.
-- Showcase 2's final design is marked inconsistent (4 issues). Its state
-  machine models the booking lifecycle (Requested, Stored, Deleted), but the
-  code has no status field: a booking is a row that exists or is deleted.
-  Maintenance CR-1 removed the `BookingStatus` enumeration the model had
-  added, because the code has none, and the check now reports the states as
-  missing from the class diagram. Until 2026-12-09 the stored audit still
-  said "consistent": it was written before that alignment step.
-- Large projects exceed the default `max_tokens` of 32k in P4; showcase 3 ran
-  with `LLMClient(max_tokens=96000)`.
+- The design audit does not always converge. In showcases 2 and 3 every
+  refinement round fixed the findings and the next audit found new ones, so
+  both designs were approved with open findings (see their `review_log/`).
+  Showcase 3 keeps one false positive: the rule that every status enumeration
+  needs a state machine reads `StaleStatus` as an entity "Stale", although
+  staleness is modelled on `Metric`.
+- Large projects can exceed the default `max_tokens` of 32k in P4. In the
+  current runs the answer was cut off once for showcases 2 and 3, and a retry
+  asking for compact code fit; the first run of showcase 3 needed
+  `LLMClient(max_tokens=96000)`.
+- After a change request P6 generates the deployment from scratch and does not
+  see the feedback given to the earlier one: in showcase 2 the compose file
+  again required an `.env` file that was not shipped. The compose check caught
+  it both times.
 - A P4 bugfix regenerates the whole code without seeing the current version, so
   names outside the class diagram can change and break the frozen tests.
 

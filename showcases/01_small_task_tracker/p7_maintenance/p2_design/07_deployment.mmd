@@ -1,13 +1,21 @@
 flowchart TB
-  subgraph Laptop["<<device>>\nUser Laptop (Linux / macOS / Windows)"]
-    subgraph Shell["<<executionEnvironment>>\nUser Shell (TTY)"]
-      ART1["<<artifact>>\ntodo-cli executable"]
-    end
-    subgraph FS["<<executionEnvironment>>\nLocal File System (POSIX mode 0600)"]
-      ART2["<<artifact>>\ntodo.db (SQLite database file, incl. due_date column)"]
+  subgraph PC["<<device>>\nUser Personal Computer"]
+    subgraph OSUser["<<executionEnvironment>>\nDesktop OS user account"]
+      subgraph AppProc["<<executionEnvironment>>\nToDoApp process"]
+        CLIArt["<<artifact>>\nTaskCli"]
+        SvcArt["<<artifact>>\nTaskService"]
+        SearchArt["<<artifact>>\nSearchService"]
+        ValidatorArt["<<artifact>>\nTitleValidator"]
+        RepoArt["<<artifact>>\nSqliteTaskRepository"]
+        RepoIface["<<interface>>\nTaskRepository\n(compile-time only, not deployed)"]
+      end
+      FileArt[("<<artifact>>\ntodo.db (single SQLite file)")]
     end
   end
-  NET["<<device>>\nNo Remote Node\n(no server, no cloud, no AI service, no scheduler)"]
-  Shell -->|"CLI invocation: argv, stdout, stderr (incl. overdue warning), exit code (no PII leaves the device)"| ART1
-  ART1 -->|"SQLite file I/O: parameterised SQL rows (title, tags, state, due_date, created_at, completed_at)"| ART2
-  ART1 -.->|"none: no protocol, no data crosses the device boundary"| NET
+  CLIArt -->|"in-process call: start() and task commands"| SvcArt
+  CLIArt -->|"in-process call: search query and filter"| SearchArt
+  SvcArt -->|"in-process call: validate title"| ValidatorArt
+  SvcArt -->|"in-process call: open() and repository calls via TaskRepository"| RepoArt
+  SearchArt -->|"in-process call: SQL SELECT with optional LIKE and status filter via TaskRepository"| RepoArt
+  RepoArt -.->|"realizes"| RepoIface
+  RepoArt -->|"local file I/O: SQLite pages (no network, no PII leaves the device)"| FileArt

@@ -1,39 +1,66 @@
 {
   "files": {
-    "app/__init__.py": "\"\"\"Weather & stock alerting application package.\"\"\"\n\n__all__ = [\"models\", \"repository\", \"service\", \"cli\"]\n",
-    "app/cli.py": "\"\"\"Command line entry point for the web, collector and evaluator processes.\"\"\"\n\nfrom __future__ import annotations\n\nimport argparse\nimport logging\nimport os\nimport signal\nimport sys\nimport threading\nfrom typing import List, Optional\n\nfrom .models import Config\nfrom .repository import EventQueue, Repository\nfrom .service import CollectorWorker, EvaluatorWorker, WebServer\n\nlogger = logging.getLogger(__name__)\n\n\ndef _buildParser() -> argparse.ArgumentParser:\n    parser = argparse.ArgumentParser(\n        prog=\"app\",\n        description=\"Weather & stock alerting system (standard library only).\",\n    )\n    parser.add_argument(\n        \"command\",\n        choices=[\"web\", \"collector\", \"evaluator\", \"all\", \"init-db\"],\n        help=\"process to start\",\n    )\n    parser.add_argument(\"--port\", type=int, default=None, help=\"override the web port\")\n    parser.add_argument(\n        \"--log-level\",\n        default=os.environ.get(\"LOG_LEVEL\", \"INFO\"),\n        help=\"logging level (default: INFO)\",\n    )\n    return parser\n\n\ndef _configureLogging(level: str) -> None:\n    try:\n        numeric = getattr(logging, str(level).upper())\n    except AttributeError:\n        numeric = logging.INFO\n    if not isinstance(numeric, int):\n        numeric = logging.INFO\n    logging.basicConfig(\n        level=numeric,\n        format=\"%(asctime)s %(levelname)s %(name)s %(message)s\",\n    )\n\n\ndef _runAll(config: Config) -> int:\n    repository = Repository(config.dbPath)\n    eventQueue = EventQueue(config.dbPath)\n    collector = CollectorWorker(config, repository, eventQueue)\n    evaluator = EvaluatorWorker(config, repository, eventQueue)\n    web = WebServer(config, repository, eventQueue)\n\n    stopEvent = threading.Event()\n\n    def _shutdown(signum, frame) -> None:  # noqa: ARG001\n        logger.info(\"received signal %s, shutting down\", signum)\n        collector.stop()\n        evaluator.stop()\n        stopEvent.set()\n\n    signal.signal(signal.SIGINT, _shutdown)\n    signal.signal(signal.SIGTERM, _shutdown)\n\n    threads: List[threading.Thread] = [\n        threading.Thread(target=collector.run, name=\"collector\", daemon=True),\n        threading.Thread(target=evaluator.run, name=\"evaluator\", daemon=True),\n        threading.Thread(target=web.serve, name=\"web\", daemon=True),\n    ]\n    for thread in threads:\n        thread.start()\n\n    while not stopEvent.is_set():\n        stopEvent.wait(0.5)\n    return 0\n\n\ndef main(argv: Optional[List[str]] = None) -> int:\n    args = _buildParser().parse_args(argv)\n    _configureLogging(args.log_level)\n\n    config = Config.load()\n    if args.port is not None:\n        if args.port <= 0 or args.port > 65535:\n            logger.error(\"invalid port: %s\", args.port)\n            return 2\n        config.port = args.port\n\n    if args.command == \"init-db\":\n        Repository(config.dbPath)\n        EventQueue(config.dbPath)\n        logger.info(\"database initialised at %s\", config.dbPath)\n        return 0\n\n    if args.command == \"web\":\n        repository = Repository(config.dbPath)\n        eventQueue = EventQueue(config.dbPath)\n        WebServer(config, repository, eventQueue).serve()\n        return 0\n\n    if args.command == \"collector\":\n        repository = Repository(config.dbPath)\n        eventQueue = EventQueue(config.dbPath)\n        worker = CollectorWorker(config, repository, eventQueue)\n        signal.signal(signal.SIGTERM, lambda *_: worker.stop())\n        signal.signal(signal.SIGINT, lambda *_: worker.stop())\n        worker.run()\n        return 0\n\n    if args.command == \"evaluator\":\n        repository = Repository(config.dbPath)\n        eventQueue = EventQueue(config.dbPath)\n        worker = EvaluatorWorker(config, repository, eventQueue)\n        signal.signal(signal.SIGTERM, lambda *_: worker.stop())\n        signal.signal(signal.SIGINT, lambda *_: worker.stop())\n        worker.run()\n        return 0\n\n    return _runAll(config)\n\n\nif __name__ == \"__main__\":  # pragma: no cover\n    sys.exit(main())\n",
-    "app/models.py": "\"\"\"Domain model, enumerations, provider adapters and the rule engine.\n\nOnly the Python standard library is used.\n\"\"\"\n\nfrom __future__ import annotations\n\nimport enum\nimport logging\nimport os\nimport random\nimport threading\nfrom dataclasses import dataclass, field\nfrom datetime import datetime, timedelta, timezone\nfrom typing import Any, Dict, List, Optional\n\nlogger = logging.getLogger(__name__)\n\n\n# ---------------------------------------------------------------------------\n# helpers\n# ---------------------------------------------------------------------------\ndef utcnow() -> str:\n    \"\"\"Return the current UTC time as a sortable ISO-8601 string.\"\"\"\n    return datetime.now(timezone.utc).isoformat()\n\n\ndef iso_before(\n    seconds: float = 0.0,\n    minutes: float = 0.0,\n    hours: float = 0.0,\n    days: float = 0.0,\n) -> str:\n    \"\"\"Return an ISO-8601 timestamp ``delta`` before now.\"\"\"\n    delta = timedelta(seconds=seconds, minutes=minutes, hours=hours, days=days)\n    return (datetime.now(timezone.utc) - delta).isoformat()\n\n\ndef _is_number(value: Any) -> bool:\n    if isinstance(value, bool):\n        return False\n    if not isinstance(value, (int, float)):\n        return False\n    return value == value and value not in (float(\"inf\"), float(\"-inf\"))\n\n\n# ---------------------------------------------------------------------------\n# exceptions\n# ---------------------------------------------------------------------------\nclass AppError(Exception):\n    \"\"\"Base class for every application level error.\"\"\"\n\n\nclass ValidationError(AppError):\n    \"\"\"Raised when external input does not satisfy the domain rules.\"\"\"\n\n\nclass ProviderError(AppError):\n    \"\"\"Raised by a provider adapter when a value cannot be fetched.\"\"\"\n\n\nclass NotFoundError(AppError):\n    \"\"\"Raised when a requested entity does not exist.\"\"\"\n\n\n# ---------------------------------------------------------------------------\n# enumerations\n# ---------------------------------------------------------------------------\nclass RuleState(enum.Enum):\n    Armed = \"Armed\"\n    Triggered = \"Triggered\"\n\n\nclass MeasurementState(enum.Enum):\n    Fresh = \"Fresh\"\n    Stale = \"Stale\"\n\n\nclass EventStatus(enum.Enum):\n    Pending = \"Pending\"\n    Processed = \"Processed\"\n\n\nclass AlertStatus(enum.Enum):\n    Pending = \"Pending\"\n    Delivered = \"Delivered\"\n\n\nclass RuleType(enum.Enum):\n    Threshold = \"Threshold\"\n    PercentChange = \"PercentChange\"\n\n\n# ---------------------------------------------------------------------------\n# domain classes\n# ---------------------------------------------------------------------------\n@dataclass\nclass User:\n    \"\"\"A user identified by username only (no email, no password).\"\"\"\n\n    username: str\n    createdAt: str = field(default_factory=utcnow)\n    _repository: Any = field(default=None, repr=False, compare=False)\n\n    def createRule(self) -> \"Rule\":\n        \"\"\"Return a new, unvalidated rule owned by this user.\"\"\"\n        return Rule(username=self.username)\n\n    def deleteAccount(self) -> None:\n        \"\"\"Delete this user together with all of their rules and alerts.\"\"\"\n        if self._repository is None:\n            raise AppError(\"user is not attached to a repository\")\n        self._repository.deleteUser(self.username)\n\n\n@dataclass\nclass Rule:\n    \"\"\"A threshold or percent-change rule on a single metric.\"\"\"\n\n    ruleId: int = 0\n    metricId: str = \"\"\n    type: RuleType = RuleType.Threshold\n    threshold: float = 0.0\n    percentChange: float = 0.0\n    windowMinutes: int = 0\n    state: RuleState = RuleState.Armed\n    username: str = \"\"\n    direction: str = \"above\"\n    baselineValue: Optional[float] = field(default=None, repr=False, compare=False)\n\n    def validate(self) -> None:\n        \"\"\"Validate the rule definition, raising :class:`ValidationError`.\"\"\"\n        if not isinstance(self.metricId, str) or not self.metricId.strip():\n            raise ValidationError(\"metricId is required\")\n        if \",\" in self.metricId:\n            raise ValidationError(\n                \"a rule must reference exactly one metric; combined weather and \"\n                \"stock conditions are not supported\"\n            )\n        if not isinstance(self.type, RuleType):\n            raise ValidationError(\"type must be a RuleType\")\n        if self.type is RuleType.Threshold:\n            if not _is_number(self.threshold):\n                raise ValidationError(\"threshold must be numeric\")\n            if self.direction not in (\"above\", \"below\"):\n                raise ValidationError(\"direction must be 'above' or 'below'\")\n        else:\n            if not _is_number(self.percentChange) or float(self.percentChange) <= 0:\n                raise ValidationError(\"percentChange must be greater than 0\")\n            if (\n                isinstance(self.windowMinutes, bool)\n                or not isinstance(self.windowMinutes, int)\n                or self.windowMinutes <= 0\n            ):\n                raise ValidationError(\"windowMinutes must be a positive integer\")\n\n    def evaluate(self, measurement: \"Measurement\") -> None:\n        \"\"\"Update this rule's state for the given measurement.\"\"\"\n        if measurement.state is MeasurementState.Stale:\n            return\n        engine = RuleEngine()\n        condition = engine.evaluate(self, measurement)\n        if condition and self.state is RuleState.Armed:\n            self.state = RuleState.Triggered\n        elif not condition and self.state is RuleState.Triggered:\n            engine.rearm(self)\n\n\n@dataclass\nclass Metric:\n    \"\"\"A single measurable series (e.g. temperature in Zurich).\"\"\"\n\n    metricId: str\n    kind: str\n    location: str\n    unit: str\n    _latest: Optional[\"Measurement\"] = field(default=None, repr=False, compare=False)\n\n    def latestMeasurement(self) -> Optional[\"Measurement\"]:\n        return self._latest\n\n\n@dataclass\nclass Measurement:\n    \"\"\"A value collected for a metric at a point in time.\"\"\"\n\n    measurementId: int = 0\n    value: float = 0.0\n    collectedAt: str = field(default_factory=utcnow)\n    state: MeasurementState = MeasurementState.Fresh\n    metricId: str = \"\"\n\n    def isStale(self) -> bool:\n        return self.state is MeasurementState.Stale\n\n\n@dataclass\nclass Event:\n    \"\"\"A measurement event travelling through the SQLite event queue.\"\"\"\n\n    eventId: int = 0\n    eventType: str = \"measurement\"\n    status: EventStatus = EventStatus.Pending\n    processedAt: Optional[str] = None\n    createdAt: str = field(default_factory=utcnow)\n    payload: Dict[str, Any] = field(default_factory=dict)\n\n    def markProcessed(self) -> None:\n        self.status = EventStatus.Processed\n        self.processedAt = utcnow()\n\n\n@dataclass\nclass Alert:\n    \"\"\"An alert produced when a rule crosses from false to true.\"\"\"\n\n    alertId: int = 0\n    triggerValue: float = 0.0\n    triggeredAt: str = field(default_factory=utcnow)\n    status: AlertStatus = AlertStatus.Pending\n    ruleId: int = 0\n    username: str = \"\"\n    metricId: str = \"\"\n    measurementAt: str = \"\"\n\n    def markDelivered(self) -> None:\n        self.status = AlertStatus.Delivered\n\n\n# ---------------------------------------------------------------------------\n# provider adapters\n# ---------------------------------------------------------------------------\nclass ProviderAdapter:\n    \"\"\"Interface every metric provider must implement.\"\"\"\n\n    def fetch(self, metricId: str) -> Measurement:  # pragma: no cover - interface\n        raise NotImplementedError\n\n    def metricIds(self) -> List[str]:  # pragma: no cover - interface\n        raise NotImplementedError\n\n\nclass SimulatedWeatherProvider(ProviderAdapter):\n    \"\"\"Random-walk weather provider for five cities (no network calls).\"\"\"\n\n    CITIES = (\"Zurich\", \"London\", \"New York\", \"Tokyo\", \"Sydney\")\n    KINDS = (\"temperature\", \"wind\")\n    UNITS = {\"temperature\": \"C\", \"wind\": \"km/h\"}\n    BASE = {\"temperature\": 15.0, \"wind\": 12.0}\n    STEP = {\"temperature\": 1.5, \"wind\": 2.0}\n\n    def __init__(self, failureRate: float = 0.0, rng: Optional[random.Random] = None) -> None:\n        self.failureRate = max(0.0, min(1.0, float(failureRate)))\n        self._rng = rng if rng is not None else random.Random()\n        self._values: Dict[str, float] = {}\n        self._lock = threading.Lock()\n        self._metricIds = [\n            f\"weather:{city}:{kind}\" for city in self.CITIES for kind in self.KINDS\n        ]\n        self._metricIdSet = set(self._metricIds)\n\n    def metricIds(self) -> List[str]:\n        return list(self._metricIds)\n\n    def fetch(self, metricId: str) -> Measurement:\n        if metricId not in self._metricIdSet:\n            raise ValidationError(f\"unknown weather metric: {metricId}\")\n        if self._rng.random() < self.failureRate:\n            raise ProviderError(f\"simulated weather provider failure for {metricId}\")\n        kind = metricId.split(\":\")[2]\n        with self._lock:\n            current = self._values.get(metricId, self.BASE[kind])\n            step = self.STEP[kind]\n            value = current + self._rng.uniform(-step, step)\n            if kind == \"wind\":\n                value = max(0.0, value)\n            self._values[metricId] = value\n        return Measurement(\n            value=round(value, 2),\n            collectedAt=utcnow(),\n            state=MeasurementState.Fresh,\n            metricId=metricId,\n        )\n\n\nclass SimulatedStockProvider(ProviderAdapter):\n    \"\"\"Random-walk stock price provider for five symbols (no network calls).\"\"\"\n\n    SYMBOLS = (\"ABC\", \"DEF\", \"GHI\", \"JKL\", \"MNO\")\n    KINDS = (\"price\",)\n    UNITS = {\"price\": \"USD\"}\n    BASE = {\"price\": 100.0}\n    STEP = {\"price\": 3.0}\n\n    def __init__(self, failureRate: float = 0.0, rng: Optional[random.Random] = None) -> None:\n        self.failureRate = max(0.0, min(1.0, float(failureRate)))\n        self._rng = rng if rng is not None else random.Random()\n        self._values: Dict[str, float] = {}\n        self._lock = threading.Lock()\n        self._metricIds = [\n            f\"stock:{symbol}:{kind}\" for symbol in self.SYMBOLS for kind in self.KINDS\n        ]\n        self._metricIdSet = set(self._metricIds)\n\n    def metricIds(self) -> List[str]:\n        return list(self._metricIds)\n\n    def fetch(self, metricId: str) -> Measurement:\n        if metricId not in self._metricIdSet:\n            raise ValidationError(f\"unknown stock metric: {metricId}\")\n        if self._rng.random() < self.failureRate:\n            raise ProviderError(f\"simulated stock provider failure for {metricId}\")\n        kind = metricId.split(\":\")[2]\n        with self._lock:\n            current = self._values.get(metricId, self.BASE[kind])\n            step = self.STEP[kind]\n            value = max(0.01, current + self._rng.uniform(-step, step))\n            self._values[metricId] = value\n        return Measurement(\n            value=round(value, 2),\n            collectedAt=utcnow(),\n            state=MeasurementState.Fresh,\n            metricId=metricId,\n        )\n\n\n# ---------------------------------------------------------------------------\n# rule engine\n# ---------------------------------------------------------------------------\nclass RuleEngine:\n    \"\"\"Stateless evaluation of rule conditions against a measurement.\"\"\"\n\n    def evaluate(self, rule: Rule, measurement: Measurement) -> bool:\n        \"\"\"Return ``True`` when the rule condition currently holds.\"\"\"\n        if measurement.state is MeasurementState.Stale:\n            return False\n        if rule.type is RuleType.Threshold:\n            if rule.direction == \"below\":\n                return float(measurement.value) < float(rule.threshold)\n            return float(measurement.value) > float(rule.threshold)\n        baseline = rule.baselineValue\n        if baseline is None or float(baseline) == 0.0:\n            return False\n        change = abs(float(measurement.value) - float(baseline)) / abs(float(baseline)) * 100.0\n        return change > float(rule.percentChange)\n\n    def hasBaseline(self, rule: Rule) -> bool:\n        return rule.baselineValue is not None\n\n    def rearm(self, rule: Rule) -> None:\n        rule.state = RuleState.Armed\n\n\n# ---------------------------------------------------------------------------\n# configuration\n# ---------------------------------------------------------------------------\ndef _env_positive_float(name: str, default: float) -> float:\n    raw = os.environ.get(name)\n    if raw is None or not str(raw).strip():\n        return default\n    try:\n        value = float(str(raw).strip())\n    except (TypeError, ValueError):\n        logger.warning(\"invalid %s=%r, using default %s\", name, raw, default)\n        return default\n    if value != value or value in (float(\"inf\"), float(\"-inf\")) or value <= 0:\n        logger.warning(\"invalid %s=%r, using default %s\", name, raw, default)\n        return default\n    return value\n\n\ndef _env_backoff(name: str, default: List[float]) -> List[float]:\n    raw = os.environ.get(name)\n    if raw is None or not str(raw).strip():\n        return list(default)\n    parts = [p.strip() for p in str(raw).split(\",\") if p.strip()]\n    if len(parts) != 3:\n        logger.warning(\"invalid %s=%r, using default %s\", name, raw, default)\n        return list(default)\n    values: List[float] = []\n    for part in parts:\n        try:\n            value = float(part)\n        except (TypeError, ValueError):\n            logger.warning(\"invalid %s=%r, using default %s\", name, raw, default)\n            return list(default)\n        if value != value or value in (float(\"inf\"), float(\"-inf\")) or value < 0:\n            logger.warning(\"invalid %s=%r, using default %s\", name, raw, default)\n            return list(default)\n        values.append(value)\n    return values\n\n\ndef _env_int(name: str, default: int) -> int:\n    raw = os.environ.get(name)\n    if raw is None or not str(raw).strip():\n        return default\n    try:\n        value = int(str(raw).strip())\n    except (TypeError, ValueError):\n        logger.warning(\"invalid %s=%r, using default %s\", name, raw, default)\n        return default\n    if value <= 0:\n        return default\n    return value\n\n\ndef _env_rate(name: str, default: float) -> float:\n    raw = os.environ.get(name)\n    if raw is None or not str(raw).strip():\n        return default\n    try:\n        value = float(str(raw).strip())\n    except (TypeError, ValueError):\n        logger.warning(\"invalid %s=%r, using default %s\", name, raw, default)\n        return default\n    if value != value or value in (float(\"inf\"), float(\"-inf\")):\n        return default\n    return max(0.0, min(1.0, value))\n\n\n@dataclass\nclass Config:\n    \"\"\"Runtime configuration read from environment variables.\"\"\"\n\n    collectionInterval: float = 10.0\n    retryBackoff: List[float] = field(default_factory=lambda: [1.0, 2.0, 4.0])\n    frontendRefresh: float = 10.0\n    dbPath: str = \"alerts.db\"\n    port: int = 8000\n    failureRate: float = 0.0\n\n    @classmethod\n    def load(cls) -> \"Config\":\n        return cls(\n            collectionInterval=_env_positive_float(\"COLLECTION_INTERVAL_SECONDS\", 10.0),\n            retryBackoff=_env_backoff(\"RETRY_BACKOFF_SECONDS\", [1.0, 2.0, 4.0]),\n            frontendRefresh=_env_positive_float(\"FRONTEND_REFRESH_SECONDS\", 10.0),\n            dbPath=(os.environ.get(\"DB_PATH\") or \"alerts.db\").strip() or \"alerts.db\",\n            port=_env_int(\"PORT\", 8000),\n            failureRate=_env_rate(\"FAILURE_RATE\", 0.0),\n        )\n",
-    "app/repository.py": "\"\"\"SQLite persistence layer: :class:`Repository` and :class:`EventQueue`.\"\"\"\n\nfrom __future__ import annotations\n\nimport json\nimport logging\nimport os\nimport sqlite3\nimport time\nfrom contextlib import contextmanager\nfrom datetime import datetime, timedelta, timezone\nfrom typing import Any, Dict, Iterator, List, Optional\n\nfrom .models import (\n    Alert,\n    AlertStatus,\n    Event,\n    EventStatus,\n    Measurement,\n    MeasurementState,\n    Metric,\n    NotFoundError,\n    Rule,\n    RuleState,\n    RuleType,\n    SimulatedStockProvider,\n    SimulatedWeatherProvider,\n    User,\n    ValidationError,\n    utcnow,\n)\n\nlogger = logging.getLogger(__name__)\n\n\n_SCHEMA = \"\"\"\nCREATE TABLE IF NOT EXISTS users (\n    username TEXT PRIMARY KEY,\n    createdAt TEXT NOT NULL\n);\n\nCREATE TABLE IF NOT EXISTS metrics (\n    metricId TEXT PRIMARY KEY,\n    kind TEXT NOT NULL,\n    location TEXT NOT NULL,\n    unit TEXT NOT NULL\n);\n\nCREATE TABLE IF NOT EXISTS rules (\n    ruleId INTEGER PRIMARY KEY AUTOINCREMENT,\n    username TEXT NOT NULL,\n    metricId TEXT NOT NULL,\n    type TEXT NOT NULL,\n    threshold REAL NOT NULL DEFAULT 0,\n    percentChange REAL NOT NULL DEFAULT 0,\n    windowMinutes INTEGER NOT NULL DEFAULT 0,\n    state TEXT NOT NULL DEFAULT 'Armed',\n    direction TEXT NOT NULL DEFAULT 'above'\n);\nCREATE INDEX IF NOT EXISTS idx_rules_metric ON rules(metricId);\nCREATE INDEX IF NOT EXISTS idx_rules_user ON rules(username);\n\nCREATE TABLE IF NOT EXISTS measurements (\n    measurementId INTEGER PRIMARY KEY AUTOINCREMENT,\n    metricId TEXT NOT NULL,\n    value REAL NOT NULL,\n    collectedAt TEXT NOT NULL,\n    state TEXT NOT NULL\n);\nCREATE INDEX IF NOT EXISTS idx_measurements_metric_time\n    ON measurements(metricId, collectedAt);\n\nCREATE TABLE IF NOT EXISTS events (\n    eventId INTEGER PRIMARY KEY AUTOINCREMENT,\n    eventType TEXT NOT NULL,\n    status TEXT NOT NULL DEFAULT 'Pending',\n    processedAt TEXT,\n    createdAt TEXT NOT NULL,\n    payload TEXT NOT NULL DEFAULT '{}'\n);\nCREATE INDEX IF NOT EXISTS idx_events_status ON events(status, eventId);\n\nCREATE TABLE IF NOT EXISTS alerts (\n    alertId INTEGER PRIMARY KEY AUTOINCREMENT,\n    ruleId INTEGER NOT NULL,\n    username TEXT NOT NULL,\n    metricId TEXT NOT NULL,\n    triggerValue REAL NOT NULL,\n    triggeredAt TEXT NOT NULL,\n    measurementAt TEXT NOT NULL,\n    status TEXT NOT NULL DEFAULT 'Pending'\n        CHECK (status IN ('Pending', 'Delivered'))\n);\nCREATE INDEX IF NOT EXISTS idx_alerts_user ON alerts(username, alertId);\n\"\"\"\n\n\n_BUSY_TIMEOUT_MS = 30000\n_RETRY_ATTEMPTS = 10\n\n\ndef _isLockError(exc: sqlite3.OperationalError) -> bool:\n    message = str(exc).lower()\n    return \"locked\" in message or \"busy\" in message\n\n\ndef _executescriptWithRetry(conn: sqlite3.Connection, script: str) -> None:\n    \"\"\"Run a schema script, retrying while another process holds the lock.\"\"\"\n    delay = 0.05\n    for attempt in range(_RETRY_ATTEMPTS):\n        try:\n            conn.executescript(script)\n            return\n        except sqlite3.OperationalError as exc:\n            if attempt == _RETRY_ATTEMPTS - 1 or not _isLockError(exc):\n                raise\n            time.sleep(delay)\n            delay = min(delay * 2, 1.0)\n\n\nclass _SqliteStore:\n    \"\"\"Shared connection handling for the SQLite backed stores.\"\"\"\n\n    def __init__(self, dbPath: str) -> None:\n        if not isinstance(dbPath, str) or not dbPath.strip():\n            raise ValidationError(\"dbPath must be a non-empty string\")\n        self.dbPath = dbPath\n        directory = os.path.dirname(os.path.abspath(dbPath))\n        if directory:\n            os.makedirs(directory, exist_ok=True)\n\n    @staticmethod\n    def _enableWal(conn: sqlite3.Connection) -> None:\n        \"\"\"Switch to WAL mode, waiting for the lock if another process holds it.\"\"\"\n        delay = 0.05\n        for attempt in range(_RETRY_ATTEMPTS):\n            try:\n                conn.execute(\"PRAGMA journal_mode=WAL\")\n                return\n            except sqlite3.OperationalError as exc:\n                if attempt == _RETRY_ATTEMPTS - 1 or not _isLockError(exc):\n                    raise\n                time.sleep(delay)\n                delay = min(delay * 2, 1.0)\n\n    @contextmanager\n    def connect(self) -> Iterator[sqlite3.Connection]:\n        conn = sqlite3.connect(self.dbPath, timeout=30.0)\n        conn.row_factory = sqlite3.Row\n        try:\n            conn.execute(f\"PRAGMA busy_timeout={_BUSY_TIMEOUT_MS}\")\n            self._enableWal(conn)\n            conn.execute(\"PRAGMA foreign_keys=ON\")\n            yield conn\n            conn.commit()\n        except Exception:\n            conn.rollback()\n            raise\n        finally:\n            conn.close()\n\n\nclass Repository(_SqliteStore):\n    \"\"\"Stores users, metrics, rules, measurements and alerts.\"\"\"\n\n    def __init__(self, dbPath: str = \"alerts.db\") -> None:\n        super().__init__(dbPath)\n        self._initSchema()\n\n    # -- schema ------------------------------------------------------------\n    def _initSchema(self) -> None:\n        with self.connect() as conn:\n            _executescriptWithRetry(conn, _SCHEMA)\n        self._seedMetrics()\n\n    def _seedMetrics(self) -> None:\n        weather = SimulatedWeatherProvider()\n        stocks = SimulatedStockProvider()\n        rows: List[tuple] = []\n        for metricId in weather.metricIds():\n            _, city, kind = metricId.split(\":\")\n            rows.append((metricId, kind, city, weather.UNITS[kind]))\n        for metricId in stocks.metricIds():\n            _, symbol, kind = metricId.split(\":\")\n            rows.append((metricId, kind, symbol, stocks.UNITS[kind]))\n        with self.connect() as conn:\n            conn.executemany(\n                \"INSERT OR IGNORE INTO metrics(metricId, kind, location, unit) \"\n                \"VALUES (?, ?, ?, ?)\",\n                rows,\n            )\n\n    # -- users -------------------------------------------------------------\n    def createUser(self, username: str) -> User:\n        if not isinstance(username, str) or not username.strip():\n            raise ValidationError(\"username is required\")\n        username = username.strip()\n        if len(username) > 64:\n            raise ValidationError(\"username must be at most 64 characters\")\n        user = User(username=username)\n        with self.connect() as conn:\n            conn.execute(\n                \"INSERT OR IGNORE INTO users(username, createdAt) VALUES (?, ?)\",\n                (user.username, user.createdAt),\n            )\n            row = conn.execute(\n                \"SELECT username, createdAt FROM users WHERE username = ?\",\n                (username,),\n            ).fetchone()\n        return User(username=row[\"username\"], createdAt=row[\"createdAt\"])\n\n    def getUser(self, username: str) -> Optional[User]:\n        with self.connect() as conn:\n            row = conn.execute(\n                \"SELECT username, createdAt FROM users WHERE username = ?\",\n                (username,),\n            ).fetchone()\n        if row is None:\n            return None\n        return User(username=row[\"username\"], createdAt=row[\"createdAt\"])\n\n    def listUsers(self) -> List[User]:\n        with self.connect() as conn:\n            rows = conn.execute(\n                \"SELECT username, createdAt FROM users ORDER BY username\"\n            ).fetchall()\n        return [User(username=r[\"username\"], createdAt=r[\"createdAt\"]) for r in rows]\n\n    def deleteUser(self, username: str) -> None:\n        with self.connect() as conn:\n            conn.execute(\"DELETE FROM alerts WHERE username = ?\", (username,))\n            conn.execute(\"DELETE FROM rules WHERE username = ?\", (username,))\n            cursor = conn.execute(\"DELETE FROM users WHERE username = ?\", (username,))\n            if cursor.rowcount == 0:\n                raise NotFoundError(f\"user not found: {username}\")\n\n    # -- metrics -----------------------------------------------------------\n    def findMetric(self, metricId: str) -> Optional[Metric]:\n        with self.connect() as conn:\n            row = conn.execute(\n                \"SELECT metricId, kind, location, unit FROM metrics WHERE metricId = ?\",\n                (metricId,),\n            ).fetchone()\n        if row is None:\n            return None\n        return Metric(\n            metricId=row[\"metricId\"],\n            kind=row[\"kind\"],\n            location=row[\"location\"],\n            unit=row[\"unit\"],\n        )\n\n    def listMetrics(self) -> List[Metric]:\n        with self.connect() as conn:\n            rows = conn.execute(\n                \"SELECT metricId, kind, location, unit FROM metrics ORDER BY metricId\"\n            ).fetchall()\n            metrics: List[Metric] = []\n            for row in rows:\n                metric = Metric(\n                    metricId=row[\"metricId\"],\n                    kind=row[\"kind\"],\n                    location=row[\"location\"],\n                    unit=row[\"unit\"],\n                )\n                metric._latest = self._latestMeasurement(conn, metric.metricId)\n                metrics.append(metric)\n        return metrics\n\n    # -- measurements ------------------------------------------------------\n    def saveMeasurement(self, measurement: Measurement) -> Measurement:\n        if not isinstance(measurement, Measurement):\n            raise ValidationError(\"measurement must be a Measurement\")\n        if not measurement.metricId:\n            raise ValidationError(\"measurement.metricId is required\")\n        with self.connect() as conn:\n            cursor = conn.execute(\n                \"INSERT INTO measurements(metricId, value, collectedAt, state) \"\n                \"VALUES (?, ?, ?, ?)\",\n                (\n                    measurement.metricId,\n                    float(measurement.value),\n                    measurement.collectedAt,\n                    measurement.state.value,\n                ),\n            )\n            measurement.measurementId = int(cursor.lastrowid)\n        return measurement\n\n    def getMeasurement(self, measurementId: int) -> Optional[Measurement]:\n        with self.connect() as conn:\n            row = conn.execute(\n                \"SELECT * FROM measurements WHERE measurementId = ?\",\n                (int(measurementId),),\n            ).fetchone()\n        return self._rowToMeasurement(row) if row is not None else None\n\n    def latestMeasurement(self, metricId: str) -> Optional[Measurement]:\n        with self.connect() as conn:\n            return self._latestMeasurement(conn, metricId)\n\n    @staticmethod\n    def _latestMeasurement(conn: sqlite3.Connection, metricId: str) -> Optional[Measurement]:\n        row = conn.execute(\n            \"SELECT * FROM measurements WHERE metricId = ? \"\n            \"ORDER BY collectedAt DESC, measurementId DESC LIMIT 1\",\n            (metricId,),\n        ).fetchone()\n        if row is None:\n            return None\n        return Repository._rowToMeasurement(row)\n\n    def measurementAtOrBefore(self, metricId: str, isoTime: str) -> Optional[Measurement]:\n        with self.connect() as conn:\n            row = conn.execute(\n                \"SELECT * FROM measurements WHERE metricId = ? AND collectedAt <= ? \"\n                \"AND state = 'Fresh' ORDER BY collectedAt DESC, measurementId DESC LIMIT 1\",\n                (metricId, isoTime),\n            ).fetchone()\n        return self._rowToMeasurement(row) if row is not None else None\n\n    @staticmethod\n    def _rowToMeasurement(row: sqlite3.Row) -> Measurement:\n        return Measurement(\n            measurementId=int(row[\"measurementId\"]),\n            value=float(row[\"value\"]),\n            collectedAt=row[\"collectedAt\"],\n            state=MeasurementState(row[\"state\"]),\n            metricId=row[\"metricId\"],\n        )\n\n    # -- rules -------------------------------------------------------------\n    def saveRule(self, rule: Rule) -> Rule:\n        if not isinstance(rule, Rule):\n            raise ValidationError(\"rule must be a Rule\")\n        rule.validate()\n        if self.findMetric(rule.metricId) is None:\n            raise ValidationError(f\"unknown metric: {rule.metricId}\")\n        with self.connect() as conn:\n            if rule.ruleId:\n                cursor = conn.execute(\n                    \"UPDATE rules SET username = ?, metricId = ?, type = ?, threshold = ?, \"\n                    \"percentChange = ?, windowMinutes = ?, state = ?, direction = ? \"\n                    \"WHERE ruleId = ?\",\n                    (\n                        rule.username,\n                        rule.metricId,\n                        rule.type.value,\n                        float(rule.threshold),\n                        float(rule.percentChange),\n                        int(rule.windowMinutes),\n                        rule.state.value,\n                        rule.direction,\n                        int(rule.ruleId),\n                    ),\n                )\n                if cursor.rowcount == 0:\n                    raise NotFoundError(f\"rule not found: {rule.ruleId}\")\n            else:\n                cursor = conn.execute(\n                    \"INSERT INTO rules(username, metricId, type, threshold, percentChange, \"\n                    \"windowMinutes, state, direction) VALUES (?, ?, ?, ?, ?, ?, ?, ?)\",\n                    (\n                        rule.username,\n                        rule.metricId,\n                        rule.type.value,\n                        float(rule.threshold),\n                        float(rule.percentChange),\n                        int(rule.windowMinutes),\n                        rule.state.value,\n                        rule.direction,\n                    ),\n                )\n                rule.ruleId = int(cursor.lastrowid)\n        return rule\n\n    def getRule(self, ruleId: int) -> Optional[Rule]:\n        with self.connect() as conn:\n            row = conn.execute(\n                \"SELECT * FROM rules WHERE ruleId = ?\", (int(ruleId),)\n            ).fetchone()\n        return self._rowToRule(row) if row is not None else None\n\n    def listRules(self, username: Optional[str] = None) -> List[Rule]:\n        sql = \"SELECT * FROM rules\"\n        params: tuple = ()\n        if username:\n            sql += \" WHERE username = ?\"\n            params = (username,)\n        sql += \" ORDER BY ruleId\"\n        with self.connect() as conn:\n            rows = conn.execute(sql, params).fetchall()\n        return [self._rowToRule(row) for row in rows]\n\n    def listRulesForMetric(self, metricId: str) -> List[Rule]:\n        with self.connect() as conn:\n            rows = conn.execute(\n                \"SELECT * FROM rules WHERE metricId = ? ORDER BY ruleId\", (metricId,)\n            ).fetchall()\n        return [self._rowToRule(row) for row in rows]\n\n    def updateRuleState(self, ruleId: int, state: RuleState) -> None:\n        with self.connect() as conn:\n            conn.execute(\n                \"UPDATE rules SET state = ? WHERE ruleId = ?\",\n                (state.value, int(ruleId)),\n            )\n\n    def deleteRule(self, ruleId: int) -> None:\n        with self.connect() as conn:\n            cursor = conn.execute(\"DELETE FROM rules WHERE ruleId = ?\", (int(ruleId),))\n            if cursor.rowcount == 0:\n                raise NotFoundError(f\"rule not found: {ruleId}\")\n\n    @staticmethod\n    def _rowToRule(row: sqlite3.Row) -> Rule:\n        return Rule(\n            ruleId=int(row[\"ruleId\"]),\n            metricId=row[\"metricId\"],\n            type=RuleType(row[\"type\"]),\n            threshold=float(row[\"threshold\"]),\n            percentChange=float(row[\"percentChange\"]),\n            windowMinutes=int(row[\"windowMinutes\"]),\n            state=RuleState(row[\"state\"]),\n            username=row[\"username\"],\n            direction=row[\"direction\"],\n        )\n\n    # -- alerts ------------------------------------------------------------\n    def saveAlert(self, alert: Alert) -> Alert:\n        if not isinstance(alert, Alert):\n            raise ValidationError(\"alert must be an Alert\")\n        with self.connect() as conn:\n            cursor = conn.execute(\n                \"INSERT INTO alerts(ruleId, username, metricId, triggerValue, triggeredAt, \"\n                \"measurementAt, status) VALUES (?, ?, ?, ?, ?, ?, ?)\",\n                (\n                    int(alert.ruleId),\n                    alert.username,\n                    alert.metricId,\n                    float(alert.triggerValue),\n                    alert.triggeredAt,\n                    alert.measurementAt,\n                    alert.status.value,\n                ),\n            )\n            alert.alertId = int(cursor.lastrowid)\n        return alert\n\n    def listAlerts(self, username: str) -> List[Alert]:\n        with self.connect() as conn:\n            rows = conn.execute(\n                \"SELECT * FROM alerts WHERE username = ? ORDER BY alertId DESC\",\n                (username,),\n            ).fetchall()\n        return [self._rowToAlert(row) for row in rows]\n\n    def markAlertDelivered(self, alertId: int) -> None:\n        with self.connect() as conn:\n            conn.execute(\n                \"UPDATE alerts SET status = 'Delivered' WHERE alertId = ?\",\n                (int(alertId),),\n            )\n\n    def markAlertsDelivered(self, username: str) -> int:\n        with self.connect() as conn:\n            cursor = conn.execute(\n                \"UPDATE alerts SET status = 'Delivered' WHERE username = ? AND status = 'Pending'\",\n                (username,),\n            )\n            return int(cursor.rowcount)\n\n    @staticmethod\n    def _rowToAlert(row: sqlite3.Row) -> Alert:\n        return Alert(\n            alertId=int(row[\"alertId\"]),\n            triggerValue=float(row[\"triggerValue\"]),\n            triggeredAt=row[\"triggeredAt\"],\n            status=AlertStatus(row[\"status\"]),\n            ruleId=int(row[\"ruleId\"]),\n            username=row[\"username\"],\n            metricId=row[\"metricId\"],\n            measurementAt=row[\"measurementAt\"],\n        )\n\n    # -- retention ---------------------------------------------------------\n    def purgeExpired(self) -> Dict[str, int]:\n        now = datetime.now(timezone.utc)\n        measurementCutoff = (now - timedelta(hours=24)).isoformat()\n        alertCutoff = (now - timedelta(days=30)).isoformat()\n        with self.connect() as conn:\n            measurements = conn.execute(\n                \"DELETE FROM measurements WHERE collectedAt < ?\", (measurementCutoff,)\n            ).rowcount\n            alerts = conn.execute(\n                \"DELETE FROM alerts WHERE triggeredAt < ?\", (alertCutoff,)\n            ).rowcount\n        return {\"measurements\": int(measurements), \"alerts\": int(alerts)}\n\n\nclass EventQueue(_SqliteStore):\n    \"\"\"At-least-once event queue stored in the shared SQLite database.\"\"\"\n\n    def __init__(self, dbPath: str = \"alerts.db\") -> None:\n        super().__init__(dbPath)\n        with self.connect() as conn:\n            _executescriptWithRetry(conn, _SCHEMA)\n\n    def enqueue(self, event: Event) -> Event:\n        if not isinstance(event, Event):\n            raise ValidationError(\"event must be an Event\")\n        payload = json.dumps(event.payload or {})\n        with self.connect() as conn:\n            cursor = conn.execute(\n                \"INSERT INTO events(eventType, status, processedAt, createdAt, payload) \"\n                \"VALUES (?, ?, ?, ?, ?)\",\n                (\n                    event.eventType,\n                    event.status.value,\n                    event.processedAt,\n                    event.createdAt,\n                    payload,\n                ),\n            )\n            event.eventId = int(cursor.lastrowid)\n        return event\n\n    def dequeuePending(self) -> Optional[Event]:\n        with self.connect() as conn:\n            row = conn.execute(\n                \"SELECT * FROM events WHERE status = 'Pending' ORDER BY eventId LIMIT 1\"\n            ).fetchone()\n        if row is None:\n            return None\n        try:\n            payload = json.loads(row[\"payload\"] or \"{}\")\n        except json.JSONDecodeError:\n            payload = {}\n        return Event(\n            eventId=int(row[\"eventId\"]),\n            eventType=row[\"eventType\"],\n            status=EventStatus(row[\"status\"]),\n            processedAt=row[\"processedAt\"],\n            createdAt=row[\"createdAt\"],\n            payload=payload,\n        )\n\n    def markProcessed(self, eventId: int) -> None:\n        with self.connect() as conn:\n            conn.execute(\n                \"UPDATE events SET status = 'Processed', processedAt = ? WHERE eventId = ?\",\n                (utcnow(), int(eventId)),\n            )\n\n    def purgeOlderThan(self, hours: float) -> int:\n        cutoff = (datetime.now(timezone.utc) - timedelta(hours=float(hours))).isoformat()\n        with self.connect() as conn:\n            cursor = conn.execute(\n                \"DELETE FROM events WHERE status = 'Processed' AND createdAt < ?\",\n                (cutoff,),\n            )\n            return int(cursor.rowcount)\n",
-    "app/service.py": "\"\"\"Business logic: collector worker, evaluator worker and web server.\"\"\"\n\nfrom __future__ import annotations\n\nimport json\nimport logging\nimport threading\nimport time\nfrom datetime import datetime, timedelta\nfrom http.server import BaseHTTPRequestHandler, ThreadingHTTPServer\nfrom typing import Any, Dict, List, Optional, Tuple\nfrom urllib.parse import parse_qs, unquote, urlparse\n\nfrom .models import (\n    Alert,\n    AlertStatus,\n    Config,\n    Event,\n    Measurement,\n    MeasurementState,\n    NotFoundError,\n    ProviderError,\n    ProviderAdapter,\n    Rule,\n    RuleEngine,\n    RuleState,\n    RuleType,\n    SimulatedStockProvider,\n    SimulatedWeatherProvider,\n    ValidationError,\n    utcnow,\n)\nfrom .repository import EventQueue, Repository\n\nlogger = logging.getLogger(__name__)\n\n\n# ---------------------------------------------------------------------------\n# small conversion helpers used by the HTTP layer\n# ---------------------------------------------------------------------------\ndef _to_float(value: Any, name: str) -> float:\n    if value is None or isinstance(value, bool):\n        raise ValidationError(f\"{name} must be numeric\")\n    try:\n        result = float(value)\n    except (TypeError, ValueError):\n        raise ValidationError(f\"{name} must be numeric\") from None\n    if result != result or result in (float(\"inf\"), float(\"-inf\")):\n        raise ValidationError(f\"{name} must be a finite number\")\n    return result\n\n\ndef _to_int(value: Any, name: str) -> int:\n    if value is None or isinstance(value, bool):\n        raise ValidationError(f\"{name} must be an integer\")\n    try:\n        return int(value)\n    except (TypeError, ValueError):\n        raise ValidationError(f\"{name} must be an integer\") from None\n\n\n# ---------------------------------------------------------------------------\n# collector\n# ---------------------------------------------------------------------------\nclass CollectorWorker:\n    \"\"\"Polls the providers, persists measurements and enqueues events.\"\"\"\n\n    def __init__(\n        self,\n        config: Config,\n        repository: Repository,\n        eventQueue: EventQueue,\n        providers: Optional[List[ProviderAdapter]] = None,\n    ) -> None:\n        self.config = config\n        self.collectionInterval = float(config.collectionInterval)\n        self.retryBackoff = list(config.retryBackoff)\n        self.repository = repository\n        self.eventQueue = eventQueue\n        self.providers: List[ProviderAdapter] = (\n            list(providers)\n            if providers is not None\n            else [\n                SimulatedWeatherProvider(config.failureRate),\n                SimulatedStockProvider(config.failureRate),\n            ]\n        )\n        self._providersByMetric: Dict[str, ProviderAdapter] = {}\n        for provider in self.providers:\n            for metricId in provider.metricIds():\n                self._providersByMetric[metricId] = provider\n        self._stop = threading.Event()\n\n    def stop(self) -> None:\n        self._stop.set()\n\n    def run(self) -> None:\n        logger.info(\n            \"collector started (interval=%ss, backoff=%s)\",\n            self.collectionInterval,\n            self.retryBackoff,\n        )\n        while not self._stop.is_set():\n            started = time.monotonic()\n            try:\n                self.collectOnce()\n            except Exception:  # pragma: no cover - defensive\n                logger.exception(\"collector cycle failed\")\n            elapsed = time.monotonic() - started\n            self._stop.wait(max(0.0, self.collectionInterval - elapsed))\n\n    def collectOnce(self) -> None:\n        for metricId in list(self._providersByMetric):\n            measurement = self.retryFetch(metricId)\n            if measurement is None:\n                self.markStale(metricId)\n                continue\n            measurement.metricId = metricId\n            measurement.state = MeasurementState.Fresh\n            self.repository.saveMeasurement(measurement)\n            self.eventQueue.enqueue(\n                Event(\n                    eventType=\"measurement\",\n                    payload={\n                        \"metricId\": metricId,\n                        \"measurementId\": measurement.measurementId,\n                        \"value\": measurement.value,\n                        \"collectedAt\": measurement.collectedAt,\n                        \"state\": measurement.state.value,\n                    },\n                )\n            )\n\n    def retryFetch(self, metricId: str) -> Optional[Measurement]:\n        provider = self._providersByMetric.get(metricId)\n        if provider is None:\n            raise ValidationError(f\"unknown metric: {metricId}\")\n        attempts = 1 + len(self.retryBackoff)\n        lastError: Optional[Exception] = None\n        for attempt in range(attempts):\n            try:\n                return provider.fetch(metricId)\n            except ProviderError as exc:\n                lastError = exc\n                logger.warning(\n                    \"fetch failed for %s (attempt %s/%s): %s\",\n                    metricId,\n                    attempt + 1,\n                    attempts,\n                    exc,\n                )\n                if attempt < len(self.retryBackoff):\n                    delay = float(self.retryBackoff[attempt])\n                    if delay > 0:\n                        time.sleep(delay)\n        logger.error(\"giving up on %s after %s attempts: %s\", metricId, attempts, lastError)\n        return None\n\n    def markStale(self, metricId: str) -> None:\n        previous = self.repository.latestMeasurement(metricId)\n        value = float(previous.value) if previous is not None else 0.0\n        measurement = Measurement(\n            value=value,\n            collectedAt=utcnow(),\n            state=MeasurementState.Stale,\n            metricId=metricId,\n        )\n        self.repository.saveMeasurement(measurement)\n        self.eventQueue.enqueue(\n            Event(\n                eventType=\"measurement\",\n                payload={\n                    \"metricId\": metricId,\n                    \"measurementId\": measurement.measurementId,\n                    \"value\": measurement.value,\n                    \"collectedAt\": measurement.collectedAt,\n                    \"state\": measurement.state.value,\n                },\n            )\n        )\n\n\n# ---------------------------------------------------------------------------\n# evaluator\n# ---------------------------------------------------------------------------\nclass EvaluatorWorker:\n    \"\"\"Consumes measurement events, evaluates rules and writes alerts.\"\"\"\n\n    def __init__(\n        self,\n        config: Config,\n        repository: Repository,\n        eventQueue: EventQueue,\n        ruleEngine: Optional[RuleEngine] = None,\n    ) -> None:\n        self.config = config\n        self.repository = repository\n        self.eventQueue = eventQueue\n        self.ruleEngine = ruleEngine if ruleEngine is not None else RuleEngine()\n        self.pollInterval = max(0.1, min(1.0, float(config.collectionInterval)))\n        self._stop = threading.Event()\n\n    def stop(self) -> None:\n        self._stop.set()\n\n    def run(self) -> None:\n        logger.info(\"evaluator started (poll=%ss)\", self.pollInterval)\n        while not self._stop.is_set():\n            try:\n                self._drain()\n                self.repository.purgeExpired()\n                self.eventQueue.purgeOlderThan(24)\n            except Exception:  # pragma: no cover - defensive\n                logger.exception(\"evaluator cycle failed\")\n            self._stop.wait(self.pollInterval)\n\n    def _drain(self) -> None:\n        for _ in range(500):\n            event = self.eventQueue.dequeuePending()\n            if event is None:\n                return\n            try:\n                self.consumeEvent(event)\n            except Exception:\n                logger.exception(\"failed to consume event %s\", event.eventId)\n                return\n\n    def consumeEvent(self, event: Event) -> None:\n        payload = event.payload or {}\n        measurement: Optional[Measurement] = None\n        measurementId = payload.get(\"measurementId\")\n        if measurementId is not None:\n            try:\n                measurement = self.repository.getMeasurement(int(measurementId))\n            except (TypeError, ValueError):\n                measurement = None\n        if measurement is None:\n            metricId = payload.get(\"metricId\")\n            if isinstance(metricId, str) and metricId:\n                measurement = self.repository.latestMeasurement(metricId)\n        if measurement is not None:\n            if measurement.state is MeasurementState.Stale:\n                logger.info(\"skipping evaluation for stale metric %s\", measurement.metricId)\n            else:\n                self.evaluateRules(measurement)\n                self.rearmRules(measurement)\n        self.eventQueue.markProcessed(event.eventId)\n        event.markProcessed()\n\n    def evaluateRules(self, measurement: Measurement) -> None:\n        if measurement.state is MeasurementState.Stale:\n            return\n        for rule in self.repository.listRulesForMetric(measurement.metricId):\n            if rule.state is not RuleState.Armed:\n                continue\n            self._attachBaseline(rule, measurement)\n            if not self.ruleEngine.evaluate(rule, measurement):\n                continue\n            alert = Alert(\n                ruleId=rule.ruleId,\n                username=rule.username,\n                metricId=rule.metricId,\n                triggerValue=float(measurement.value),\n                triggeredAt=utcnow(),\n                measurementAt=measurement.collectedAt,\n                status=AlertStatus.Pending,\n            )\n            self.repository.saveAlert(alert)\n            rule.state = RuleState.Triggered\n            self.repository.updateRuleState(rule.ruleId, rule.state)\n            logger.info(\n                \"alert %s created for rule %s (metric=%s value=%s)\",\n                alert.alertId,\n                rule.ruleId,\n                rule.metricId,\n                measurement.value,\n            )\n\n    def rearmRules(self, measurement: Measurement) -> None:\n        if measurement.state is MeasurementState.Stale:\n            return\n        for rule in self.repository.listRulesForMetric(measurement.metricId):\n            if rule.state is not RuleState.Triggered:\n                continue\n            self._attachBaseline(rule, measurement)\n            if not self.ruleEngine.evaluate(rule, measurement):\n                self.ruleEngine.rearm(rule)\n                self.repository.updateRuleState(rule.ruleId, rule.state)\n\n    def _attachBaseline(self, rule: Rule, measurement: Measurement) -> None:\n        if rule.type is not RuleType.PercentChange:\n            rule.baselineValue = None\n            return\n        try:\n            collected = datetime.fromisoformat(measurement.collectedAt)\n        except ValueError:\n            rule.baselineValue = None\n            return\n        cutoff = (collected - timedelta(minutes=int(rule.windowMinutes))).isoformat()\n        baseline = self.repository.measurementAtOrBefore(rule.metricId, cutoff)\n        rule.baselineValue = float(baseline.value) if baseline is not None else None\n\n\n# ---------------------------------------------------------------------------\n# web server\n# ---------------------------------------------------------------------------\n_FRONTEND_TEMPLATE = \"\"\"<!DOCTYPE html>\n<html lang=\"en\">\n<head>\n<meta charset=\"utf-8\" />\n<meta name=\"viewport\" content=\"width=device-width, initial-scale=1\" />\n<title>Weather &amp; Stock Alerts</title>\n<style>\n  :root { color-scheme: light dark; }\n  body { font-family: system-ui, sans-serif; margin: 0; padding: 1rem 2rem; }\n  h1 { font-size: 1.4rem; }\n  h2 { font-size: 1.1rem; margin-top: 1.5rem; }\n  table { border-collapse: collapse; width: 100%; margin-bottom: 1rem; }\n  th, td { text-align: left; padding: 0.3rem 0.6rem; border-bottom: 1px solid #8884; }\n  .stale { color: #c00; font-weight: 700; }\n  .fresh { color: #080; }\n  .pending { color: #b60; font-weight: 600; }\n  .delivered { color: #080; }\n  form { display: flex; flex-wrap: wrap; gap: 0.6rem; align-items: end; margin-bottom: 1rem; }\n  label { display: flex; flex-direction: column; font-size: 0.8rem; }\n  input, select, button { font: inherit; padding: 0.25rem 0.4rem; }\n  #error { color: #c00; min-height: 1.2rem; }\n  .muted { color: #888; font-size: 0.85rem; }\n</style>\n</head>\n<body>\n<h1>Weather &amp; Stock Alerts</h1>\n<div id=\"error\"></div>\n\n<section>\n  <h2>User</h2>\n  <form id=\"user-form\">\n    <label>Username <input id=\"username\" autocomplete=\"off\" /></label>\n    <button type=\"submit\">Use user</button>\n    <button type=\"button\" id=\"delete-user\">Delete user</button>\n  </form>\n  <p class=\"muted\">Current user: <strong id=\"current-user\">(none)</strong></p>\n</section>\n\n<section>\n  <h2>Metrics</h2>\n  <table>\n    <thead><tr><th>Metric</th><th>Location</th><th>Value</th><th>Unit</th><th>Collected</th><th>Status</th></tr></thead>\n    <tbody id=\"metrics\"></tbody>\n  </table>\n</section>\n\n<section>\n  <h2>Rules</h2>\n  <form id=\"rule-form\">\n    <label>Metric <select id=\"rule-metric\"></select></label>\n    <label>Type\n      <select id=\"rule-type\">\n        <option value=\"Threshold\">Threshold</option>\n        <option value=\"PercentChange\">Percent change</option>\n      </select>\n    </label>\n    <label>Direction\n      <select id=\"rule-direction\"><option value=\"above\">above</option><option value=\"below\">below</option></select>\n    </label>\n    <label>Threshold <input id=\"rule-threshold\" type=\"number\" step=\"any\" value=\"0\" /></label>\n    <label>Percent <input id=\"rule-percent\" type=\"number\" step=\"any\" value=\"5\" /></label>\n    <label>Window (min) <input id=\"rule-window\" type=\"number\" step=\"1\" value=\"30\" /></label>\n    <button type=\"submit\">Create rule</button>\n  </form>\n  <table>\n    <thead><tr><th>ID</th><th>Metric</th><th>Type</th><th>Condition</th><th>State</th><th></th></tr></thead>\n    <tbody id=\"rules\"></tbody>\n  </table>\n</section>\n\n<section>\n  <h2>Alerts</h2>\n  <table>\n    <thead><tr><th>ID</th><th>Rule</th><th>Metric</th><th>Value</th><th>Triggered</th><th>Status</th></tr></thead>\n    <tbody id=\"alerts\"></tbody>\n  </table>\n</section>\n\n<script>\nconst REFRESH_SECONDS = __REFRESH_SECONDS__;\nconst REFRESH_MS = Math.max(0.2, REFRESH_SECONDS) * 1000;\nlet currentUser = localStorage.getItem(\"alertUsername\") || \"\";\n\nfunction setError(message) {\n  document.getElementById(\"error\").textContent = message || \"\";\n}\n\nasync function api(path, options) {\n  const response = await fetch(path, options || {});\n  if (response.status === 204) { return null; }\n  const text = await response.text();\n  let data = null;\n  if (text) { try { data = JSON.parse(text); } catch (err) { data = null; } }\n  if (!response.ok) {\n    throw new Error((data && data.error) || response.statusText);\n  }\n  return data;\n}\n\nfunction fmtTime(value) {\n  if (!value) { return \"-\"; }\n  const date = new Date(value);\n  return isNaN(date.getTime()) ? value : date.toLocaleTimeString();\n}\n\nasync function loadMetrics() {\n  const data = await api(\"/api/metrics\");\n  const metrics = data.metrics || [];\n  const tbody = document.getElementById(\"metrics\");\n  tbody.innerHTML = \"\";\n  const select = document.getElementById(\"rule-metric\");\n  const previous = select.value;\n  select.innerHTML = \"\";\n  for (const metric of metrics) {\n    const row = document.createElement(\"tr\");\n    const status = metric.stale ? \"STALE\" : \"fresh\";\n    const cls = metric.stale ? \"stale\" : \"fresh\";\n    row.innerHTML = \"<td>\" + metric.metricId + \"</td><td>\" + metric.location +\n      \"</td><td>\" + (metric.value === null ? \"-\" : metric.value) +\n      \"</td><td>\" + metric.unit + \"</td><td>\" + fmtTime(metric.collectedAt) +\n      \"</td><td class=\\\"\" + cls + \"\\\">\" + status + \"</td>\";\n    tbody.appendChild(row);\n    const option = document.createElement(\"option\");\n    option.value = metric.metricId;\n    option.textContent = metric.metricId;\n    select.appendChild(option);\n  }\n  if (previous) { select.value = previous; }\n}\n\nasync function loadRules() {\n  const tbody = document.getElementById(\"rules\");\n  tbody.innerHTML = \"\";\n  if (!currentUser) { return; }\n  const data = await api(\"/api/rules?username=\" + encodeURIComponent(currentUser));\n  for (const rule of data.rules || []) {\n    const condition = rule.type === \"Threshold\"\n      ? rule.direction + \" \" + rule.threshold\n      : rule.percentChange + \"% / \" + rule.windowMinutes + \" min\";\n    const row = document.createElement(\"tr\");\n    row.innerHTML = \"<td>\" + rule.ruleId + \"</td><td>\" + rule.metricId +\n      \"</td><td>\" + rule.type + \"</td><td>\" + condition +\n      \"</td><td>\" + rule.state + \"</td><td><button>Delete</button></td>\";\n    row.querySelector(\"button\").addEventListener(\"click\", () => deleteRule(rule.ruleId));\n    tbody.appendChild(row);\n  }\n}\n\nasync function loadAlerts() {\n  const tbody = document.getElementById(\"alerts\");\n  tbody.innerHTML = \"\";\n  if (!currentUser) { return; }\n  const data = await api(\"/api/alerts?username=\" + encodeURIComponent(currentUser));\n  for (const alert of data.alerts || []) {\n    const cls = alert.status === \"Delivered\" ? \"delivered\" : \"pending\";\n    const row = document.createElement(\"tr\");\n    row.innerHTML = \"<td>\" + alert.alertId + \"</td><td>\" + alert.ruleId +\n      \"</td><td>\" + alert.metricId + \"</td><td>\" + alert.triggerValue +\n      \"</td><td>\" + fmtTime(alert.triggeredAt) +\n      \"</td><td class=\\\"\" + cls + \"\\\">\" + alert.status + \"</td>\";\n    tbody.appendChild(row);\n  }\n}\n\nasync function deleteRule(ruleId) {\n  try {\n    await api(\"/api/rules/\" + ruleId, { method: \"DELETE\" });\n    await refreshAll();\n  } catch (err) { setError(err.message); }\n}\n\nasync function refreshAll() {\n  try {\n    setError(\"\");\n    await loadMetrics();\n    await loadRules();\n    await loadAlerts();\n  } catch (err) {\n    setError(err.message);\n  }\n}\n\ndocument.getElementById(\"username\").value = currentUser;\ndocument.getElementById(\"current-user\").textContent = currentUser || \"(none)\";\n\ndocument.getElementById(\"user-form\").addEventListener(\"submit\", async (event) => {\n  event.preventDefault();\n  const name = document.getElementById(\"username\").value.trim();\n  if (!name) { return; }\n  try {\n    await api(\"/api/users\", {\n      method: \"POST\",\n      headers: { \"Content-Type\": \"application/json\" },\n      body: JSON.stringify({ username: name })\n    });\n    currentUser = name;\n    localStorage.setItem(\"alertUsername\", name);\n    document.getElementById(\"current-user\").textContent = name;\n    await refreshAll();\n  } catch (err) { setError(err.message); }\n});\n\ndocument.getElementById(\"delete-user\").addEventListener(\"click\", async () => {\n  if (!currentUser) { return; }\n  try {\n    await api(\"/api/users/\" + encodeURIComponent(currentUser), { method: \"DELETE\" });\n    currentUser = \"\";\n    localStorage.removeItem(\"alertUsername\");\n    document.getElementById(\"current-user\").textContent = \"(none)\";\n    await refreshAll();\n  } catch (err) { setError(err.message); }\n});\n\ndocument.getElementById(\"rule-form\").addEventListener(\"submit\", async (event) => {\n  event.preventDefault();\n  if (!currentUser) { setError(\"choose a username first\"); return; }\n  const body = {\n    username: currentUser,\n    metricId: document.getElementById(\"rule-metric\").value,\n    type: document.getElementById(\"rule-type\").value,\n    direction: document.getElementById(\"rule-direction\").value,\n    threshold: document.getElementById(\"rule-threshold\").value,\n    percentChange: document.getElementById(\"rule-percent\").value,\n    windowMinutes: document.getElementById(\"rule-window\").value\n  };\n  try {\n    await api(\"/api/rules\", {\n      method: \"POST\",\n      headers: { \"Content-Type\": \"application/json\" },\n      body: JSON.stringify(body)\n    });\n    await refreshAll();\n  } catch (err) { setError(err.message); }\n});\n\nrefreshAll();\nsetInterval(refreshAll, REFRESH_MS);\n</script>\n</body>\n</html>\n\"\"\"\n\n\nclass _ThreadingHTTPServer(ThreadingHTTPServer):\n    daemon_threads = True\n    allow_reuse_address = True\n\n    def __init__(self, address, handler, app: \"WebServer\") -> None:\n        super().__init__(address, handler)\n        self.app = app\n\n\nclass _RequestHandler(BaseHTTPRequestHandler):\n    server_version = \"AlertWeb/1.0\"\n    protocol_version = \"HTTP/1.1\"\n\n    def log_message(self, fmt: str, *args: Any) -> None:  # noqa: A003\n        logger.debug(\"%s - %s\", self.address_string(), fmt % args)\n\n    def _readBody(self) -> Dict[str, Any]:\n        try:\n            length = int(self.headers.get(\"Content-Length\") or 0)\n        except (TypeError, ValueError):\n            raise ValidationError(\"invalid Content-Length header\") from None\n        if length <= 0:\n            return {}\n        if length > 1_000_000:\n            raise ValidationError(\"request body too large\")\n        raw = self.rfile.read(length)\n        if not raw:\n            return {}\n        try:\n            parsed = json.loads(raw.decode(\"utf-8\"))\n        except (UnicodeDecodeError, json.JSONDecodeError) as exc:\n            raise ValidationError(f\"invalid JSON body: {exc}\") from None\n        if not isinstance(parsed, dict):\n            raise ValidationError(\"request body must be a JSON object\")\n        return parsed\n\n    def _send(self, status: int, payload: Any, contentType: str) -> None:\n        if payload is None:\n            body = b\"\"\n        elif isinstance(payload, (dict, list)):\n            body = json.dumps(payload).encode(\"utf-8\")\n            contentType = \"application/json\"\n        else:\n            body = str(payload).encode(\"utf-8\")\n        self.send_response(status)\n        self.send_header(\"Content-Type\", contentType)\n        self.send_header(\"Content-Length\", str(len(body)))\n        self.send_header(\"Cache-Control\", \"no-store\")\n        self.end_headers()\n        if body:\n            self.wfile.write(body)\n\n    def _handle(self, method: str) -> None:\n        parsed = urlparse(self.path)\n        path = parsed.path.rstrip(\"/\") or \"/\"\n        query = parse_qs(parsed.query)\n        try:\n            body = self._readBody() if method in (\"POST\", \"PUT\", \"PATCH\") else {}\n        except ValidationError as exc:\n            self._send(400, {\"error\": str(exc)}, \"application/json\")\n            return\n        status, payload, contentType = self.server.app.handleRequest(\n            method, path, query, body\n        )\n        self._send(status, payload, contentType)\n\n    def do_GET(self) -> None:  # noqa: N802\n        self._handle(\"GET\")\n\n    def do_POST(self) -> None:  # noqa: N802\n        self._handle(\"POST\")\n\n    def do_PUT(self) -> None:  # noqa: N802\n        self._handle(\"PUT\")\n\n    def do_DELETE(self) -> None:  # noqa: N802\n        self._handle(\"DELETE\")\n\n\nclass WebServer:\n    \"\"\"Standard-library HTTP server exposing the JSON API and the frontend.\"\"\"\n\n    def __init__(\n        self,\n        config: Config,\n        repository: Repository,\n        eventQueue: Optional[EventQueue] = None,\n    ) -> None:\n        self.config = config\n        self.port = int(config.port)\n        self.repository = repository\n        self.eventQueue = eventQueue\n        self._httpd: Optional[_ThreadingHTTPServer] = None\n\n    # -- lifecycle ---------------------------------------------------------\n    def serve(self) -> None:\n        httpd = _ThreadingHTTPServer((\"0.0.0.0\", self.port), _RequestHandler, self)\n        self._httpd = httpd\n        logger.info(\"web server listening on port %s\", self.port)\n        try:\n            httpd.serve_forever()\n        finally:\n            httpd.server_close()\n\n    def shutdown(self) -> None:\n        if self._httpd is not None:\n            self._httpd.shutdown()\n\n    # -- request handling --------------------------------------------------\n    def health(self) -> Dict[str, Any]:\n        database = \"ok\"\n        try:\n            with self.repository.connect() as conn:\n                conn.execute(\"SELECT 1\").fetchone()\n        except Exception:  # pragma: no cover - defensive\n            logger.exception(\"health check database probe failed\")\n            database = \"error\"\n        return {\n            \"status\": \"healthy\",\n            \"service\": \"web\",\n            \"database\": database,\n            \"time\": utcnow(),\n        }\n\n    def handleRequest(\n        self,\n        method: str,\n        path: str,\n        query: Dict[str, List[str]],\n        body: Dict[str, Any],\n    ) -> Tuple[int, Any, str]:\n        try:\n            return self._route(method, path, query, body)\n        except ValidationError as exc:\n            return 400, {\"error\": str(exc)}, \"application/json\"\n        except NotFoundError as exc:\n            return 404, {\"error\": str(exc)}, \"application/json\"\n        except Exception:  # pragma: no cover - defensive\n            logger.exception(\"unhandled error for %s %s\", method, path)\n            return 500, {\"error\": \"internal server error\"}, \"application/json\"\n\n    def _route(\n        self,\n        method: str,\n        path: str,\n        query: Dict[str, List[str]],\n        body: Dict[str, Any],\n    ) -> Tuple[int, Any, str]:\n        if path == \"/health\":\n            if method != \"GET\":\n                return 405, {\"error\": \"method not allowed\"}, \"application/json\"\n            return 200, self.health(), \"application/json\"\n\n        if path in (\"/\", \"/index.html\"):\n            if method != \"GET\":\n                return 405, {\"error\": \"method not allowed\"}, \"application/json\"\n            return 200, self.renderFrontend(), \"text/html; charset=utf-8\"\n\n        if path == \"/api/config\":\n            if method != \"GET\":\n                return 405, {\"error\": \"method not allowed\"}, \"application/json\"\n            return 200, {\n                \"frontendRefresh\": self.config.frontendRefresh,\n                \"collectionInterval\": self.config.collectionInterval,\n            }, \"application/json\"\n\n        if path == \"/api/metrics\":\n            if method != \"GET\":\n                return 405, {\"error\": \"method not allowed\"}, \"application/json\"\n            return 200, {\"metrics\": self._metricsPayload()}, \"application/json\"\n\n        if path == \"/api/users\":\n            if method == \"GET\":\n                return 200, {\n                    \"users\": [\n                        {\"username\": u.username, \"createdAt\": u.createdAt}\n                        for u in self.repository.listUsers()\n                    ]\n                }, \"application/json\"\n            if method == \"POST\":\n                username = body.get(\"username\")\n                user = self.repository.createUser(username)\n                return 201, {\"username\": user.username, \"createdAt\": user.createdAt}, \"application/json\"\n            return 405, {\"error\": \"method not allowed\"}, \"application/json\"\n\n        if path.startswith(\"/api/users/\"):\n            username = unquote(path[len(\"/api/users/\"):])\n            if method == \"DELETE\":\n                self.repository.deleteUser(username)\n                return 204, None, \"application/json\"\n            return 405, {\"error\": \"method not allowed\"}, \"application/json\"\n\n        if path == \"/api/rules\":\n            if method == \"GET\":\n                username = (query.get(\"username\") or [None])[0]\n                rules = self.repository.listRules(username)\n                return 200, {\"rules\": [self._rulePayload(r) for r in rules]}, \"application/json\"\n            if method == \"POST\":\n                rule = self._ruleFromBody(body)\n                saved = self.repository.saveRule(rule)\n                return 201, self._rulePayload(saved), \"application/json\"\n            return 405, {\"error\": \"method not allowed\"}, \"application/json\"\n\n        if path.startswith(\"/api/rules/\"):\n            rawId = path[len(\"/api/rules/\"):]\n            try:\n                ruleId = int(rawId)\n            except (TypeError, ValueError):\n                raise ValidationError(f\"invalid rule id: {rawId}\") from None\n            if method == \"PUT\":\n                existing = self.repository.getRule(ruleId)\n                if existing is None:\n                    raise NotFoundError(f\"rule not found: {ruleId}\")\n                rule = self._ruleFromBody(body, base=existing)\n                rule.ruleId = ruleId\n                saved = self.repository.saveRule(rule)\n                return 200, self._rulePayload(saved), \"application/json\"\n            if method == \"DELETE\":\n                self.repository.deleteRule(ruleId)\n                return 204, None, \"application/json\"\n            return 405, {\"error\": \"method not allowed\"}, \"application/json\"\n\n        if path == \"/api/alerts\":\n            if method != \"GET\":\n                return 405, {\"error\": \"method not allowed\"}, \"application/json\"\n            username = (query.get(\"username\") or [None])[0]\n            if not username:\n                raise ValidationError(\"username query parameter is required\")\n            alerts = self.repository.listAlerts(username)\n            payload = [self._alertPayload(a) for a in alerts]\n            self.repository.markAlertsDelivered(username)\n            return 200, {\"alerts\": payload}, \"application/json\"\n\n        return 404, {\"error\": f\"not found: {path}\"}, \"application/json\"\n\n    # -- payload builders --------------------------------------------------\n    def _metricsPayload(self) -> List[Dict[str, Any]]:\n        payload: List[Dict[str, Any]] = []\n        for metric in self.repository.listMetrics():\n            latest = metric.latestMeasurement()\n            payload.append(\n                {\n                    \"metricId\": metric.metricId,\n                    \"kind\": metric.kind,\n                    \"location\": metric.location,\n                    \"unit\": metric.unit,\n                    \"value\": float(latest.value) if latest is not None else None,\n                    \"collectedAt\": latest.collectedAt if latest is not None else None,\n                    \"stale\": bool(latest.isStale()) if latest is not None else False,\n                }\n            )\n        return payload\n\n    @staticmethod\n    def _rulePayload(rule: Rule) -> Dict[str, Any]:\n        return {\n            \"ruleId\": rule.ruleId,\n            \"username\": rule.username,\n            \"metricId\": rule.metricId,\n            \"type\": rule.type.value,\n            \"threshold\": rule.threshold,\n            \"percentChange\": rule.percentChange,\n            \"windowMinutes\": rule.windowMinutes,\n            \"state\": rule.state.value,\n            \"direction\": rule.direction,\n        }\n\n    @staticmethod\n    def _alertPayload(alert: Alert) -> Dict[str, Any]:\n        return {\n            \"alertId\": alert.alertId,\n            \"ruleId\": alert.ruleId,\n            \"username\": alert.username,\n            \"metricId\": alert.metricId,\n            \"triggerValue\": alert.triggerValue,\n            \"triggeredAt\": alert.triggeredAt,\n            \"measurementAt\": alert.measurementAt,\n            \"status\": alert.status.value,\n        }\n\n    def _ruleFromBody(self, body: Dict[str, Any], base: Optional[Rule] = None) -> Rule:\n        if not isinstance(body, dict):\n            raise ValidationError(\"request body must be a JSON object\")\n\n        metricIds = body.get(\"metricIds\")\n        if isinstance(metricIds, (list, tuple)) and len(metricIds) > 1:\n            raise ValidationError(\n                \"a rule must reference exactly one metric; combined weather and \"\n                \"stock conditions are not supported\"\n            )\n\n        username = body.get(\"username\", base.username if base is not None else None)\n        if not isinstance(username, str) or not username.strip():\n            raise ValidationError(\"username is required\")\n        username = username.strip()\n\n        metricId = body.get(\"metricId\", base.metricId if base is not None else None)\n        if not isinstance(metricId, str) or not metricId.strip():\n            raise ValidationError(\"metricId is required\")\n        metricId = metricId.strip()\n        if self.repository.findMetric(metricId) is None:\n            raise ValidationError(f\"unknown metric: {metricId}\")\n\n        rawType = body.get(\"type\", base.type.value if base is not None else RuleType.Threshold.value)\n        try:\n            ruleType = RuleType(rawType)\n        except ValueError:\n            raise ValidationError(f\"unknown rule type: {rawType}\") from None\n\n        direction = body.get(\"direction\", base.direction if base is not None else \"above\")\n        if not isinstance(direction, str) or direction not in (\"above\", \"below\"):\n            raise ValidationError(\"direction must be 'above' or 'below'\")\n\n        threshold = _to_float(\n            body.get(\"threshold\", base.threshold if base is not None else 0.0), \"threshold\"\n        )\n        percentChange = _to_float(\n            body.get(\"percentChange\", base.percentChange if base is not None else 0.0),\n            \"percentChange\",\n        )\n        windowMinutes = _to_int(\n            body.get(\"windowMinutes\", base.windowMinutes if base is not None else 0),\n            \"windowMinutes\",\n        )\n\n        rule = Rule(\n            ruleId=base.ruleId if base is not None else 0,\n            metricId=metricId,\n            type=ruleType,\n            threshold=threshold,\n            percentChange=percentChange,\n            windowMinutes=windowMinutes,\n            state=RuleState.Armed,\n            username=username,\n            direction=direction,\n        )\n        rule.validate()\n        self.repository.createUser(username)\n        return rule\n\n    def renderFrontend(self) -> str:\n        return _FRONTEND_TEMPLATE.replace(\n            \"__REFRESH_SECONDS__\", repr(float(self.config.frontendRefresh))\n        )\n",
-    "requirements.txt": "# No third-party runtime dependencies: the system uses the Python standard library only.\n"
+    "app/__init__.py": "",
+    "app/models.py": "from __future__ import annotations\n\nimport uuid\nfrom dataclasses import dataclass, field\nfrom datetime import datetime, timedelta\nfrom enum import Enum\nfrom typing import List, Optional\n\n\nclass ProviderError(Exception):\n    pass\n\n\nclass RuleStatus(Enum):\n    Active = \"Active\"\n    Paused = \"Paused\"\n    Deleted = \"Deleted\"\n\n\nclass AlertStatus(Enum):\n    Pending = \"Pending\"\n    Delivered = \"Delivered\"\n    Purged = \"Purged\"\n\n\nclass QueueEventStatus(Enum):\n    Pending = \"Pending\"\n    Consumed = \"Consumed\"\n\n\nclass StaleStatus(Enum):\n    Fresh = \"Fresh\"\n    Stale = \"Stale\"\n\n\nclass MeasurementStatus(Enum):\n    Stored = \"Stored\"\n    Purged = \"Purged\"\n\n\nclass Operator(Enum):\n    Above = \"Above\"\n    Below = \"Below\"\n\n\nclass Aggregation(Enum):\n    Latest = \"Latest\"\n    Average = \"Average\"\n\n\nclass MetricKind(Enum):\n    Weather = \"Weather\"\n    Market = \"Market\"\n\n\nclass EventType(Enum):\n    Measurement = \"Measurement\"\n    Alert = \"Alert\"\n\n\ndef _uid() -> str:\n    return uuid.uuid4().hex\n\n\ndef metric_id(kind: MetricKind, location_or_symbol: str, name: str) -> str:\n    return f\"{kind.value}:{location_or_symbol}:{name}\"\n\n\n@dataclass\nclass Condition:\n    conditionId: str = field(default_factory=_uid)\n    metric: str = \"\"\n    operator: Operator = Operator.Above\n    threshold: float = 0.0\n    aggregation: Aggregation = Aggregation.Latest\n    windowMinutes: int = 5\n\n    def evaluate(self, measurements: List[\"Measurement\"]) -> bool:\n        series = sorted(\n            (m for m in measurements if m.metric == self.metric),\n            key=lambda m: m.collectedAt,\n        )\n        if not series:\n            return False\n        if self.aggregation is Aggregation.Latest:\n            value = series[-1].value\n        else:\n            value = sum(m.value for m in series) / len(series)\n        if self.operator is Operator.Above:\n            return value > self.threshold\n        return value < self.threshold\n\n\n@dataclass\nclass Rule:\n    ruleId: str = field(default_factory=_uid)\n    name: str = \"\"\n    status: RuleStatus = RuleStatus.Active\n    lastResult: bool = False\n    createdAt: datetime = field(default_factory=datetime.utcnow)\n    conditions: List[Condition] = field(default_factory=list)\n\n    def evaluate(self, measurement: \"Measurement\") -> bool:\n        return self.isSatisfied([measurement])\n\n    def isSatisfied(self, measurements: List[\"Measurement\"]) -> bool:\n        if not self.conditions:\n            return False\n        return all(c.evaluate(measurements) for c in self.conditions)\n\n    def recordEvaluation(self, result: bool) -> None:\n        self.lastResult = result\n\n\n@dataclass\nclass Metric:\n    metricId: str = \"\"\n    name: str = \"\"\n    kind: MetricKind = MetricKind.Weather\n    locationOrSymbol: str = \"\"\n    staleStatus: StaleStatus = StaleStatus.Fresh\n\n    def markStale(self) -> None:\n        self.staleStatus = StaleStatus.Stale\n\n    def clearStale(self) -> None:\n        self.staleStatus = StaleStatus.Fresh\n\n\n@dataclass\nclass Measurement:\n    measurementId: str = field(default_factory=_uid)\n    metric: str = \"\"\n    value: float = 0.0\n    sourceTimestamp: datetime = field(default_factory=datetime.utcnow)\n    collectedAt: datetime = field(default_factory=datetime.utcnow)\n    staleFlag: StaleStatus = StaleStatus.Fresh\n    status: MeasurementStatus = MeasurementStatus.Stored\n\n    def isWithinWindow(self, windowMinutes: int) -> bool:\n        return self.collectedAt >= datetime.utcnow() - timedelta(minutes=windowMinutes)\n\n\n@dataclass\nclass Alert:\n    alertId: str = field(default_factory=_uid)\n    ruleId: str = \"\"\n    metric: str = \"\"\n    observedValue: float = 0.0\n    threshold: float = 0.0\n    triggeredAt: datetime = field(default_factory=datetime.utcnow)\n    status: AlertStatus = AlertStatus.Pending\n\n    def deliver(self) -> None:\n        self.status = AlertStatus.Delivered\n\n\n@dataclass\nclass QueueEvent:\n    eventId: str = field(default_factory=_uid)\n    eventType: EventType = EventType.Measurement\n    payload: str = \"\"\n    status: QueueEventStatus = QueueEventStatus.Pending\n    createdAt: datetime = field(default_factory=datetime.utcnow)\n    consumedAt: Optional[datetime] = None\n\n    def markConsumed(self) -> None:\n        self.status = QueueEventStatus.Consumed\n        self.consumedAt = datetime.utcnow()\n\n\ndef condition_to_dict(condition: Condition) -> dict:\n    return {\n        \"conditionId\": condition.conditionId,\n        \"metric\": condition.metric,\n        \"operator\": condition.operator.value,\n        \"threshold\": condition.threshold,\n        \"aggregation\": condition.aggregation.value,\n        \"windowMinutes\": condition.windowMinutes,\n    }\n\n\ndef condition_from_dict(data: dict) -> Condition:\n    return Condition(\n        conditionId=data[\"conditionId\"],\n        metric=data[\"metric\"],\n        operator=Operator(data[\"operator\"]),\n        threshold=float(data[\"threshold\"]),\n        aggregation=Aggregation(data[\"aggregation\"]),\n        windowMinutes=int(data[\"windowMinutes\"]),\n    )\n",
+    "app/repository.py": "import json\nimport sqlite3\nfrom datetime import datetime, timedelta\nfrom typing import List, Optional\n\nfrom .models import (\n    Alert,\n    AlertStatus,\n    EventType,\n    Measurement,\n    MeasurementStatus,\n    Metric,\n    MetricKind,\n    QueueEvent,\n    QueueEventStatus,\n    Rule,\n    RuleStatus,\n    StaleStatus,\n    condition_from_dict,\n    condition_to_dict,\n)\n\nSCHEMA = \"\"\"\nCREATE TABLE IF NOT EXISTS metrics (\n  metricId TEXT PRIMARY KEY, name TEXT, kind TEXT,\n  locationOrSymbol TEXT, staleStatus TEXT);\nCREATE TABLE IF NOT EXISTS measurements (\n  measurementId TEXT PRIMARY KEY, metric TEXT, value REAL,\n  sourceTimestamp TEXT, collectedAt TEXT, staleFlag TEXT, status TEXT);\nCREATE TABLE IF NOT EXISTS rules (\n  ruleId TEXT PRIMARY KEY, name TEXT, status TEXT, lastResult INTEGER,\n  createdAt TEXT, conditions TEXT);\nCREATE TABLE IF NOT EXISTS alerts (\n  alertId TEXT PRIMARY KEY, ruleId TEXT, metric TEXT, observedValue REAL,\n  threshold REAL, triggeredAt TEXT, status TEXT);\nCREATE TABLE IF NOT EXISTS queue (\n  eventId TEXT PRIMARY KEY, eventType TEXT, payload TEXT, status TEXT,\n  createdAt TEXT, consumedAt TEXT);\nCREATE INDEX IF NOT EXISTS idx_measurements_metric ON measurements(metric, collectedAt);\nCREATE INDEX IF NOT EXISTS idx_queue_status ON queue(status, eventType);\n\"\"\"\n\n\ndef _dt(value):\n    return datetime.fromisoformat(value) if value else None\n\n\ndef _metric_parts(metric_id: str):\n    parts = metric_id.split(\":\", 2)\n    if len(parts) == 3:\n        try:\n            return MetricKind(parts[0]), parts[1], parts[2]\n        except ValueError:\n            pass\n    return MetricKind.Weather, metric_id, metric_id\n\n\nclass SQLiteAdapter:\n    def __init__(self, db_path: str):\n        self.db_path = db_path\n        self.executescript(SCHEMA)\n\n    def _connect(self):\n        conn = sqlite3.connect(self.db_path, timeout=30)\n        conn.row_factory = sqlite3.Row\n        return conn\n\n    def executescript(self, sql: str) -> None:\n        conn = self._connect()\n        try:\n            conn.executescript(sql)\n            conn.commit()\n        finally:\n            conn.close()\n\n    def execute(self, sql: str, params: Optional[List] = None) -> List:\n        conn = self._connect()\n        try:\n            cur = conn.execute(sql, params or [])\n            rows = cur.fetchall() if cur.description else []\n            conn.commit()\n            return rows\n        finally:\n            conn.close()\n\n\nclass RuleRepository:\n    def __init__(self, db: SQLiteAdapter):\n        self.db = db\n\n    def _row(self, row) -> Rule:\n        conditions = [condition_from_dict(d) for d in json.loads(row[\"conditions\"] or \"[]\")]\n        return Rule(\n            ruleId=row[\"ruleId\"],\n            name=row[\"name\"],\n            status=RuleStatus(row[\"status\"]),\n            lastResult=bool(row[\"lastResult\"]),\n            createdAt=_dt(row[\"createdAt\"]),\n            conditions=conditions,\n        )\n\n    def save(self, rule: Rule) -> None:\n        self.db.execute(\n            \"INSERT OR REPLACE INTO rules VALUES (?,?,?,?,?,?)\",\n            [\n                rule.ruleId,\n                rule.name,\n                rule.status.value,\n                int(rule.lastResult),\n                rule.createdAt.isoformat(),\n                json.dumps([condition_to_dict(c) for c in rule.conditions]),\n            ],\n        )\n\n    def findActive(self, metric: Optional[str] = None) -> List[Rule]:\n        rows = self.db.execute(\n            \"SELECT * FROM rules WHERE status=? ORDER BY createdAt\",\n            [RuleStatus.Active.value],\n        )\n        rules = [self._row(r) for r in rows]\n        if metric is None:\n            return rules\n        return [r for r in rules if any(c.metric == metric for c in r.conditions)]\n\n    def findVisible(self, metric: Optional[str] = None) -> List[Rule]:\n        rows = self.db.execute(\n            \"SELECT * FROM rules WHERE status<>? ORDER BY createdAt\",\n            [RuleStatus.Deleted.value],\n        )\n        rules = [self._row(r) for r in rows]\n        if metric is None:\n            return rules\n        return [r for r in rules if any(c.metric == metric for c in r.conditions)]\n\n    def findById(self, ruleId: str) -> Optional[Rule]:\n        rows = self.db.execute(\"SELECT * FROM rules WHERE ruleId=?\", [ruleId])\n        return self._row(rows[0]) if rows else None\n\n    def updateStatus(self, ruleId: str, status: RuleStatus) -> None:\n        self.db.execute(\n            \"UPDATE rules SET status=? WHERE ruleId=?\", [status.value, ruleId]\n        )\n\n    def updateLastResult(self, ruleId: str, result: bool) -> None:\n        self.db.execute(\n            \"UPDATE rules SET lastResult=? WHERE ruleId=?\", [int(result), ruleId]\n        )\n\n    def delete(self, ruleId: str) -> None:\n        self.db.execute(\n            \"UPDATE rules SET status=? WHERE ruleId=?\",\n            [RuleStatus.Deleted.value, ruleId],\n        )\n\n\nclass MeasurementRepository:\n    def __init__(self, db: SQLiteAdapter):\n        self.db = db\n\n    def _ensure_metric(self, metric_id: str) -> None:\n        kind, location, name = _metric_parts(metric_id)\n        self.db.execute(\n            \"INSERT OR IGNORE INTO metrics VALUES (?,?,?,?,?)\",\n            [metric_id, name, kind.value, location, StaleStatus.Fresh.value],\n        )\n\n    def _row(self, row) -> Measurement:\n        return Measurement(\n            measurementId=row[\"measurementId\"],\n            metric=row[\"metric\"],\n            value=row[\"value\"],\n            sourceTimestamp=_dt(row[\"sourceTimestamp\"]),\n            collectedAt=_dt(row[\"collectedAt\"]),\n            staleFlag=StaleStatus(row[\"staleFlag\"]),\n            status=MeasurementStatus(row[\"status\"]),\n        )\n\n    def save(self, measurement: Measurement) -> None:\n        self._ensure_metric(measurement.metric)\n        self.db.execute(\n            \"INSERT OR REPLACE INTO measurements VALUES (?,?,?,?,?,?,?)\",\n            [\n                measurement.measurementId,\n                measurement.metric,\n                measurement.value,\n                measurement.sourceTimestamp.isoformat(),\n                measurement.collectedAt.isoformat(),\n                measurement.staleFlag.value,\n                measurement.status.value,\n            ],\n        )\n\n    def findWindow(self, metric: str, windowMinutes: int) -> List[Measurement]:\n        cutoff = (datetime.utcnow() - timedelta(minutes=windowMinutes)).isoformat()\n        rows = self.db.execute(\n            \"SELECT * FROM measurements WHERE metric=? AND collectedAt>=? AND status=? \"\n            \"ORDER BY collectedAt\",\n            [metric, cutoff, MeasurementStatus.Stored.value],\n        )\n        return [self._row(r) for r in rows]\n\n    def findCurrentMetrics(self) -> List[Metric]:\n        rows = self.db.execute(\"SELECT * FROM metrics ORDER BY metricId\")\n        return [\n            Metric(\n                metricId=r[\"metricId\"],\n                name=r[\"name\"],\n                kind=MetricKind(r[\"kind\"]),\n                locationOrSymbol=r[\"locationOrSymbol\"],\n                staleStatus=StaleStatus(r[\"staleStatus\"]),\n            )\n            for r in rows\n        ]\n\n    def markMetricStale(self, metric: str) -> None:\n        self._ensure_metric(metric)\n        self.db.execute(\n            \"UPDATE metrics SET staleStatus=? WHERE metricId=?\",\n            [StaleStatus.Stale.value, metric],\n        )\n\n    def markMetricFresh(self, metric: str) -> None:\n        self._ensure_metric(metric)\n        self.db.execute(\n            \"UPDATE metrics SET staleStatus=? WHERE metricId=?\",\n            [StaleStatus.Fresh.value, metric],\n        )\n\n    def purgeOlderThan(self, hours: int) -> None:\n        cutoff = (datetime.utcnow() - timedelta(hours=hours)).isoformat()\n        self.db.execute(\"DELETE FROM measurements WHERE collectedAt<?\", [cutoff])\n\n\nclass AlertRepository:\n    def __init__(self, db: SQLiteAdapter):\n        self.db = db\n\n    def _row(self, row) -> Alert:\n        return Alert(\n            alertId=row[\"alertId\"],\n            ruleId=row[\"ruleId\"],\n            metric=row[\"metric\"],\n            observedValue=row[\"observedValue\"],\n            threshold=row[\"threshold\"],\n            triggeredAt=_dt(row[\"triggeredAt\"]),\n            status=AlertStatus(row[\"status\"]),\n        )\n\n    def save(self, alert: Alert) -> None:\n        self.db.execute(\n            \"INSERT OR REPLACE INTO alerts VALUES (?,?,?,?,?,?,?)\",\n            [\n                alert.alertId,\n                alert.ruleId,\n                alert.metric,\n                alert.observedValue,\n                alert.threshold,\n                alert.triggeredAt.isoformat(),\n                alert.status.value,\n            ],\n        )\n\n    def findRecent(self, days: int) -> List[Alert]:\n        cutoff = (datetime.utcnow() - timedelta(days=days)).isoformat()\n        rows = self.db.execute(\n            \"SELECT * FROM alerts WHERE triggeredAt>=? ORDER BY triggeredAt DESC\",\n            [cutoff],\n        )\n        return [self._row(r) for r in rows]\n\n    def markDelivered(self, alert: Alert) -> None:\n        alert.deliver()\n        self.db.execute(\n            \"UPDATE alerts SET status=? WHERE alertId=?\",\n            [alert.status.value, alert.alertId],\n        )\n\n    def purgeOlderThan(self, days: int) -> None:\n        cutoff = (datetime.utcnow() - timedelta(days=days)).isoformat()\n        self.db.execute(\"DELETE FROM alerts WHERE triggeredAt<?\", [cutoff])\n\n\nclass EventQueue:\n    def __init__(self, db: SQLiteAdapter):\n        self.db = db\n\n    def _row(self, row) -> QueueEvent:\n        return QueueEvent(\n            eventId=row[\"eventId\"],\n            eventType=EventType(row[\"eventType\"]),\n            payload=row[\"payload\"],\n            status=QueueEventStatus(row[\"status\"]),\n            createdAt=_dt(row[\"createdAt\"]),\n            consumedAt=_dt(row[\"consumedAt\"]),\n        )\n\n    def enqueue(self, event: QueueEvent) -> None:\n        self.db.execute(\n            \"INSERT OR REPLACE INTO queue VALUES (?,?,?,?,?,?)\",\n            [\n                event.eventId,\n                event.eventType.value,\n                event.payload,\n                event.status.value,\n                event.createdAt.isoformat(),\n                event.consumedAt.isoformat() if event.consumedAt else None,\n            ],\n        )\n\n    def dequeue(self, eventType: Optional[EventType] = None) -> Optional[QueueEvent]:\n        if eventType is None:\n            rows = self.db.execute(\n                \"SELECT * FROM queue WHERE status=? ORDER BY createdAt LIMIT 1\",\n                [QueueEventStatus.Pending.value],\n            )\n        else:\n            rows = self.db.execute(\n                \"SELECT * FROM queue WHERE status=? AND eventType=? \"\n                \"ORDER BY createdAt LIMIT 1\",\n                [QueueEventStatus.Pending.value, eventType.value],\n            )\n        return self._row(rows[0]) if rows else None\n\n    def markConsumed(self, event: QueueEvent) -> None:\n        event.markConsumed()\n        self.db.execute(\n            \"UPDATE queue SET status=?, consumedAt=? WHERE eventId=?\",\n            [event.status.value, event.consumedAt.isoformat(), event.eventId],\n        )\n",
+    "app/service.py": "import json\nimport random\nimport threading\nimport time\nfrom datetime import datetime\nfrom http.server import BaseHTTPRequestHandler, ThreadingHTTPServer\nfrom typing import List, Optional\n\nfrom .models import (\n    Aggregation,\n    Alert,\n    Condition,\n    EventType,\n    Measurement,\n    MeasurementStatus,\n    MetricKind,\n    Operator,\n    ProviderError,\n    QueueEvent,\n    Rule,\n    RuleStatus,\n    StaleStatus,\n    condition_to_dict,\n    metric_id,\n)\nfrom .repository import (\n    AlertRepository,\n    EventQueue,\n    MeasurementRepository,\n    RuleRepository,\n)\n\n\ndef _measurement_to_payload(m: Measurement) -> dict:\n    return {\n        \"measurementId\": m.measurementId,\n        \"metric\": m.metric,\n        \"value\": m.value,\n        \"sourceTimestamp\": m.sourceTimestamp.isoformat(),\n        \"collectedAt\": m.collectedAt.isoformat(),\n        \"staleFlag\": m.staleFlag.value,\n        \"status\": m.status.value,\n    }\n\n\ndef _measurement_from_payload(d: dict) -> Measurement:\n    return Measurement(\n        measurementId=d[\"measurementId\"],\n        metric=d[\"metric\"],\n        value=float(d[\"value\"]),\n        sourceTimestamp=datetime.fromisoformat(d[\"sourceTimestamp\"]),\n        collectedAt=datetime.fromisoformat(d[\"collectedAt\"]),\n        staleFlag=StaleStatus(d[\"staleFlag\"]),\n        status=MeasurementStatus(d[\"status\"]),\n    )\n\n\ndef _rule_to_dict(rule: Rule) -> dict:\n    return {\n        \"ruleId\": rule.ruleId,\n        \"name\": rule.name,\n        \"status\": rule.status.value,\n        \"lastResult\": rule.lastResult,\n        \"createdAt\": rule.createdAt.isoformat(),\n        \"conditions\": [condition_to_dict(c) for c in rule.conditions],\n    }\n\n\ndef validate_rule_payload(payload) -> List[Condition]:\n    if not isinstance(payload, dict):\n        raise ValueError(\"rule payload must be a JSON object\")\n    if str(payload.get(\"logic\", \"AND\")).upper() != \"AND\":\n        raise ValueError(\"only AND combination is supported\")\n    raw = payload.get(\"conditions\")\n    if not isinstance(raw, list) or not 1 <= len(raw) <= 2:\n        raise ValueError(\"a rule must have one or two conditions\")\n    conditions = []\n    for item in raw:\n        if not isinstance(item, dict):\n            raise ValueError(\"each condition must be a JSON object\")\n        metric = str(item.get(\"metric\") or \"\").strip()\n        if not metric:\n            raise ValueError(\"condition metric is required\")\n        op = str(item.get(\"operator\") or \"\").lower()\n        if op not in (\"above\", \"below\"):\n            raise ValueError(\"operator must be above or below\")\n        agg = str(item.get(\"aggregation\") or \"latest\").lower()\n        if agg not in (\"latest\", \"average\"):\n            raise ValueError(\"aggregation must be latest or average\")\n        try:\n            window = int(item.get(\"windowMinutes\", 5))\n        except (TypeError, ValueError):\n            raise ValueError(\"windowMinutes must be an integer\")\n        if agg == \"average\" and not 5 <= window <= 60:\n            raise ValueError(\"average window must be between 5 and 60 minutes\")\n        try:\n            threshold = float(item[\"threshold\"])\n        except (KeyError, TypeError, ValueError):\n            raise ValueError(\"condition threshold must be a number\")\n        conditions.append(\n            Condition(\n                metric=metric,\n                operator=Operator.Above if op == \"above\" else Operator.Below,\n                threshold=threshold,\n                aggregation=Aggregation.Latest if agg == \"latest\" else Aggregation.Average,\n                windowMinutes=window,\n            )\n        )\n    return conditions\n\n\nclass ProviderAdapter:\n    metricIds: List[str] = []\n\n    def fetchMeasurements(self) -> List[Measurement]:\n        raise NotImplementedError\n\n\nclass SimulatedWeatherProvider(ProviderAdapter):\n    LOCATIONS = (\"Zurich\", \"Berlin\", \"London\")\n    METRICS = (\"temperature\", \"wind\")\n\n    def __init__(self, locations=None, fail: bool = False):\n        self.locations = list(locations or self.LOCATIONS)\n        self.fail = fail\n        self.metricIds = [\n            metric_id(MetricKind.Weather, loc, name)\n            for loc in self.locations\n            for name in self.METRICS\n        ]\n\n    def fetchMeasurements(self) -> List[Measurement]:\n        if self.fail:\n            raise ProviderError(\"weather provider unavailable\")\n        now = datetime.utcnow()\n        out = []\n        for loc in self.locations:\n            for name in self.METRICS:\n                base = 20.0 if name == \"temperature\" else 10.0\n                out.append(\n                    Measurement(\n                        metric=metric_id(MetricKind.Weather, loc, name),\n                        value=round(base + random.uniform(-5.0, 5.0), 2),\n                        sourceTimestamp=now,\n                        collectedAt=now,\n                    )\n                )\n        return out\n\n\nclass SimulatedMarketProvider(ProviderAdapter):\n    SYMBOLS = (\"AAPL\", \"MSFT\", \"GOOG\", \"AMZN\", \"TSLA\")\n\n    def __init__(self, symbols=None, fail: bool = False):\n        self.symbols = list(symbols or self.SYMBOLS)\n        self.fail = fail\n        self.metricIds = [metric_id(MetricKind.Market, s, \"price\") for s in self.symbols]\n\n    def fetchMeasurements(self) -> List[Measurement]:\n        if self.fail:\n            raise ProviderError(\"market provider unavailable\")\n        now = datetime.utcnow()\n        return [\n            Measurement(\n                metric=metric_id(MetricKind.Market, s, \"price\"),\n                value=round(100.0 + random.uniform(-20.0, 20.0), 2),\n                sourceTimestamp=now,\n                collectedAt=now,\n            )\n            for s in self.symbols\n        ]\n\n\nclass CollectorWorker:\n    def __init__(\n        self,\n        providers,\n        measurementRepo: MeasurementRepository,\n        eventQueue: EventQueue,\n        collectionInterval: float = 5.0,\n        retryBackoff: float = 0.5,\n        retries: int = 3,\n    ):\n        self.providers = list(providers)\n        self.measurementRepo = measurementRepo\n        self.eventQueue = eventQueue\n        self.collectionInterval = collectionInterval\n        self.retryBackoff = retryBackoff\n        self.retries = retries\n\n    def run(self) -> None:\n        while True:\n            try:\n                self.collectCycle()\n            except Exception:\n                pass\n            time.sleep(self.collectionInterval)\n\n    def collectCycle(self) -> None:\n        for provider in self.providers:\n            self._collectProvider(provider)\n\n    def _collectProvider(self, provider: ProviderAdapter) -> None:\n        measurements = None\n        for attempt in range(self.retries):\n            try:\n                measurements = provider.fetchMeasurements()\n                break\n            except Exception:\n                if attempt < self.retries - 1:\n                    time.sleep(self.retryBackoff)\n        if measurements is None:\n            for mid in provider.metricIds:\n                self.measurementRepo.markMetricStale(mid)\n            return\n        for measurement in measurements:\n            self.measurementRepo.markMetricFresh(measurement.metric)\n            measurement.staleFlag = StaleStatus.Fresh\n            self.measurementRepo.save(measurement)\n            self.publishMeasurement(measurement)\n\n    def publishMeasurement(self, measurement: Measurement) -> None:\n        self.eventQueue.enqueue(\n            QueueEvent(\n                eventType=EventType.Measurement,\n                payload=json.dumps(_measurement_to_payload(measurement)),\n            )\n        )\n\n\nclass EvaluatorWorker:\n    def __init__(\n        self,\n        eventQueue: EventQueue,\n        ruleRepo: RuleRepository,\n        measurementRepo: MeasurementRepository,\n        alertRepo: AlertRepository,\n        pollInterval: float = 1.0,\n        scheduler: Optional[\"Scheduler\"] = None,\n    ):\n        self.eventQueue = eventQueue\n        self.ruleRepo = ruleRepo\n        self.measurementRepo = measurementRepo\n        self.alertRepo = alertRepo\n        self.pollInterval = pollInterval\n        self.scheduler = scheduler\n\n    def run(self) -> None:\n        last_purge = time.monotonic()\n        while True:\n            try:\n                self.consumeEvents()\n                if self.scheduler is not None:\n                    if time.monotonic() - last_purge >= self.scheduler.purgeInterval:\n                        self.scheduler.purgeCycle()\n                        last_purge = time.monotonic()\n            except Exception:\n                pass\n            time.sleep(self.pollInterval)\n\n    def consumeEvents(self) -> None:\n        while True:\n            event = self.eventQueue.dequeue(EventType.Measurement)\n            if event is None:\n                return\n            try:\n                self._process(event)\n            finally:\n                self.eventQueue.markConsumed(event)\n\n    def _process(self, event: QueueEvent) -> None:\n        measurement = _measurement_from_payload(json.loads(event.payload))\n        if measurement.staleFlag is StaleStatus.Stale:\n            return\n        for rule in self.ruleRepo.findActive(measurement.metric):\n            result = self.evaluateRule(rule, measurement)\n            if result and not rule.lastResult:\n                alert = Alert(\n                    ruleId=rule.ruleId,\n                    metric=measurement.metric,\n                    observedValue=measurement.value,\n                    threshold=rule.conditions[0].threshold,\n                    triggeredAt=measurement.collectedAt,\n                )\n                self.alertRepo.save(alert)\n                self.eventQueue.enqueue(\n                    QueueEvent(\n                        eventType=EventType.Alert,\n                        payload=json.dumps({\"alertId\": alert.alertId}),\n                    )\n                )\n            self.ruleRepo.updateLastResult(rule.ruleId, result)\n            rule.recordEvaluation(result)\n\n    def evaluateRule(self, rule: Rule, measurement: Measurement) -> bool:\n        series: List[Measurement] = []\n        for condition in rule.conditions:\n            if condition.aggregation is Aggregation.Average:\n                series.extend(\n                    self.measurementRepo.findWindow(condition.metric, condition.windowMinutes)\n                )\n            else:\n                latest = self.measurementRepo.findWindow(condition.metric, 48 * 60)\n                if latest:\n                    series.append(latest[-1])\n        return rule.isSatisfied(series)\n\n\nclass Scheduler:\n    def __init__(\n        self,\n        collectionInterval: float = 5.0,\n        pollInterval: float = 1.0,\n        retryBackoff: float = 0.5,\n        purgeInterval: float = 60.0,\n        webAlertPollInterval: float = 1.0,\n        collector: Optional[CollectorWorker] = None,\n        evaluator: Optional[EvaluatorWorker] = None,\n        measurementRepo: Optional[MeasurementRepository] = None,\n        alertRepo: Optional[AlertRepository] = None,\n    ):\n        self.collectionInterval = collectionInterval\n        self.pollInterval = pollInterval\n        self.retryBackoff = retryBackoff\n        self.purgeInterval = purgeInterval\n        self.webAlertPollInterval = webAlertPollInterval\n        self.collector = collector\n        self.evaluator = evaluator\n        self.measurementRepo = measurementRepo\n        self.alertRepo = alertRepo\n\n    def tick(self) -> None:\n        if self.collector is not None:\n            self.collector.collectCycle()\n        if self.evaluator is not None:\n            self.evaluator.consumeEvents()\n\n    def purgeCycle(self) -> None:\n        if self.measurementRepo is not None:\n            self.measurementRepo.purgeOlderThan(48)\n        if self.alertRepo is not None:\n            self.alertRepo.purgeOlderThan(30)\n\n\nclass AlertWebServer:\n    def __init__(\n        self,\n        ruleRepo: RuleRepository,\n        measurementRepo: MeasurementRepository,\n        alertRepo: AlertRepository,\n        eventQueue: EventQueue,\n        host: str = \"0.0.0.0\",\n        port: int = 8000,\n        alertPollInterval: float = 1.0,\n    ):\n        self.ruleRepo = ruleRepo\n        self.measurementRepo = measurementRepo\n        self.alertRepo = alertRepo\n        self.eventQueue = eventQueue\n        self.host = host\n        self.port = port\n        self.alertPollInterval = alertPollInterval\n\n    def serve(self) -> None:\n        threading.Thread(target=self._deliverLoop, daemon=True).start()\n        httpd = ThreadingHTTPServer((self.host, self.port), _make_handler(self))\n        httpd.serve_forever()\n\n    def _deliverLoop(self) -> None:\n        while True:\n            try:\n                self.deliverPendingAlerts()\n            except Exception:\n                pass\n            time.sleep(self.alertPollInterval)\n\n    def deliverPendingAlerts(self) -> None:\n        while True:\n            event = self.eventQueue.dequeue(EventType.Alert)\n            if event is None:\n                return\n            try:\n                alert = Alert(alertId=json.loads(event.payload)[\"alertId\"])\n                self.alertRepo.markDelivered(alert)\n            finally:\n                self.eventQueue.markConsumed(event)\n\n    def handleRuleRequest(self, method: str = \"GET\", path: str = \"/rules\", body=None):\n        if method == \"GET\":\n            return 200, {\"rules\": [_rule_to_dict(r) for r in self.ruleRepo.findVisible(None)]}\n        if method == \"POST\":\n            parts = [part for part in path.split(\"/\") if part]\n            if len(parts) == 3 and parts[0] == \"rules\" and parts[2] in (\"pause\", \"resume\"):\n                rule_id = parts[1]\n                status = RuleStatus.Paused if parts[2] == \"pause\" else RuleStatus.Active\n                self.ruleRepo.updateStatus(rule_id, status)\n                rule = self.ruleRepo.findById(rule_id)\n                return (200, _rule_to_dict(rule)) if rule is not None else (404, {\"error\": \"rule not found\"})\n            conditions = validate_rule_payload(body)\n            rule = Rule(name=str((body or {}).get(\"name\") or \"rule\"), conditions=conditions)\n            self.ruleRepo.save(rule)\n            return 201, _rule_to_dict(rule)\n        if method == \"PUT\":\n            rule_id = path.rstrip(\"/\").split(\"/\")[-1]\n            conditions = validate_rule_payload(body)\n            existing = self.ruleRepo.findById(rule_id)\n            status = existing.status if existing is not None else RuleStatus.Active\n            raw_status = str((body or {}).get(\"status\") or \"\").lower()\n            if raw_status in (\"paused\", \"pause\"):\n                status = RuleStatus.Paused\n            elif raw_status in (\"active\", \"resume\"):\n                status = RuleStatus.Active\n            rule = Rule(\n                ruleId=rule_id,\n                name=str((body or {}).get(\"name\") or \"rule\"),\n                status=status,\n                lastResult=existing.lastResult if existing is not None else False,\n                createdAt=existing.createdAt if existing is not None else datetime.utcnow(),\n                conditions=conditions,\n            )\n            self.ruleRepo.save(rule)\n            return 200, _rule_to_dict(rule)\n        if method == \"DELETE\":\n            rule_id = path.rstrip(\"/\").split(\"/\")[-1]\n            self.ruleRepo.delete(rule_id)\n            return 204, {}\n        return 405, {\"error\": \"method not allowed\"}\n\n    def handleMetricsRequest(self):\n        metrics = []\n        for metric in self.measurementRepo.findCurrentMetrics():\n            window = self.measurementRepo.findWindow(metric.metricId, 60)\n            metrics.append(\n                {\n                    \"metricId\": metric.metricId,\n                    \"name\": metric.name,\n                    \"kind\": metric.kind.value,\n                    \"locationOrSymbol\": metric.locationOrSymbol,\n                    \"value\": window[-1].value if window else None,\n                    \"stale\": metric.staleStatus is StaleStatus.Stale,\n                }\n            )\n        return 200, {\"metrics\": metrics}\n\n    def handleAlertsRequest(self):\n        return 200, {\n            \"alerts\": [\n                {\n                    \"alertId\": a.alertId,\n                    \"ruleId\": a.ruleId,\n                    \"metric\": a.metric,\n                    \"observedValue\": a.observedValue,\n                    \"threshold\": a.threshold,\n                    \"triggeredAt\": a.triggeredAt.isoformat(),\n                    \"status\": a.status.value,\n                }\n                for a in self.alertRepo.findRecent(30)\n            ]\n        }\n\n\ndef _page(app: AlertWebServer) -> str:\n    _, metrics = app.handleMetricsRequest()\n    _, alerts = app.handleAlertsRequest()\n    _, rules = app.handleRuleRequest(\"GET\", \"/rules\", None)\n    metric_rows = \"\".join(\n        \"<tr><td>{}</td><td>{}</td><td>{}</td></tr>\".format(\n            m[\"metricId\"],\n            \"-\" if m[\"value\"] is None else m[\"value\"],\n            \"data delayed\" if m[\"stale\"] else \"\",\n        )\n        for m in metrics[\"metrics\"]\n    )\n    alert_rows = \"\".join(\n        \"<tr><td>{}</td><td>{}</td><td>{}</td><td>{}</td><td>{}</td></tr>\".format(\n            a[\"ruleId\"], a[\"metric\"], a[\"observedValue\"], a[\"threshold\"], a[\"triggeredAt\"]\n        )\n        for a in alerts[\"alerts\"]\n    )\n    rule_rows = \"\".join(\n        \"<li>{} - {}</li>\".format(r[\"ruleId\"], r[\"name\"]) for r in rules[\"rules\"]\n    )\n    return (\n        \"<!doctype html><html><head><meta charset='utf-8'><title>Alerts</title></head><body>\"\n        \"<h1>Metrics</h1><table border='1'><tr><th>Metric</th><th>Value</th>\"\n        \"<th>Status</th></tr>\" + metric_rows + \"</table>\"\n        \"<h1>Rules</h1><ul>\" + rule_rows + \"</ul>\"\n        \"<h1>Alert history</h1><table border='1'><tr><th>Rule</th><th>Metric</th>\"\n        \"<th>Value</th><th>Threshold</th><th>Time</th></tr>\" + alert_rows + \"</table>\"\n        \"</body></html>\"\n    )\n\n\ndef _make_handler(app: AlertWebServer):\n    class Handler(BaseHTTPRequestHandler):\n        protocol_version = \"HTTP/1.1\"\n\n        def log_message(self, *args):\n            pass\n\n        def _write(self, status, payload, ctype=\"application/json\"):\n            if status == 204:\n                body = b\"\"\n            elif ctype.startswith(\"application/json\"):\n                body = json.dumps(payload).encode()\n            else:\n                body = payload.encode()\n            self.send_response(status)\n            self.send_header(\"Content-Type\", ctype)\n            self.send_header(\"Content-Length\", str(len(body)))\n            self.end_headers()\n            if body:\n                self.wfile.write(body)\n\n        def _body(self):\n            length = int(self.headers.get(\"Content-Length\") or 0)\n            if length <= 0:\n                return {}\n            raw = self.rfile.read(length)\n            try:\n                return json.loads(raw)\n            except json.JSONDecodeError as exc:\n                raise ValueError(\"invalid JSON body\") from exc\n\n        def _dispatch(self, method):\n            path = self.path.split(\"?\", 1)[0]\n            try:\n                if method == \"GET\" and path in (\"/\", \"/index.html\"):\n                    self._write(200, _page(app), \"text/html; charset=utf-8\")\n                elif method == \"GET\" and path == \"/metrics\":\n                    self._write(*app.handleMetricsRequest())\n                elif method == \"GET\" and path == \"/alerts\":\n                    self._write(*app.handleAlertsRequest())\n                elif path == \"/rules\" or path.startswith(\"/rules/\"):\n                    body = self._body() if method in (\"POST\", \"PUT\") else None\n                    self._write(*app.handleRuleRequest(method, path, body))\n                else:\n                    self._write(404, {\"error\": \"not found\"})\n            except ValueError as exc:\n                self._write(400, {\"error\": str(exc)})\n            except Exception as exc:\n                self._write(500, {\"error\": str(exc)})\n\n        def do_GET(self):\n            self._dispatch(\"GET\")\n\n        def do_POST(self):\n            self._dispatch(\"POST\")\n\n        def do_PUT(self):\n            self._dispatch(\"PUT\")\n\n        def do_DELETE(self):\n            self._dispatch(\"DELETE\")\n\n    return Handler\n",
+    "app/cli.py": "import os\nimport sys\n\nfrom .repository import (\n    AlertRepository,\n    EventQueue,\n    MeasurementRepository,\n    RuleRepository,\n    SQLiteAdapter,\n)\nfrom .service import (\n    AlertWebServer,\n    CollectorWorker,\n    EvaluatorWorker,\n    Scheduler,\n    SimulatedMarketProvider,\n    SimulatedWeatherProvider,\n)\n\n\ndef _env_float(name: str, default: float) -> float:\n    try:\n        return float(os.environ.get(name, default))\n    except (TypeError, ValueError):\n        return float(default)\n\n\ndef _env_int(name: str, default: int) -> int:\n    try:\n        return int(os.environ.get(name, default))\n    except (TypeError, ValueError):\n        return int(default)\n\n\ndef _env_list(name: str, default) -> list:\n    raw = os.environ.get(name)\n    if not raw:\n        return list(default)\n    return [part.strip() for part in raw.split(\",\") if part.strip()]\n\n\ndef build(db_path=None):\n    path = db_path or os.environ.get(\"ALERT_DB_PATH\", \"/data/alerts.sqlite3\")\n    db = SQLiteAdapter(path)\n    return (\n        db,\n        RuleRepository(db),\n        MeasurementRepository(db),\n        AlertRepository(db),\n        EventQueue(db),\n    )\n\n\ndef main(argv=None) -> None:\n    args = list(sys.argv[1:] if argv is None else argv)\n    role = args[0] if args else \"web\"\n    _, rules, measurements, alerts, queue = build()\n\n    if role == \"collector\":\n        providers = [\n            SimulatedWeatherProvider(\n                _env_list(\"WEATHER_LOCATIONS\", SimulatedWeatherProvider.LOCATIONS)\n            ),\n            SimulatedMarketProvider(\n                _env_list(\"MARKET_SYMBOLS\", SimulatedMarketProvider.SYMBOLS)\n            ),\n        ]\n        CollectorWorker(\n            providers,\n            measurements,\n            queue,\n            collectionInterval=_env_float(\"COLLECTION_INTERVAL\", 5.0),\n            retryBackoff=_env_float(\"RETRY_BACKOFF\", 0.5),\n        ).run()\n    elif role == \"evaluator\":\n        scheduler = Scheduler(\n            collectionInterval=_env_float(\"COLLECTION_INTERVAL\", 5.0),\n            pollInterval=_env_float(\"POLL_INTERVAL\", 1.0),\n            retryBackoff=_env_float(\"RETRY_BACKOFF\", 0.5),\n            purgeInterval=_env_float(\"PURGE_INTERVAL\", 60.0),\n            webAlertPollInterval=_env_float(\"WEB_ALERT_POLL_INTERVAL\", 1.0),\n            measurementRepo=measurements,\n            alertRepo=alerts,\n        )\n        EvaluatorWorker(\n            queue,\n            rules,\n            measurements,\n            alerts,\n            pollInterval=scheduler.pollInterval,\n            scheduler=scheduler,\n        ).run()\n    elif role == \"web\":\n        AlertWebServer(\n            rules,\n            measurements,\n            alerts,\n            queue,\n            host=os.environ.get(\"WEB_HOST\", \"0.0.0.0\"),\n            port=_env_int(\"WEB_PORT\", 8000),\n            alertPollInterval=_env_float(\"WEB_ALERT_POLL_INTERVAL\", 1.0),\n        ).serve()\n    else:\n        raise SystemExit(f\"unknown role: {role}\")\n\n\nif __name__ == \"__main__\":\n    main()\n",
+    "requirements.txt": ""
   },
   "is_approved": true,
   "class_model": {
     "classes": [
       {
-        "name": "User",
+        "name": "Rule",
         "attributes": [
           {
-            "name": "username",
+            "name": "ruleId",
             "type": "str",
             "visibility": "+"
           },
           {
-            "name": "createdAt",
+            "name": "name",
             "type": "str",
+            "visibility": "+"
+          },
+          {
+            "name": "status",
+            "type": "RuleStatus",
+            "visibility": "+"
+          },
+          {
+            "name": "lastResult",
+            "type": "bool",
+            "visibility": "+"
+          },
+          {
+            "name": "createdAt",
+            "type": "datetime",
             "visibility": "+"
           }
         ],
         "methods": [
           {
-            "name": "createRule",
-            "parameters": [],
-            "return_type": "None",
+            "name": "evaluate",
+            "parameters": [
+              "Measurement"
+            ],
+            "return_type": "bool",
             "visibility": "+"
           },
           {
-            "name": "deleteAccount",
-            "parameters": [],
+            "name": "isSatisfied",
+            "parameters": [
+              "List"
+            ],
+            "return_type": "bool",
+            "visibility": "+"
+          },
+          {
+            "name": "recordEvaluation",
+            "parameters": [
+              "bool"
+            ],
             "return_type": "None",
             "visibility": "+"
           }
@@ -42,21 +69,21 @@
         "enum_values": []
       },
       {
-        "name": "Rule",
+        "name": "Condition",
         "attributes": [
           {
-            "name": "ruleId",
-            "type": "int",
-            "visibility": "+"
-          },
-          {
-            "name": "metricId",
+            "name": "conditionId",
             "type": "str",
             "visibility": "+"
           },
           {
-            "name": "type",
-            "type": "RuleType",
+            "name": "metric",
+            "type": "str",
+            "visibility": "+"
+          },
+          {
+            "name": "operator",
+            "type": "Operator",
             "visibility": "+"
           },
           {
@@ -65,34 +92,23 @@
             "visibility": "+"
           },
           {
-            "name": "percentChange",
-            "type": "float",
+            "name": "aggregation",
+            "type": "Aggregation",
             "visibility": "+"
           },
           {
             "name": "windowMinutes",
             "type": "int",
             "visibility": "+"
-          },
-          {
-            "name": "state",
-            "type": "RuleState",
-            "visibility": "+"
           }
         ],
         "methods": [
           {
-            "name": "validate",
-            "parameters": [],
-            "return_type": "None",
-            "visibility": "+"
-          },
-          {
             "name": "evaluate",
             "parameters": [
-              "Measurement"
+              "List"
             ],
-            "return_type": "None",
+            "return_type": "bool",
             "visibility": "+"
           }
         ],
@@ -108,24 +124,35 @@
             "visibility": "+"
           },
           {
+            "name": "name",
+            "type": "str",
+            "visibility": "+"
+          },
+          {
             "name": "kind",
+            "type": "MetricKind",
+            "visibility": "+"
+          },
+          {
+            "name": "locationOrSymbol",
             "type": "str",
             "visibility": "+"
           },
           {
-            "name": "location",
-            "type": "str",
-            "visibility": "+"
-          },
-          {
-            "name": "unit",
-            "type": "str",
+            "name": "staleStatus",
+            "type": "StaleStatus",
             "visibility": "+"
           }
         ],
         "methods": [
           {
-            "name": "latestMeasurement",
+            "name": "markStale",
+            "parameters": [],
+            "return_type": "None",
+            "visibility": "+"
+          },
+          {
+            "name": "clearStale",
             "parameters": [],
             "return_type": "None",
             "visibility": "+"
@@ -139,7 +166,12 @@
         "attributes": [
           {
             "name": "measurementId",
-            "type": "int",
+            "type": "str",
+            "visibility": "+"
+          },
+          {
+            "name": "metric",
+            "type": "str",
             "visibility": "+"
           },
           {
@@ -148,56 +180,33 @@
             "visibility": "+"
           },
           {
+            "name": "sourceTimestamp",
+            "type": "datetime",
+            "visibility": "+"
+          },
+          {
             "name": "collectedAt",
-            "type": "str",
+            "type": "datetime",
             "visibility": "+"
           },
           {
-            "name": "state",
-            "type": "MeasurementState",
-            "visibility": "+"
-          }
-        ],
-        "methods": [
-          {
-            "name": "isStale",
-            "parameters": [],
-            "return_type": "None",
-            "visibility": "+"
-          }
-        ],
-        "is_enumeration": false,
-        "enum_values": []
-      },
-      {
-        "name": "Event",
-        "attributes": [
-          {
-            "name": "eventId",
-            "type": "int",
-            "visibility": "+"
-          },
-          {
-            "name": "eventType",
-            "type": "str",
+            "name": "staleFlag",
+            "type": "StaleStatus",
             "visibility": "+"
           },
           {
             "name": "status",
-            "type": "EventStatus",
-            "visibility": "+"
-          },
-          {
-            "name": "processedAt",
-            "type": "str",
+            "type": "MeasurementStatus",
             "visibility": "+"
           }
         ],
         "methods": [
           {
-            "name": "markProcessed",
-            "parameters": [],
-            "return_type": "None",
+            "name": "isWithinWindow",
+            "parameters": [
+              "int"
+            ],
+            "return_type": "bool",
             "visibility": "+"
           }
         ],
@@ -209,17 +218,32 @@
         "attributes": [
           {
             "name": "alertId",
-            "type": "int",
+            "type": "str",
             "visibility": "+"
           },
           {
-            "name": "triggerValue",
+            "name": "ruleId",
+            "type": "str",
+            "visibility": "+"
+          },
+          {
+            "name": "metric",
+            "type": "str",
+            "visibility": "+"
+          },
+          {
+            "name": "observedValue",
+            "type": "float",
+            "visibility": "+"
+          },
+          {
+            "name": "threshold",
             "type": "float",
             "visibility": "+"
           },
           {
             "name": "triggeredAt",
-            "type": "str",
+            "type": "datetime",
             "visibility": "+"
           },
           {
@@ -230,7 +254,52 @@
         ],
         "methods": [
           {
-            "name": "markDelivered",
+            "name": "deliver",
+            "parameters": [],
+            "return_type": "None",
+            "visibility": "+"
+          }
+        ],
+        "is_enumeration": false,
+        "enum_values": []
+      },
+      {
+        "name": "QueueEvent",
+        "attributes": [
+          {
+            "name": "eventId",
+            "type": "str",
+            "visibility": "+"
+          },
+          {
+            "name": "eventType",
+            "type": "EventType",
+            "visibility": "+"
+          },
+          {
+            "name": "payload",
+            "type": "str",
+            "visibility": "+"
+          },
+          {
+            "name": "status",
+            "type": "QueueEventStatus",
+            "visibility": "+"
+          },
+          {
+            "name": "createdAt",
+            "type": "datetime",
+            "visibility": "+"
+          },
+          {
+            "name": "consumedAt",
+            "type": "datetime",
+            "visibility": "+"
+          }
+        ],
+        "methods": [
+          {
+            "name": "markConsumed",
             "parameters": [],
             "return_type": "None",
             "visibility": "+"
@@ -244,17 +313,9 @@
         "attributes": [],
         "methods": [
           {
-            "name": "fetch",
-            "parameters": [
-              "metricId"
-            ],
-            "return_type": "Measurement",
-            "visibility": "+"
-          },
-          {
-            "name": "metricIds",
+            "name": "fetchMeasurements",
             "parameters": [],
-            "return_type": "None",
+            "return_type": "List",
             "visibility": "+"
           }
         ],
@@ -266,17 +327,9 @@
         "attributes": [],
         "methods": [
           {
-            "name": "fetch",
-            "parameters": [
-              "metricId"
-            ],
-            "return_type": "Measurement",
-            "visibility": "+"
-          },
-          {
-            "name": "metricIds",
+            "name": "fetchMeasurements",
             "parameters": [],
-            "return_type": "None",
+            "return_type": "List",
             "visibility": "+"
           }
         ],
@@ -284,54 +337,13 @@
         "enum_values": []
       },
       {
-        "name": "SimulatedStockProvider",
+        "name": "SimulatedMarketProvider",
         "attributes": [],
         "methods": [
           {
-            "name": "fetch",
-            "parameters": [
-              "metricId"
-            ],
-            "return_type": "Measurement",
-            "visibility": "+"
-          },
-          {
-            "name": "metricIds",
+            "name": "fetchMeasurements",
             "parameters": [],
-            "return_type": "None",
-            "visibility": "+"
-          }
-        ],
-        "is_enumeration": false,
-        "enum_values": []
-      },
-      {
-        "name": "RuleEngine",
-        "attributes": [],
-        "methods": [
-          {
-            "name": "evaluate",
-            "parameters": [
-              "Rule",
-              "Measurement"
-            ],
-            "return_type": "bool",
-            "visibility": "+"
-          },
-          {
-            "name": "hasBaseline",
-            "parameters": [
-              "Rule"
-            ],
-            "return_type": "bool",
-            "visibility": "+"
-          },
-          {
-            "name": "rearm",
-            "parameters": [
-              "Rule"
-            ],
-            "return_type": "None",
+            "return_type": "List",
             "visibility": "+"
           }
         ],
@@ -348,7 +360,7 @@
           },
           {
             "name": "retryBackoff",
-            "type": "float[]",
+            "type": "float",
             "visibility": "+"
           }
         ],
@@ -360,30 +372,16 @@
             "visibility": "+"
           },
           {
-            "name": "collectOnce",
+            "name": "collectCycle",
             "parameters": [],
             "return_type": "None",
             "visibility": "+"
           },
           {
-            "name": "retryFetch",
+            "name": "publishMeasurement",
             "parameters": [
-              "metricId"
+              "Measurement"
             ],
-            "return_type": "None",
-            "visibility": "+"
-          },
-          {
-            "name": "markStale",
-            "parameters": [
-              "metricId"
-            ],
-            "return_type": "None",
-            "visibility": "+"
-          },
-          {
-            "name": "stop",
-            "parameters": [],
             "return_type": "None",
             "visibility": "+"
           }
@@ -393,7 +391,13 @@
       },
       {
         "name": "EvaluatorWorker",
-        "attributes": [],
+        "attributes": [
+          {
+            "name": "pollInterval",
+            "type": "float",
+            "visibility": "+"
+          }
+        ],
         "methods": [
           {
             "name": "run",
@@ -402,77 +406,18 @@
             "visibility": "+"
           },
           {
-            "name": "consumeEvent",
-            "parameters": [
-              "Event"
-            ],
+            "name": "consumeEvents",
+            "parameters": [],
             "return_type": "None",
             "visibility": "+"
           },
           {
-            "name": "evaluateRules",
+            "name": "evaluateRule",
             "parameters": [
+              "Rule",
               "Measurement"
             ],
-            "return_type": "None",
-            "visibility": "+"
-          },
-          {
-            "name": "rearmRules",
-            "parameters": [
-              "Measurement"
-            ],
-            "return_type": "None",
-            "visibility": "+"
-          },
-          {
-            "name": "stop",
-            "parameters": [],
-            "return_type": "None",
-            "visibility": "+"
-          }
-        ],
-        "is_enumeration": false,
-        "enum_values": []
-      },
-      {
-        "name": "WebServer",
-        "attributes": [
-          {
-            "name": "port",
-            "type": "int",
-            "visibility": "+"
-          }
-        ],
-        "methods": [
-          {
-            "name": "serve",
-            "parameters": [],
-            "return_type": "None",
-            "visibility": "+"
-          },
-          {
-            "name": "handleRequest",
-            "parameters": [],
-            "return_type": "None",
-            "visibility": "+"
-          },
-          {
-            "name": "health",
-            "parameters": [],
-            "return_type": "None",
-            "visibility": "+"
-          },
-          {
-            "name": "renderFrontend",
-            "parameters": [],
-            "return_type": "None",
-            "visibility": "+"
-          },
-          {
-            "name": "shutdown",
-            "parameters": [],
-            "return_type": "None",
+            "return_type": "bool",
             "visibility": "+"
           }
         ],
@@ -486,29 +431,21 @@
           {
             "name": "enqueue",
             "parameters": [
-              "Event"
+              "QueueEvent"
             ],
             "return_type": "None",
             "visibility": "+"
           },
           {
-            "name": "dequeuePending",
+            "name": "dequeue",
             "parameters": [],
-            "return_type": "Event",
+            "return_type": "QueueEvent",
             "visibility": "+"
           },
           {
-            "name": "markProcessed",
+            "name": "markConsumed",
             "parameters": [
-              "eventId"
-            ],
-            "return_type": "None",
-            "visibility": "+"
-          },
-          {
-            "name": "purgeOlderThan",
-            "parameters": [
-              "hours"
+              "QueueEvent"
             ],
             "return_type": "None",
             "visibility": "+"
@@ -518,27 +455,11 @@
         "enum_values": []
       },
       {
-        "name": "Repository",
+        "name": "RuleRepository",
         "attributes": [],
         "methods": [
           {
-            "name": "saveMeasurement",
-            "parameters": [
-              "Measurement"
-            ],
-            "return_type": "None",
-            "visibility": "+"
-          },
-          {
-            "name": "findMetric",
-            "parameters": [
-              "metricId"
-            ],
-            "return_type": "None",
-            "visibility": "+"
-          },
-          {
-            "name": "saveRule",
+            "name": "save",
             "parameters": [
               "Rule"
             ],
@@ -546,15 +467,118 @@
             "visibility": "+"
           },
           {
-            "name": "deleteUser",
+            "name": "findById",
             "parameters": [
-              "username"
+              "String"
+            ],
+            "return_type": "Rule",
+            "visibility": "+"
+          },
+          {
+            "name": "findVisible",
+            "parameters": [],
+            "return_type": "List",
+            "visibility": "+"
+          },
+          {
+            "name": "findActive",
+            "parameters": [
+              "String"
+            ],
+            "return_type": "List",
+            "visibility": "+"
+          },
+          {
+            "name": "updateStatus",
+            "parameters": [
+              "String",
+              "RuleStatus"
             ],
             "return_type": "None",
             "visibility": "+"
           },
           {
-            "name": "saveAlert",
+            "name": "updateLastResult",
+            "parameters": [
+              "String",
+              "bool"
+            ],
+            "return_type": "None",
+            "visibility": "+"
+          },
+          {
+            "name": "delete",
+            "parameters": [
+              "String"
+            ],
+            "return_type": "None",
+            "visibility": "+"
+          }
+        ],
+        "is_enumeration": false,
+        "enum_values": []
+      },
+      {
+        "name": "MeasurementRepository",
+        "attributes": [],
+        "methods": [
+          {
+            "name": "save",
+            "parameters": [
+              "Measurement"
+            ],
+            "return_type": "None",
+            "visibility": "+"
+          },
+          {
+            "name": "findWindow",
+            "parameters": [
+              "String",
+              "int"
+            ],
+            "return_type": "List",
+            "visibility": "+"
+          },
+          {
+            "name": "findCurrentMetrics",
+            "parameters": [],
+            "return_type": "List",
+            "visibility": "+"
+          },
+          {
+            "name": "markMetricStale",
+            "parameters": [
+              "String"
+            ],
+            "return_type": "None",
+            "visibility": "+"
+          },
+          {
+            "name": "markMetricFresh",
+            "parameters": [
+              "String"
+            ],
+            "return_type": "None",
+            "visibility": "+"
+          },
+          {
+            "name": "purgeOlderThan",
+            "parameters": [
+              "int"
+            ],
+            "return_type": "None",
+            "visibility": "+"
+          }
+        ],
+        "is_enumeration": false,
+        "enum_values": []
+      },
+      {
+        "name": "AlertRepository",
+        "attributes": [],
+        "methods": [
+          {
+            "name": "save",
             "parameters": [
               "Alert"
             ],
@@ -562,125 +586,25 @@
             "visibility": "+"
           },
           {
-            "name": "markAlertDelivered",
+            "name": "findRecent",
             "parameters": [
-              "alertId"
+              "int"
+            ],
+            "return_type": "List",
+            "visibility": "+"
+          },
+          {
+            "name": "markDelivered",
+            "parameters": [
+              "Alert"
             ],
             "return_type": "None",
             "visibility": "+"
           },
           {
-            "name": "purgeExpired",
-            "parameters": [],
-            "return_type": "None",
-            "visibility": "+"
-          },
-          {
-            "name": "createUser",
+            "name": "purgeOlderThan",
             "parameters": [
-              "username"
-            ],
-            "return_type": "None",
-            "visibility": "+"
-          },
-          {
-            "name": "deleteRule",
-            "parameters": [
-              "ruleId"
-            ],
-            "return_type": "None",
-            "visibility": "+"
-          },
-          {
-            "name": "getMeasurement",
-            "parameters": [
-              "measurementId"
-            ],
-            "return_type": "None",
-            "visibility": "+"
-          },
-          {
-            "name": "getRule",
-            "parameters": [
-              "ruleId"
-            ],
-            "return_type": "None",
-            "visibility": "+"
-          },
-          {
-            "name": "getUser",
-            "parameters": [
-              "username"
-            ],
-            "return_type": "None",
-            "visibility": "+"
-          },
-          {
-            "name": "latestMeasurement",
-            "parameters": [
-              "metricId"
-            ],
-            "return_type": "None",
-            "visibility": "+"
-          },
-          {
-            "name": "listAlerts",
-            "parameters": [
-              "username"
-            ],
-            "return_type": "None",
-            "visibility": "+"
-          },
-          {
-            "name": "listMetrics",
-            "parameters": [],
-            "return_type": "None",
-            "visibility": "+"
-          },
-          {
-            "name": "listRules",
-            "parameters": [
-              "username"
-            ],
-            "return_type": "None",
-            "visibility": "+"
-          },
-          {
-            "name": "listRulesForMetric",
-            "parameters": [
-              "metricId"
-            ],
-            "return_type": "None",
-            "visibility": "+"
-          },
-          {
-            "name": "listUsers",
-            "parameters": [],
-            "return_type": "None",
-            "visibility": "+"
-          },
-          {
-            "name": "markAlertsDelivered",
-            "parameters": [
-              "username"
-            ],
-            "return_type": "None",
-            "visibility": "+"
-          },
-          {
-            "name": "measurementAtOrBefore",
-            "parameters": [
-              "metricId",
-              "isoTime"
-            ],
-            "return_type": "None",
-            "visibility": "+"
-          },
-          {
-            "name": "updateRuleState",
-            "parameters": [
-              "ruleId",
-              "state"
+              "int"
             ],
             "return_type": "None",
             "visibility": "+"
@@ -690,7 +614,51 @@
         "enum_values": []
       },
       {
-        "name": "Config",
+        "name": "AlertWebServer",
+        "attributes": [
+          {
+            "name": "alertPollInterval",
+            "type": "float",
+            "visibility": "+"
+          }
+        ],
+        "methods": [
+          {
+            "name": "serve",
+            "parameters": [],
+            "return_type": "None",
+            "visibility": "+"
+          },
+          {
+            "name": "handleRuleRequest",
+            "parameters": [],
+            "return_type": "None",
+            "visibility": "+"
+          },
+          {
+            "name": "handleMetricsRequest",
+            "parameters": [],
+            "return_type": "None",
+            "visibility": "+"
+          },
+          {
+            "name": "handleAlertsRequest",
+            "parameters": [],
+            "return_type": "None",
+            "visibility": "+"
+          },
+          {
+            "name": "deliverPendingAlerts",
+            "parameters": [],
+            "return_type": "None",
+            "visibility": "+"
+          }
+        ],
+        "is_enumeration": false,
+        "enum_values": []
+      },
+      {
+        "name": "Scheduler",
         "attributes": [
           {
             "name": "collectionInterval",
@@ -698,19 +666,35 @@
             "visibility": "+"
           },
           {
-            "name": "retryBackoff",
-            "type": "float[]",
+            "name": "pollInterval",
+            "type": "float",
             "visibility": "+"
           },
           {
-            "name": "frontendRefresh",
+            "name": "retryBackoff",
+            "type": "float",
+            "visibility": "+"
+          },
+          {
+            "name": "purgeInterval",
+            "type": "float",
+            "visibility": "+"
+          },
+          {
+            "name": "webAlertPollInterval",
             "type": "float",
             "visibility": "+"
           }
         ],
         "methods": [
           {
-            "name": "load",
+            "name": "tick",
+            "parameters": [],
+            "return_type": "None",
+            "visibility": "+"
+          },
+          {
+            "name": "purgeCycle",
             "parameters": [],
             "return_type": "None",
             "visibility": "+"
@@ -720,33 +704,39 @@
         "enum_values": []
       },
       {
-        "name": "RuleState",
+        "name": "SQLiteAdapter",
         "attributes": [],
-        "methods": [],
-        "is_enumeration": true,
-        "enum_values": [
-          "Armed",
-          "Triggered"
-        ]
+        "methods": [
+          {
+            "name": "execute",
+            "parameters": [
+              "String",
+              "List"
+            ],
+            "return_type": "List",
+            "visibility": "+"
+          },
+          {
+            "name": "executescript",
+            "parameters": [
+              "sql"
+            ],
+            "return_type": "None",
+            "visibility": "+"
+          }
+        ],
+        "is_enumeration": false,
+        "enum_values": []
       },
       {
-        "name": "MeasurementState",
+        "name": "RuleStatus",
         "attributes": [],
         "methods": [],
         "is_enumeration": true,
         "enum_values": [
-          "Fresh",
-          "Stale"
-        ]
-      },
-      {
-        "name": "EventStatus",
-        "attributes": [],
-        "methods": [],
-        "is_enumeration": true,
-        "enum_values": [
-          "Pending",
-          "Processed"
+          "Active",
+          "Paused",
+          "Deleted"
         ]
       },
       {
@@ -756,29 +746,85 @@
         "is_enumeration": true,
         "enum_values": [
           "Pending",
-          "Delivered"
+          "Delivered",
+          "Purged"
         ]
       },
       {
-        "name": "RuleType",
+        "name": "QueueEventStatus",
         "attributes": [],
         "methods": [],
         "is_enumeration": true,
         "enum_values": [
-          "Threshold",
-          "PercentChange"
+          "Pending",
+          "Consumed"
         ]
       },
       {
-        "name": "_RequestHandler",
+        "name": "StaleStatus",
+        "attributes": [],
+        "methods": [],
+        "is_enumeration": true,
+        "enum_values": [
+          "Fresh",
+          "Stale"
+        ]
+      },
+      {
+        "name": "MeasurementStatus",
+        "attributes": [],
+        "methods": [],
+        "is_enumeration": true,
+        "enum_values": [
+          "Stored",
+          "Purged"
+        ]
+      },
+      {
+        "name": "Operator",
+        "attributes": [],
+        "methods": [],
+        "is_enumeration": true,
+        "enum_values": [
+          "Above",
+          "Below"
+        ]
+      },
+      {
+        "name": "Aggregation",
+        "attributes": [],
+        "methods": [],
+        "is_enumeration": true,
+        "enum_values": [
+          "Latest",
+          "Average"
+        ]
+      },
+      {
+        "name": "MetricKind",
+        "attributes": [],
+        "methods": [],
+        "is_enumeration": true,
+        "enum_values": [
+          "Weather",
+          "Market"
+        ]
+      },
+      {
+        "name": "EventType",
+        "attributes": [],
+        "methods": [],
+        "is_enumeration": true,
+        "enum_values": [
+          "Measurement",
+          "Alert"
+        ]
+      },
+      {
+        "name": "Handler",
         "attributes": [
           {
             "name": "protocol_version",
-            "type": "Any",
-            "visibility": "+"
-          },
-          {
-            "name": "server_version",
             "type": "Any",
             "visibility": "+"
           }
@@ -786,9 +832,7 @@
         "methods": [
           {
             "name": "log_message",
-            "parameters": [
-              "fmt"
-            ],
+            "parameters": [],
             "return_type": "None",
             "visibility": "+"
           },
@@ -819,142 +863,57 @@
         ],
         "is_enumeration": false,
         "enum_values": []
-      },
-      {
-        "name": "_SqliteStore",
-        "attributes": [
-          {
-            "name": "dbPath",
-            "type": "str",
-            "visibility": "+"
-          }
-        ],
-        "methods": [
-          {
-            "name": "connect",
-            "parameters": [],
-            "return_type": "None",
-            "visibility": "+"
-          }
-        ],
-        "is_enumeration": false,
-        "enum_values": []
-      },
-      {
-        "name": "_ThreadingHTTPServer",
-        "attributes": [
-          {
-            "name": "allow_reuse_address",
-            "type": "Any",
-            "visibility": "+"
-          },
-          {
-            "name": "app",
-            "type": "Any",
-            "visibility": "+"
-          },
-          {
-            "name": "daemon_threads",
-            "type": "Any",
-            "visibility": "+"
-          }
-        ],
-        "methods": [],
-        "is_enumeration": false,
-        "enum_values": []
       }
     ],
     "relations": [
       {
-        "source": "User",
-        "target": "Rule",
-        "label": "owns",
-        "left_multiplicity": "1",
-        "right_multiplicity": "0..*"
-      },
-      {
-        "source": "User",
-        "target": "Alert",
-        "label": "receives",
-        "left_multiplicity": "1",
-        "right_multiplicity": "0..*"
-      },
-      {
         "source": "Rule",
+        "target": "Condition",
+        "label": "composedOf",
+        "left_multiplicity": "1",
+        "right_multiplicity": "1..2"
+      },
+      {
+        "source": "Condition",
         "target": "Metric",
         "label": "references",
         "left_multiplicity": "0..*",
         "right_multiplicity": "1"
       },
       {
-        "source": "Rule",
-        "target": "Alert",
-        "label": "generates",
-        "left_multiplicity": "1",
-        "right_multiplicity": "0..*"
-      },
-      {
-        "source": "Rule",
-        "target": "RuleState",
-        "label": "has",
-        "left_multiplicity": "1",
-        "right_multiplicity": "1"
-      },
-      {
-        "source": "Rule",
-        "target": "RuleType",
-        "label": "has",
-        "left_multiplicity": "1",
-        "right_multiplicity": "1"
-      },
-      {
-        "source": "Metric",
-        "target": "Measurement",
-        "label": "has",
-        "left_multiplicity": "1",
-        "right_multiplicity": "0..*"
-      },
-      {
         "source": "Measurement",
-        "target": "MeasurementState",
-        "label": "has",
-        "left_multiplicity": "1",
+        "target": "Metric",
+        "label": "measures",
+        "left_multiplicity": "0..*",
         "right_multiplicity": "1"
-      },
-      {
-        "source": "Measurement",
-        "target": "Event",
-        "label": "produces",
-        "left_multiplicity": "1",
-        "right_multiplicity": "0..1"
-      },
-      {
-        "source": "Event",
-        "target": "EventStatus",
-        "label": "has",
-        "left_multiplicity": "1",
-        "right_multiplicity": "1"
-      },
-      {
-        "source": "Event",
-        "target": "Alert",
-        "label": "triggers",
-        "left_multiplicity": "1",
-        "right_multiplicity": "0..*"
       },
       {
         "source": "Alert",
-        "target": "AlertStatus",
-        "label": "has",
+        "target": "Rule",
+        "label": "triggeredBy",
         "left_multiplicity": "1",
         "right_multiplicity": "1"
       },
       {
-        "source": "EventQueue",
-        "target": "Event",
-        "label": "holds",
-        "left_multiplicity": "1",
-        "right_multiplicity": "0..*"
+        "source": "Alert",
+        "target": "Metric",
+        "label": "observes",
+        "left_multiplicity": "0..*",
+        "right_multiplicity": "1"
+      },
+      {
+        "source": "QueueEvent",
+        "target": "Measurement",
+        "label": "carries",
+        "left_multiplicity": "0..*",
+        "right_multiplicity": "0..1"
+      },
+      {
+        "source": "QueueEvent",
+        "target": "Alert",
+        "label": "carries",
+        "left_multiplicity": "0..*",
+        "right_multiplicity": "0..1"
       },
       {
         "source": "ProviderAdapter",
@@ -965,7 +924,7 @@
       },
       {
         "source": "ProviderAdapter",
-        "target": "SimulatedStockProvider",
+        "target": "SimulatedMarketProvider",
         "label": "implements",
         "left_multiplicity": "",
         "right_multiplicity": ""
@@ -973,147 +932,210 @@
       {
         "source": "CollectorWorker",
         "target": "ProviderAdapter",
-        "label": "fetches through",
+        "label": "uses",
+        "left_multiplicity": "",
+        "right_multiplicity": ""
+      },
+      {
+        "source": "CollectorWorker",
+        "target": "MeasurementRepository",
+        "label": "writes",
         "left_multiplicity": "",
         "right_multiplicity": ""
       },
       {
         "source": "CollectorWorker",
         "target": "EventQueue",
-        "label": "enqueues",
+        "label": "publishes",
         "left_multiplicity": "",
         "right_multiplicity": ""
       },
       {
         "source": "CollectorWorker",
-        "target": "Repository",
-        "label": "persists measurements",
+        "target": "Scheduler",
+        "label": "scheduledBy",
         "left_multiplicity": "",
         "right_multiplicity": ""
       },
       {
         "source": "EvaluatorWorker",
         "target": "EventQueue",
-        "label": "consumes and publishes alert events",
+        "label": "consumes and marks consumed",
         "left_multiplicity": "",
         "right_multiplicity": ""
       },
       {
         "source": "EvaluatorWorker",
-        "target": "RuleEngine",
-        "label": "delegates evaluation",
-        "left_multiplicity": "",
-        "right_multiplicity": ""
-      },
-      {
-        "source": "EvaluatorWorker",
-        "target": "Repository",
-        "label": "writes alerts and rule state",
-        "left_multiplicity": "",
-        "right_multiplicity": ""
-      },
-      {
-        "source": "WebServer",
-        "target": "Repository",
-        "label": "reads and writes",
-        "left_multiplicity": "",
-        "right_multiplicity": ""
-      },
-      {
-        "source": "WebServer",
-        "target": "Rule",
-        "label": "validates",
-        "left_multiplicity": "",
-        "right_multiplicity": ""
-      },
-      {
-        "source": "Repository",
-        "target": "EventQueue",
-        "label": "manages",
-        "left_multiplicity": "",
-        "right_multiplicity": ""
-      },
-      {
-        "source": "Repository",
-        "target": "Measurement",
-        "label": "stores",
-        "left_multiplicity": "",
-        "right_multiplicity": ""
-      },
-      {
-        "source": "Repository",
-        "target": "Alert",
-        "label": "stores",
-        "left_multiplicity": "",
-        "right_multiplicity": ""
-      },
-      {
-        "source": "Repository",
-        "target": "_SqliteStore",
-        "label": "uses connection",
-        "left_multiplicity": "",
-        "right_multiplicity": ""
-      },
-      {
-        "source": "WebServer",
-        "target": "_SqliteStore",
-        "label": "initialises",
-        "left_multiplicity": "",
-        "right_multiplicity": ""
-      },
-      {
-        "source": "CollectorWorker",
-        "target": "_SqliteStore",
-        "label": "initialises",
-        "left_multiplicity": "",
-        "right_multiplicity": ""
-      },
-      {
-        "source": "EvaluatorWorker",
-        "target": "_SqliteStore",
-        "label": "initialises",
-        "left_multiplicity": "",
-        "right_multiplicity": ""
-      },
-      {
-        "source": "RuleEngine",
-        "target": "Rule",
-        "label": "evaluates",
-        "left_multiplicity": "",
-        "right_multiplicity": ""
-      },
-      {
-        "source": "RuleEngine",
-        "target": "Measurement",
+        "target": "RuleRepository",
         "label": "reads",
         "left_multiplicity": "",
         "right_multiplicity": ""
       },
       {
-        "source": "Config",
-        "target": "RuleEngine",
-        "label": "configures",
+        "source": "EvaluatorWorker",
+        "target": "MeasurementRepository",
+        "label": "reads",
         "left_multiplicity": "",
         "right_multiplicity": ""
       },
       {
-        "source": "Config",
-        "target": "CollectorWorker",
-        "label": "configures",
+        "source": "EvaluatorWorker",
+        "target": "AlertRepository",
+        "label": "writes",
         "left_multiplicity": "",
         "right_multiplicity": ""
       },
       {
-        "source": "Config",
-        "target": "EvaluatorWorker",
-        "label": "configures",
+        "source": "EvaluatorWorker",
+        "target": "Scheduler",
+        "label": "scheduledBy",
         "left_multiplicity": "",
         "right_multiplicity": ""
       },
       {
-        "source": "Config",
-        "target": "WebServer",
-        "label": "configures",
+        "source": "AlertWebServer",
+        "target": "RuleRepository",
+        "label": "uses",
+        "left_multiplicity": "",
+        "right_multiplicity": ""
+      },
+      {
+        "source": "AlertWebServer",
+        "target": "MeasurementRepository",
+        "label": "uses",
+        "left_multiplicity": "",
+        "right_multiplicity": ""
+      },
+      {
+        "source": "AlertWebServer",
+        "target": "AlertRepository",
+        "label": "uses",
+        "left_multiplicity": "",
+        "right_multiplicity": ""
+      },
+      {
+        "source": "AlertWebServer",
+        "target": "EventQueue",
+        "label": "polls and marks alert events consumed",
+        "left_multiplicity": "",
+        "right_multiplicity": ""
+      },
+      {
+        "source": "AlertWebServer",
+        "target": "Scheduler",
+        "label": "scheduledBy",
+        "left_multiplicity": "",
+        "right_multiplicity": ""
+      },
+      {
+        "source": "RuleRepository",
+        "target": "SQLiteAdapter",
+        "label": "uses",
+        "left_multiplicity": "",
+        "right_multiplicity": ""
+      },
+      {
+        "source": "MeasurementRepository",
+        "target": "SQLiteAdapter",
+        "label": "uses",
+        "left_multiplicity": "",
+        "right_multiplicity": ""
+      },
+      {
+        "source": "AlertRepository",
+        "target": "SQLiteAdapter",
+        "label": "uses",
+        "left_multiplicity": "",
+        "right_multiplicity": ""
+      },
+      {
+        "source": "EventQueue",
+        "target": "SQLiteAdapter",
+        "label": "uses",
+        "left_multiplicity": "",
+        "right_multiplicity": ""
+      },
+      {
+        "source": "Scheduler",
+        "target": "MeasurementRepository",
+        "label": "purges",
+        "left_multiplicity": "",
+        "right_multiplicity": ""
+      },
+      {
+        "source": "Scheduler",
+        "target": "AlertRepository",
+        "label": "purges",
+        "left_multiplicity": "",
+        "right_multiplicity": ""
+      },
+      {
+        "source": "Rule",
+        "target": "RuleStatus",
+        "label": "status",
+        "left_multiplicity": "",
+        "right_multiplicity": ""
+      },
+      {
+        "source": "Alert",
+        "target": "AlertStatus",
+        "label": "status",
+        "left_multiplicity": "",
+        "right_multiplicity": ""
+      },
+      {
+        "source": "QueueEvent",
+        "target": "QueueEventStatus",
+        "label": "status",
+        "left_multiplicity": "",
+        "right_multiplicity": ""
+      },
+      {
+        "source": "Metric",
+        "target": "StaleStatus",
+        "label": "staleStatus",
+        "left_multiplicity": "",
+        "right_multiplicity": ""
+      },
+      {
+        "source": "Measurement",
+        "target": "StaleStatus",
+        "label": "staleFlag",
+        "left_multiplicity": "",
+        "right_multiplicity": ""
+      },
+      {
+        "source": "Metric",
+        "target": "MetricKind",
+        "label": "kind",
+        "left_multiplicity": "",
+        "right_multiplicity": ""
+      },
+      {
+        "source": "Measurement",
+        "target": "MeasurementStatus",
+        "label": "status",
+        "left_multiplicity": "",
+        "right_multiplicity": ""
+      },
+      {
+        "source": "Condition",
+        "target": "Operator",
+        "label": "operator",
+        "left_multiplicity": "",
+        "right_multiplicity": ""
+      },
+      {
+        "source": "Condition",
+        "target": "Aggregation",
+        "label": "aggregation",
+        "left_multiplicity": "",
+        "right_multiplicity": ""
+      },
+      {
+        "source": "QueueEvent",
+        "target": "EventType",
+        "label": "eventType",
         "left_multiplicity": "",
         "right_multiplicity": ""
       }

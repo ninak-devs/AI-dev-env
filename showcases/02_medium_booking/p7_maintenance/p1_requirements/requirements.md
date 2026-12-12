@@ -6,278 +6,247 @@
 
 ## User requirements
 
-- UR-1: Staff can create and delete staff records through the web API, with deletion blocked while the staff member has future bookings.
-- UR-2: Staff can create and list meeting rooms through the web API.
-- UR-3: Staff can create a booking for exactly one hourly slot in a meeting room, only for future slots up to 30 days ahead.
-- UR-4: The system prevents two bookings for the same room and slot, returning HTTP 409 to the losing request.
-- UR-5: Staff can cancel a booking only while its slot starts at least 2 hours in the future, freeing the slot for rebooking; later cancellation attempts are rejected with HTTP 409 and the booking is kept.
-- UR-6: The system persists staff, rooms and bookings in a SQLite database file so that data survives across requests and API process restarts; surviving container restarts by mounting a volume is optional.
-- UR-7: The system is deployable as a single Docker container built only from the Python standard library, with the database path configurable by environment variable.
-- UR-8: The system operates within the small-office capacity and response-time targets.
-- UR-9: The system has no authentication and is documented as suitable only for a trusted internal network.
-- UR-10: The system stores only the staff email address as personal data and removes it when an allowed staff deletion occurs.
-- UR-11: Operators can check that the service is running through a health endpoint.
-- UR-12: The README documents all HTTP endpoints as a plain endpoint list instead of an OpenAPI specification.
-- UR-13: Staff can view rooms and bookings and create a booking through a simple server-rendered HTML page at GET /, without a JavaScript framework.
-- UR-14: Staff can list all bookings through the web API, optionally filtered by room and by date.
+- UR-1: Staff can reserve meeting rooms by whole hour on weekdays within the allowed booking window and constraints.
+- UR-2: Staff can cancel their own bookings.
+- UR-3: The system prevents double-booking and tells the requester that the room is already booked and which hour is next free.
+- UR-4: Room administrators can create, rename and close rooms.
+- UR-5: Administrators can delete a staff member on request, removing all of that person's future bookings.
+- UR-6: The system automatically deletes bookings older than one year.
+- UR-7: Staff authenticate with a personal API token and role-based permissions are enforced.
+- UR-8: The system exposes a web API, stores data persistently and is deployable with Docker.
+- UR-9: Staff can book and cancel rooms through a small HTML page served by the same application, in addition to the JSON API.
+- UR-10: The system is implemented using only the Python standard library (http.server and sqlite3) so it runs in the sandbox without installing any packages.
+- UR-11: Staff can give a booking a short title of at most 60 characters, which the API returns with the booking and the HTML page shows in the room schedule next to the time.
 
 ## System requirements
 
-### REQ-1.1 - Create staff record
-
-Refines: UR-1
-
-POST /staff accepts a JSON object with a non-empty string field email. The system creates a staff record with a generated unique id and stores the email as the only personal-data field. It returns HTTP 201 with JSON {id, email}. If email is missing, empty, or not a string, it returns HTTP 400 with a JSON error message. Validation is implemented by hand in application code.
-
-Acceptance criteria:
-- POST /staff with {"email":"alice@example.com"} returns HTTP 201 and a JSON body containing a generated id and the same email.
-- POST /staff with missing, empty, or non-string email returns HTTP 400 with a JSON error message.
-- GET /staff/{id} for the created staff returns HTTP 200 with the same id and email.
-- The staff table stores no personal data other than the email address.
-
-### REQ-1.2 - Delete staff record only when no future bookings exist
-
-Refines: UR-1
-
-DELETE /staff/{id} deletes the staff record and its email only if the staff member has no booking with slot_start greater than the current UTC time. If any future booking exists, the API returns HTTP 409 with a JSON error message and deletes nothing. If no future booking exists, the API deletes the staff record, sets staff_id to NULL on any retained past bookings, and returns HTTP 204. An unknown staff id returns HTTP 404 with a JSON error message.
-
-Acceptance criteria:
-- DELETE /staff/{id} for a staff member with at least one future booking returns HTTP 409 and the staff record remains retrievable.
-- DELETE /staff/{id} for a staff member with no future bookings returns HTTP 204.
-- After a successful deletion, GET /staff/{id} returns HTTP 404 and the email is no longer stored.
-- Past bookings of a deleted staff member remain stored with staff_id set to NULL.
-- DELETE /staff/{id} for an unknown id returns HTTP 404 with a JSON error message.
-
-### REQ-1.3 - Retrieve staff record
-
-Refines: UR-1
-
-GET /staff/{id} returns HTTP 200 with JSON {id, email} for an existing staff member, or HTTP 404 with a JSON error message for an unknown id.
-
-Acceptance criteria:
-- GET /staff/{id} for an existing staff member returns HTTP 200 with id and email.
-- GET /staff/{id} for an unknown id returns HTTP 404 with a JSON error message.
-
-### REQ-2.1 - Create room
-
-Refines: UR-2
-
-POST /rooms accepts a JSON object with a non-empty string field name. The system creates a room with a generated unique id and returns HTTP 201 with JSON {id, name}. If name is missing, empty, or not a string, it returns HTTP 400 with a JSON error message.
-
-Acceptance criteria:
-- POST /rooms with {"name":"Meeting Room A"} returns HTTP 201 and a JSON body containing a generated id and the same name.
-- POST /rooms with missing, empty, or non-string name returns HTTP 400 with a JSON error message.
-- The created room is persisted and appears in GET /rooms.
-
-### REQ-2.2 - List rooms
-
-Refines: UR-2
-
-GET /rooms returns HTTP 200 with a JSON array of room objects, each containing id and name.
-
-Acceptance criteria:
-- GET /rooms returns HTTP 200 and a JSON array.
-- Each array element contains id and name.
-- A room created with POST /rooms appears in the returned array.
-
-### REQ-3.1 - Create single hourly booking
-
-Refines: UR-3
-
-POST /bookings accepts JSON {staff_id, room_id, slot_start}. slot_start must be an ISO-8601 UTC timestamp on a full hour (minutes, seconds and fractional seconds are zero), strictly greater than the current UTC time, and no more than 30 days after the current UTC time. staff_id and room_id must reference existing records. On success the system creates one booking with a generated id and returns HTTP 201 with JSON {id, staff_id, room_id, slot_start}. An invalid slot_start returns HTTP 400 with a JSON error message. An unknown staff_id or room_id returns HTTP 404 with a JSON error message. Validation is implemented by hand in application code.
-
-Acceptance criteria:
-- POST /bookings with a valid future full-hour slot within 30 days returns HTTP 201 and a booking id.
-- POST /bookings with slot_start having non-zero minutes or seconds returns HTTP 400 with a JSON error message.
-- POST /bookings with slot_start less than or equal to the current UTC time returns HTTP 400 with a JSON error message.
-- POST /bookings with slot_start more than 30 days after the current UTC time returns HTTP 400 with a JSON error message.
-- POST /bookings with an unknown staff_id or room_id returns HTTP 404 with a JSON error message.
-- The created booking is persisted and retrievable via GET /bookings/{id}.
-
-### REQ-3.2 - Prevent double booking of the same room and slot
-
-Refines: UR-4
-
-The SQLite schema enforces UNIQUE(room_id, slot_start) on bookings. When an insert would violate this constraint, the API returns HTTP 409 with a JSON error message and does not create a second booking. The first successful request wins. The rule applies to sequential and concurrent requests.
-
-Acceptance criteria:
-- Two sequential POST /bookings requests for the same room_id and slot_start result in one HTTP 201 and one HTTP 409.
-- Two concurrent POST /bookings requests for the same room_id and slot_start result in exactly one HTTP 201 and one HTTP 409.
-- POST /bookings for the same room and a different slot succeeds with HTTP 201.
-- POST /bookings for a different room and the same slot succeeds with HTTP 201.
-
-### REQ-3.3 - No recurring bookings
-
-Refines: UR-3
-
-The API supports only single-slot bookings. No recurrence fields or recurring-booking endpoints exist. Each POST /bookings creates exactly one booking for one hourly slot. A longer meeting requires multiple POST /bookings requests for consecutive slots.
-
-Acceptance criteria:
-- POST /bookings creates exactly one booking row per request.
-- A two-hour meeting requires two successful POST /bookings requests for consecutive hourly slots.
-- No API endpoint creates or accepts a recurring booking pattern.
-
-### REQ-4.1 - Cancel booking with two-hour minimum notice
-
-Refines: UR-5
-
-DELETE /bookings/{id} deletes the booking row and returns HTTP 204 only if the booking exists and its slot_start is at least 2 hours after the current UTC time. If slot_start is less than 2 hours after the current UTC time (including slots that have already started), the API returns HTTP 409 with a JSON error message and leaves the booking unchanged. An unknown booking id returns HTTP 404 with a JSON error message. After a successful cancellation, the same room and slot can be booked again. The two-hour minimum cancellation notice is enforced in the booking service (BookingService.cancelBooking) by raising a conflict error that maps to HTTP 409.
-
-Acceptance criteria:
-- DELETE /bookings/{id} for a booking whose slot_start is 2 hours or more in the future returns HTTP 204.
-- DELETE /bookings/{id} for a booking whose slot_start is exactly 2 hours in the future returns HTTP 204.
-- DELETE /bookings/{id} for a booking whose slot_start is less than 2 hours in the future (for example 1 hour 59 minutes) returns HTTP 409 with a JSON error message and the booking remains retrievable.
-- DELETE /bookings/{id} at or after slot_start returns HTTP 409 with a JSON error message and the booking remains retrievable.
-- After successful cancellation, GET /bookings/{id} returns HTTP 404.
-- After successful cancellation, POST /bookings for the same room_id and slot_start returns HTTP 201.
-- DELETE /bookings/{id} for an unknown id returns HTTP 404 with a JSON error message.
-
-### REQ-4.2 - Retrieve booking
-
-Refines: UR-5
-
-GET /bookings/{id} returns HTTP 200 with JSON {id, staff_id, room_id, slot_start} for an existing booking, or HTTP 404 with a JSON error message for an unknown id.
-
-Acceptance criteria:
-- GET /bookings/{id} for an existing booking returns HTTP 200 with id, staff_id, room_id and slot_start.
-- GET /bookings/{id} for an unknown id returns HTTP 404 with a JSON error message.
-
-### REQ-4.3 - List bookings with optional room and date filters
-
-Refines: UR-14
-
-GET /bookings returns HTTP 200 with a JSON array of booking objects, each containing id, staff_id, room_id and slot_start, sorted by slot_start ascending. Two optional query parameters filter the result and may be combined: room_id (an integer) restricts the result to bookings of that room, and date (an ISO-8601 calendar date YYYY-MM-DD, interpreted in UTC) restricts the result to bookings whose slot_start falls on that date. With no query parameters all bookings are returned. A room_id that is not an integer or a date that is not a valid YYYY-MM-DD date returns HTTP 400 with a JSON error message. A room_id that matches no room, or a date with no bookings, returns HTTP 200 with an empty JSON array rather than an error. The endpoint is read-only and does not modify any data.
-
-Acceptance criteria:
-- GET /bookings returns HTTP 200 with a JSON array containing every stored booking, each with id, staff_id, room_id and slot_start.
-- GET /bookings?room_id={id} returns only bookings whose room_id equals the given value.
-- GET /bookings?date=YYYY-MM-DD returns only bookings whose slot_start falls on that UTC date.
-- GET /bookings?room_id={id}&date=YYYY-MM-DD applies both filters together.
-- GET /bookings?room_id=abc or GET /bookings?date=not-a-date returns HTTP 400 with a JSON error message.
-- GET /bookings?room_id={unknown_id} returns HTTP 200 with an empty JSON array.
-- A booking created with POST /bookings appears in the GET /bookings result.
-- GET /bookings does not create, modify or delete any booking.
-
-### REQ-5.1 - Persist data in SQLite
-
-Refines: UR-6
-
-The system stores staff, rooms and bookings in a SQLite database file whose path is read from the BOOKING_DB_PATH environment variable (default /tmp/booking.db). Data written by one request is visible to all subsequent requests for as long as the database file exists, including across API process restarts that reuse the same file. Persistence across Docker container restarts requires mounting a volume at the database directory and is optional. The bookings table includes the UNIQUE(room_id, slot_start) constraint.
-
-Acceptance criteria:
-- Create a room, staff member and booking, then read them back with GET requests; all data is returned.
-- Restart the API process with the same BOOKING_DB_PATH and the previously created data is still returned.
-- After restart, a duplicate booking for the same room and slot still returns HTTP 409.
-- Changing BOOKING_DB_PATH to a new file path results in an empty database at that path.
-
-### REQ-6.1 - Docker deployment
+### REQ-1.1 - API token authentication
 
 Refines: UR-7
 
-The project provides a Dockerfile that builds an image containing only a Python 3 runtime and the application source; no third-party Python package is installed. The API runs as a single process started with the standard library HTTP server (http.server.ThreadingHTTPServer). The container exposes a configurable HTTP port via the PORT environment variable with default 8000. The SQLite database path is configurable via the BOOKING_DB_PATH environment variable with default /tmp/booking.db. Mounting a volume for the database directory is optional and only needed to preserve data across container restarts.
+Every API request except the health check must include the staff member's personal API token in a request header. The API maps the token to exactly one active staff member and role. Missing, invalid or deleted-staff tokens are rejected with HTTP 401 and a JSON error containing a machine-readable code and human-readable message. Tokens must not be accepted after the staff member is deleted.
 
 Acceptance criteria:
-- docker build completes successfully without installing any third-party Python package.
-- docker run -p 8000:8000 <image> starts the API and GET /health responds on port 8000.
-- Setting the PORT environment variable changes the listening port.
-- Setting the BOOKING_DB_PATH environment variable changes the database file location.
-- Restarting the container with a volume mounted at the database directory preserves all data (optional capability).
+- A request without a token returns HTTP 401.
+- A request with an invalid token returns HTTP 401.
+- A request with a valid normal-staff token can create a booking for that staff member.
+- A request with a valid administrator token can call administrator endpoints.
+- After an administrator deletes a staff member, that staff member's token returns HTTP 401.
 
-### REQ-7.1 - JSON error responses
+### REQ-1.2 - Role-based authorization
 
-Refines: UR-4
+Refines: UR-7
 
-All error responses with status 400, 404 or 409 from the JSON API endpoints are JSON objects containing a string field error with a human-readable message. Success responses from JSON API endpoints are JSON. The HTML form endpoint POST /ui/bookings is the only exception: it returns HTML error pages. Input validation is implemented by hand in application code; no third-party validation library is used.
-
-Acceptance criteria:
-- A validation failure on a JSON API endpoint returns HTTP 400 with Content-Type application/json and an error field.
-- An unknown resource on a JSON API endpoint returns HTTP 404 with Content-Type application/json and an error field.
-- A booking conflict on a JSON API endpoint returns HTTP 409 with Content-Type application/json and an error field.
-- A cancellation attempt within the two-hour minimum notice on DELETE /bookings/{id} returns HTTP 409 with Content-Type application/json and an error field.
-- An error from POST /ui/bookings returns an HTML page containing the error message, not JSON.
-
-### REQ-8.1 - No authentication in this version
-
-Refines: UR-9
-
-The API implements no authentication or authorization. All endpoints accept requests without credentials. The deployment documentation states that the API must be deployed only on a trusted internal network and that missing authentication is a documented limitation.
+Normal staff may create bookings only for themselves and cancel only their own bookings. Room administrators may additionally create rooms, rename rooms, close rooms and delete staff members. Normal staff must receive HTTP 403 when attempting administrator actions or when attempting to cancel another staff member's booking.
 
 Acceptance criteria:
-- POST /staff, POST /rooms and POST /bookings succeed without any authentication header or credential.
-- The README or deployment documentation contains a statement that the API has no authentication and must be used only on a trusted internal network.
+- A normal-staff token calling a room-creation endpoint receives HTTP 403.
+- A normal-staff token cancelling another staff member's booking receives HTTP 403.
+- An administrator token can create a room successfully.
+- An administrator token can rename a room successfully.
+- An administrator token can close a room successfully.
+- An administrator token can delete a staff member successfully.
 
-### REQ-9.1 - Health endpoint
+### REQ-2.1 - Booking time and duration validation
+
+Refines: UR-1
+
+A booking consists of a room, a staff member, a date, a start hour, an end hour and an optional title. Start and end must be whole hours. The booking must be on a weekday (Monday through Friday). The start hour must be at least 07:00 and the end hour must be at most 20:00. The duration must be between 1 and 4 hours inclusive. The booking start datetime must be strictly after the current time, so an hour that has already started cannot be booked. The booking start date must be no more than 30 calendar days after the current date. Recurring bookings are not supported and must be rejected. The optional booking title is validated according to REQ-2.4. Invalid requests return HTTP 400 with a JSON error code and message. The same validation rules apply to bookings submitted through the HTML page (REQ-4.5).
+
+Acceptance criteria:
+- A booking starting at 06:00 is rejected with HTTP 400.
+- A booking ending at 21:00 is rejected with HTTP 400.
+- A booking lasting 5 hours is rejected with HTTP 400.
+- A booking on Saturday or Sunday is rejected with HTTP 400.
+- A booking whose start hour has already started is rejected with HTTP 400.
+- A booking starting more than 30 calendar days in the future is rejected with HTTP 400.
+- A booking from 07:00 to 08:00 on a weekday within 30 days is accepted with HTTP 201.
+- A booking lasting exactly 4 hours within the allowed window is accepted with HTTP 201.
+- A request containing a recurring-booking field or recurrence pattern is rejected with HTTP 400.
+- A booking with a title longer than 60 characters is rejected with HTTP 400.
+- A booking submitted through the HTML page that violates any of these rules is rejected and no booking is stored.
+
+### REQ-2.2 - Atomic conflict prevention and next-free-hour response
+
+Refines: UR-3
+
+When a booking is created, the system must atomically check for any overlapping booking in the same room. The first committed request wins. If the requested room is already booked for any part of the requested interval, the second request must be rejected with HTTP 409, a JSON error code ROOM_ALREADY_BOOKED, a human-readable message stating 'room already booked', and a next_free_hour field. The next_free_hour must be the earliest whole hour on the same weekday within 07:00-20:00 that starts after the requested start hour and is not booked for that room; if no such hour exists, next_free_hour is null and the message states that no free hour remains. No partial booking may be persisted. The same conflict rules and next-free-hour information apply to bookings submitted through the HTML page (REQ-4.5).
+
+Acceptance criteria:
+- Two concurrent identical booking requests for the same room and hour result in exactly one HTTP 201 and one HTTP 409.
+- The HTTP 409 response contains the message 'room already booked'.
+- The HTTP 409 response contains a next_free_hour value that is actually free for that room.
+- If no free hour remains after the requested start hour, the HTTP 409 response contains next_free_hour null and a message stating no free hour remains.
+- After the concurrent test, the database contains no overlapping bookings for the same room.
+- A booking submitted through the HTML page for an already booked hour is rejected and the page shows the 'room already booked' message with the next free hour.
+
+### REQ-2.3 - Booking cancellation
+
+Refines: UR-2
+
+A staff member can cancel a booking by its identifier only if the booking belongs to that staff member. A successful cancellation deletes the booking and immediately frees the reserved hours for new bookings. Cancelling a non-existent booking returns HTTP 404. Cancelling another staff member's booking returns HTTP 403. Cancellation is available both through the JSON API and through the HTML page (REQ-4.5).
+
+Acceptance criteria:
+- A staff member cancelling their own booking receives HTTP 204.
+- After cancellation, the same room and hour can be booked again.
+- A staff member cancelling another staff member's booking receives HTTP 403.
+- Cancelling a non-existent booking returns HTTP 404.
+- A staff member can cancel their own booking from the HTML page and the booking is removed.
+
+### REQ-2.4 - Booking title
 
 Refines: UR-11
 
-GET /health returns HTTP 200 with Content-Type application/json and body {"status":"ok"} without requiring authentication. The endpoint does not modify any data.
+A booking may include an optional short title. The title is a string of at most 60 characters. A title longer than 60 characters is rejected with HTTP 400 and a JSON error code and message, and no booking is stored. The title is persisted with the booking, returned in every API response that returns booking data (including create-booking and list-own-bookings responses), and displayed in the HTML room schedule next to the booking's time. An omitted or empty title is allowed and is returned as an empty string or null consistently.
 
 Acceptance criteria:
-- GET /health returns HTTP 200 with Content-Type application/json.
-- The response body contains the field status with value ok.
-- GET /health succeeds without any credential or request body.
+- A booking created with a title of 60 characters is accepted with HTTP 201 and the title is returned in the response.
+- A booking created with a title longer than 60 characters is rejected with HTTP 400 and no booking is stored.
+- A booking created without a title is accepted and the response contains an empty or null title consistently.
+- A list-own-bookings response includes the title of each booking.
+- The HTML room schedule shows each booking's title next to its time.
+- The booking title is still returned after restarting the API and database containers.
 
-### REQ-9.2 - Endpoint list in README
+### REQ-3.1 - Room administration
 
-Refines: UR-12
+Refines: UR-4
 
-The README contains a plain list of every HTTP endpoint with method, path, purpose, request body or form fields, query parameters, and the success and error status codes. No OpenAPI or Swagger specification is required or produced.
+Room administrators can create a room with a unique name, rename an existing room, and close an existing room. A closed room cannot be used for new bookings. Closing a room does not automatically cancel existing future bookings. Creating a room with a duplicate name returns HTTP 409. Renaming to a duplicate name returns HTTP 409.
 
 Acceptance criteria:
-- The README lists GET /, GET /health, POST /staff, GET /staff/{id}, DELETE /staff/{id}, POST /rooms, GET /rooms, POST /bookings, GET /bookings, GET /bookings/{id}, DELETE /bookings/{id} and POST /ui/bookings.
-- Each listed endpoint states its method, path and success status code.
-- The README entry for GET /bookings documents the optional room_id and date query parameters.
-- The README entry for DELETE /bookings/{id} documents the two-hour minimum cancellation notice and the HTTP 409 response for later cancellation attempts.
-- No OpenAPI or Swagger document is required for the deliverable.
+- An administrator can create a room and it appears in the room list.
+- Creating a room with an existing name returns HTTP 409.
+- An administrator can rename a room and the new name is returned by the API.
+- Renaming a room to an existing name returns HTTP 409.
+- After a room is closed, a new booking for that room is rejected.
+- Existing future bookings for a closed room remain retrievable.
 
-### REQ-10.1 - Server-rendered HTML overview page
+### REQ-3.2 - Staff deletion and future-booking removal
 
-Refines: UR-13
+Refines: UR-5
 
-GET / returns HTTP 200 with Content-Type text/html and a server-rendered HTML page built from the SQLite database on each request. The page lists all rooms (id and name) and all bookings (booking id, room name, slot_start and staff email or staff id), and contains an HTML form to create a booking with inputs for staff, room and slot_start that submits to POST /ui/bookings. The page uses no JavaScript framework and no external client-side dependency.
+An administrator can delete a staff member by identifier. In one transaction, the system must delete the staff record and all future bookings belonging to that staff member (bookings whose start datetime is after the current time). Past bookings must remain for the one-year retention period, with the staff reference anonymized so the deleted staff member is no longer identifiable from them. After deletion, the staff member's API token must be invalid.
+
+Acceptance criteria:
+- An administrator deleting a staff member receives HTTP 204.
+- After deletion, the staff member's token returns HTTP 401.
+- All future bookings of the deleted staff member are removed.
+- Past bookings of the deleted staff member remain until the one-year retention deletion and contain no direct staff identifier.
+- A normal-staff token attempting to delete a staff member receives HTTP 403.
+
+### REQ-4.1 - Persistent storage
+
+Refines: UR-8
+
+Rooms, staff members and bookings, including the optional booking title, must be stored in a persistent SQLite database file accessed through the Python sqlite3 module. Confirmed bookings must survive restart of the API container and the database container when the configured persistent volume is retained. The system must not rely on in-memory storage for any booking, room or staff record.
+
+Acceptance criteria:
+- A booking created through the API is still returned after restarting the API and database containers.
+- A booking title is still returned after restarting the API and database containers.
+- Room and staff records are still present after restarting the containers.
+- The SQLite database file resides on a Docker volume mount path.
+- No booking, room or staff record is stored only in application memory.
+- The database is opened through the standard-library sqlite3 module with no external database driver.
+
+### REQ-4.2 - Docker deployment
+
+Refines: UR-8
+
+The system must be deployable with Docker. A Dockerfile must build the web API from a plain Python 3 base image without any package installation step, and a Docker Compose configuration must start the API and mount the persistent SQLite volume. Configuration must be supplied through environment variables. The API must expose a health-check endpoint that returns HTTP 200 when the API and database connection are ready. The application serves plain HTTP inside its container; HTTPS is terminated by the company reverse proxy in front of it, so no TLS certificate or TLS listener is configured in the application or the container.
+
+Acceptance criteria:
+- Running docker compose up starts the API and database without manual steps.
+- The health-check endpoint returns HTTP 200 after startup.
+- The health-check endpoint returns a non-200 status when the database connection is unavailable.
+- Configuration values such as database path and port are read from environment variables.
+- Data remains available after docker compose down followed by docker compose up when the volume is retained.
+- The Docker image build performs no pip install or other package installation step.
+- The application listens on plain HTTP inside the container and requires no TLS certificate or TLS configuration to start.
+
+### REQ-4.3 - Automatic one-year booking retention deletion
+
+Refines: UR-6
+
+A scheduled job must run at least once per day and delete bookings whose end datetime is older than one year from the current time. The job must be idempotent, must not delete future bookings, and must log the number of deleted bookings. The job must be scheduled using standard-library facilities (for example sched or threading) or an OS cron entry, without third-party dependencies.
+
+Acceptance criteria:
+- A booking whose end datetime is 366 days old is deleted by the retention job.
+- A booking whose end datetime is 364 days old is retained by the retention job.
+- A future booking is never deleted by the retention job.
+- Running the retention job twice in succession does not produce errors and does not delete additional valid bookings.
+- The retention job writes a log entry containing the number of deleted bookings.
+- The retention job runs without any third-party scheduling library.
+
+### REQ-4.4 - Web API contract and error format
+
+Refines: UR-8
+
+The system must expose a JSON REST web API with at least these operations: create booking, cancel booking, list the authenticated staff member's bookings, create room, rename room, close room, and delete staff member. Booking responses must include the booking title when one was supplied. All error responses must be JSON objects containing a machine-readable code and a human-readable message. Conflict responses must additionally contain next_free_hour as specified in REQ-2.2. The API must be served by the Python standard-library HTTP server (http.server) in the same process that serves the HTML page.
+
+Acceptance criteria:
+- The API accepts and returns JSON for all documented endpoints.
+- A create-booking request returns HTTP 201 with the created booking identifier.
+- A create-booking response includes the submitted booking title.
+- A list-own-bookings request returns only bookings belonging to the authenticated staff member.
+- A list-own-bookings response includes each booking's title.
+- Every tested error response contains both a code field and a message field.
+- A room-conflict response contains the next_free_hour field.
+- The API is served by http.server from the standard library with no web framework installed.
+
+### REQ-4.5 - HTML booking page
+
+Refines: UR-9
+
+The application must serve a small server-rendered HTML page at GET / in addition to the JSON API. The page lets a staff member authenticate by pasting their personal API token into a form field; the token is kept in an HttpOnly session cookie for subsequent page requests and is never rendered into the HTML. The page lists the open rooms and, for a chosen room and weekday, the free whole hours between 07:00 and 20:00. The booking form includes an optional title field of at most 60 characters. The room schedule lists existing bookings for the chosen room and weekday with each booking's title next to its time. Submitting the form creates a booking through the same validation and conflict rules as the JSON API (REQ-2.1, REQ-2.2, REQ-2.4). On success the page shows the confirmed booking; on a conflict it shows the 'room already booked' message together with the next free hour; on validation errors it shows the error message and creates nothing. The page also lists the authenticated staff member's own bookings with a cancel action. The page must be plain HTML generated by the standard library with no external assets, no CDN references and no third-party JavaScript.
 
 Acceptance criteria:
 - GET / returns HTTP 200 with Content-Type text/html.
-- The returned HTML lists every room currently stored.
-- The returned HTML lists every booking currently stored.
-- The returned HTML contains a form with inputs for staff, room and slot_start that submits to POST /ui/bookings.
-- The page contains no JavaScript framework and no external client-side dependency.
+- The page lists the currently open rooms.
+- The booking form includes an optional title field.
+- Submitting the booking form for a free weekday hour creates the booking and the page shows it as confirmed.
+- Submitting a booking with a title of 60 characters creates the booking and the title is shown in the room schedule next to the time.
+- Submitting a booking with a title longer than 60 characters shows the validation error message and no booking is created.
+- Submitting a booking for an already booked hour shows the 'room already booked' message and the next free hour.
+- Submitting an invalid booking (for example 5 hours or a weekend) shows the validation error message and no booking is created.
+- The page lists the authenticated staff member's own bookings and offers a cancel action that removes the booking.
+- The page loads without any external network request (no CDN, font or third-party script).
+- The API token is not present in the rendered HTML of any page response.
 
-### REQ-10.2 - Create booking from the HTML form
+### REQ-4.6 - Standard-library-only implementation
 
-Refines: UR-13
+Refines: UR-10
 
-POST /ui/bookings accepts application/x-www-form-urlencoded fields staff_id, room_id and slot_start and applies the same validation and conflict rules as POST /bookings. On success it returns HTTP 303 with Location / and the booking is stored. On a validation error it returns HTTP 400, on an unknown staff_id or room_id HTTP 404, and on a slot conflict HTTP 409, each with an HTML page that displays the error message and the booking form again.
+The web API, the HTML page and the retention job must be implemented using only the Python 3 standard library: http.server (or socketserver) for HTTP, sqlite3 for persistence, plus standard modules such as json, sched, threading and logging. No third-party package may be imported at runtime or required at build time, and there is no pip install step. The application must start with a single documented command (for example python3 -m app) in an offline sandbox that has only CPython installed.
 
 Acceptance criteria:
-- Submitting the form with valid values returns HTTP 303 with Location / and the booking appears on GET /.
-- Submitting a slot that is already booked returns HTTP 409 with an HTML page containing an error message.
-- Submitting an invalid slot_start returns HTTP 400 with an HTML page containing an error message.
-- Submitting an unknown staff_id or room_id returns HTTP 404 with an HTML page containing an error message.
+- Starting the application requires no package installation step.
+- A scan of the imports in the source tree finds only Python standard-library modules.
+- The application starts and serves GET /health and GET / from a container built on a plain python:3 base image without pip install.
+- No requirements file or lockfile referencing third-party packages exists in the repository.
+- The application starts successfully in an environment without network access.
 
 ## Non-functional requirements
 
-- **NFR-1** [Performance]: Under the stated small-office load (up to 20 rooms, 200 staff and about 100 bookings per day), each API request completes in under 500 ms on a laptop. No load testing is required.
-- **NFR-2** [Performance]: The system supports at least 20 rooms, 200 staff and 100 bookings per day in a single process.
-- **NFR-3** [Security]: No authentication or authorization is implemented; deployment documentation must state that the API is intended only for a trusted internal network.
-- **NFR-4** [Privacy/GDPR]: Only the staff email address is stored as personal data; DELETE /staff/{id} removes the email when the staff member has no future bookings.
-- **NFR-5** [Availability]: The system runs as a single process; no high-availability, clustering or load-balancing capability is required.
-- **NFR-6** [Availability]: The SQLite database file path is taken from BOOKING_DB_PATH (default /tmp/booking.db); data must survive across requests and API process restarts while the file exists. Mounting a Docker volume to survive container restarts is optional.
-- **NFR-7** [Usability]: All error responses from JSON API endpoints are JSON objects with a human-readable error message; POST /ui/bookings returns HTML error pages instead.
-- **NFR-8** [Privacy/GDPR]: No automatic retention or purge period is required; past bookings are retained unless a staff deletion anonymizes their staff_id.
-- **NFR-9** [Usability]: The implementation uses only the Python standard library (http.server.ThreadingHTTPServer, sqlite3, json); no third-party package such as FastAPI, Uvicorn, Pydantic or Flask is installed or imported.
+- **NFR-1** [Performance]: Under a load profile of 200 staff, 20 rooms and up to 500 bookings per day, the 95th percentile response time for a booking request must be below 1000 ms.
+- **NFR-2** [Security]: API tokens must be stored hashed at rest and must never appear in application logs or in rendered HTML; every request except the health check must present a valid token that maps to exactly one active staff member and role. TLS is out of scope for the application: it serves plain HTTP inside its container and HTTPS is terminated by the company reverse proxy in front of it.
+- **NFR-3** [Privacy/GDPR]: When an administrator deletes a staff member, the staff record and all future bookings must be removed in a single transaction, and past bookings must be anonymized so the deleted staff member is not identifiable; retained bookings must be deleted no later than one year after their end datetime.
+- **NFR-4** [Availability]: Committed bookings must have zero data loss across API or database container restarts when the persistent volume is retained; the recovery point objective for committed transactions is 0.
+- **NFR-5** [Usability]: Every API error response must include a machine-readable code and a human-readable message; a room-conflict response must name the next free hour or explicitly state that no free hour remains.
+- **NFR-6** [Usability]: The HTML booking page must be usable without JavaScript and without external assets: it renders as server-side HTML, every action is reachable by a plain form submit, and the page must render within 1000 ms on the sandbox host.
+- **NFR-7** [Portability]: The application must run on a plain CPython 3 installation with only the standard library available: zero third-party runtime dependencies, no pip install step, and successful startup in an offline sandbox.
+- **NFR-8** [Usability]: Booking titles must be at most 60 characters; longer titles must be rejected with a clear error and must never be silently truncated, and a stored title must be displayed unchanged in the HTML room schedule next to the booking time.
 
 ## Clarification questions
 
 - **Q1** [Scope] Which booking rules must the system enforce: maximum booking duration, how far in advance a booking may be made, minimum notice, and whether recurring bookings are supported?
-  - Answer: One booking is exactly one hourly slot on the full hour; longer meetings need several bookings. Bookings are allowed only for future slots and at most 30 days in advance. No recurring bookings. A booking can be cancelled only while its slot starts at least 2 hours in the future (version 2.0.0 minimum cancellation notice); later cancellation attempts return HTTP 409 and keep the booking.
+  - Answer: A booking always covers whole hours between 07:00 and 20:00 on weekdays, lasts at most four hours, can be made up to 30 days ahead but never for an hour that has already started, and recurring bookings are not needed.
 - **Q2** [Error Handling] When two staff members attempt to book the same room for the same hour at the same time, what should the system do with the second request?
-  - Answer: The first request wins. The second receives HTTP 409 Conflict with a JSON error message. The rule is enforced by a UNIQUE constraint on (room_id, slot_start) in SQLite, so it also holds under concurrent requests.
+  - Answer: The first request wins and the second one is rejected with a clear 'room already booked' message that also names the next free hour of that room.
 - **Q3** [Data Persistence] How long must past bookings and staff data be retained, and must a staff member be able to have their personal data deleted on request?
-  - Answer: No automatic retention period. A staff member can be deleted with DELETE /staff/{id}, but only if they have no future bookings; otherwise the API returns 409. Only the email address is stored as personal data.
+  - Answer: Bookings older than one year are deleted automatically, and an administrator can delete a staff member on request, which also removes all of that person's future bookings.
 - **Q4** [NFR] What usage level must the system support (number of staff, rooms and bookings per day) and what response time is acceptable for a booking request?
-  - Answer: Small office: up to 20 rooms, 200 staff and about 100 bookings per day. A single process is enough. Each request should be answered in under 500 ms on a laptop. No load testing is required.
+  - Answer: It serves about 200 staff and 20 rooms with up to 500 bookings per day, and a booking request should be answered within one second.
 - **Q5** [Security] How do staff authenticate to the web API, and which distinct roles (for example staff versus room administrator) must exist with different permissions?
-  - Answer: No authentication in this version (internal network only, documented as a limitation). There is one role; any caller may create staff, rooms and bookings.
+  - Answer: Every staff member sends a personal API token in a request header; room administrators can additionally create, rename and close rooms, while normal staff can only book and cancel their own bookings.
 
 _Status: approved; ambiguous: False_

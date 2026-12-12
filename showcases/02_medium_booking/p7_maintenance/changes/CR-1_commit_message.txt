@@ -1,8 +1,8 @@
-feat!: added a two-hour minimum cancellation notice in BookingService...
+feat: added a persisted booking title of at most 60 characters, valid...
 
-Maintenance CR-1 (additive, major): 1.0.0 -> 2.0.0
+Maintenance CR-1 (additive, minor): 1.0.0 -> 1.1.0
 
-Request: Minimum cancellation notice: a booking can only be cancelled if its slot starts at least 2 hours from now. DELETE /bookings/{id} for a booking that starts in less than 2 hours returns HTTP 409 with a JSON error message and keeps the booking. Bookings that start 2 hours or more in the future can still be cancelled with HTTP 204 as before.
-Fix: Added a two-hour minimum cancellation notice in BookingService.cancelBooking, raising ConflictError (HTTP 409) and keeping the booking when its slot starts in less than two hours.
-Aligned in this commit: requirements, all seven diagrams (P3 refine), class diagram (aligned to code: BookingRequestHandler, BookingService.deleteStaff, BookingStatus, HealthHandler, HtmlUiHandler, JsonApiHandler), code, tests, CHANGELOG.md
-New tests: tests/test_cr1_cancel_notice.py
+Request: Staff should be able to give a booking a short title such as Team meeting of at most 60 characters, which the API returns with the booking and the HTML page shows in the room schedule next to the time.
+Fix: Added a persisted booking title of at most 60 characters, validated it, returned it in API responses, and displayed it in the HTML booking schedule and form.
+Aligned in this commit: requirements, all seven diagrams (P3 refine), class diagram (aligned to code: Booking.anonymizedStaffRef, BookingService.listFreeHours, Session), code, tests, CHANGELOG.md, deployment (regenerated in P6)
+New tests: tests/test_cr1_booking_title.py

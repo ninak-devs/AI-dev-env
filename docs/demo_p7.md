@@ -1,5 +1,10 @@
 # Demo-Ablauf P7 (Person 3)
 
+> **Hinweis (2026-12-12):** Dieser Ablauf gehört zur Präsentation mit den **ersten** Läufen der
+> Showcases (Git-Historie vor Commit `1f433d5`). Die Showcases wurden danach mit der aktuellen
+> Version neu erzeugt; Namen wie `markDone` oder der Änderungswunsch "Overdue warning" passen nicht
+> mehr zum aktuellen Showcase 1, und `demo_reset.ps1 -Before` ist für die neuen Läufe nicht verfügbar.
+
 Beide Abläufe wurden am 2026-12-01 auf einer Kopie von Showcase 1 mit DeepSeek und Docker
 geprüft. Die LLM-Antworten liegen danach in `.llm_cache/` (lokal, nicht im Repo). Mit **exakt**
 denselben Eingaben laufen sie in der Demo sofort und ohne Kosten.

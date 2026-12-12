@@ -4,44 +4,41 @@
 
 ### User requirements
 
-- UR-1: The user must be able to manage a personal to-do list from a command-line interface (create, view, update, complete and delete tasks).
-- UR-2: Task data must be stored locally in a SQLite database so that it survives process restarts and machine reboots.
-- UR-3: The user must be able to search their tasks by title and by tags.
-- UR-4: The app must be single-user and operate entirely offline, with no accounts, no synchronisation and no external services.
-- UR-5: The app must give clear, actionable feedback for invalid input, empty search results and storage failures.
-- UR-6: The user must be warned automatically, without asking for it, when open tasks are overdue, so that overdue work is not overlooked.
+- UR-1: A single user can manage a personal to-do list by creating, viewing, editing, completing/uncompleting, and deleting tasks.
+- UR-2: The user can search tasks by title and description using case-insensitive partial-word matching and can filter results to open or completed tasks.
+- UR-3: Task data persists locally across app restarts in a single SQLite file on the user's computer, with no accounts, logins, permissions, or device synchronisation.
+- UR-4: The app handles invalid task titles, zero search results, and unavailable storage with clear messages and without damaging existing tasks.
+- UR-5: The app operates fully offline and never sends task content to any external service or makes network calls.
+- UR-6: Each task carries a priority of low, normal, or high that defaults to normal, can be chosen when creating or editing a task, and the task list shows high-priority tasks first.
 
 ### System requirements
 
-- **REQ-1.1 (Create a task)**: The CLI command `todo add --title <text> [--tags <tag1,tag2,...>] [--due <YYYY-MM-DD>]` creates a new task with a non-empty title (1-200 characters), an optional comma-separated list of tags (each 1-50 characters, trimmed, case-normalised to lower case, duplicates removed), an optional due date (see REQ-1.6), a completion state defaulting to 'open', and a creation timestamp in UTC ISO-8601 format. On success it prints the new task id and exits with code 0.
-- **REQ-1.2 (List tasks)**: The CLI command `todo list [--all | --open | --done]` prints all tasks matching the selected state filter (default: all), one task per line, showing id, state, title, tags and due date (if any), ordered by creation timestamp ascending. When no tasks match, it prints 'No tasks found.' and exits with code 0. After printing its normal output, `todo list` also emits the automatic overdue warning described in REQ-3.5.
-- **REQ-1.3 (Update a task)**: The CLI command `todo update <id> [--title <text>] [--tags <tag1,tag2,...>] [--due <YYYY-MM-DD> | --clear-due]` updates the given fields of an existing task, applying the same validation rules as REQ-1.1 and REQ-1.6. If the id does not exist, it prints an error to stderr and exits with a non-zero code.
-- **REQ-1.4 (Complete and reopen a task)**: The CLI commands `todo done <id>` and `todo reopen <id>` set the task state to 'done' and 'open' respectively and record a UTC ISO-8601 completion timestamp (cleared on reopen). Unknown ids produce an error on stderr and a non-zero exit code.
-- **REQ-1.5 (Delete a task)**: The CLI command `todo delete <id>` permanently removes the task and its tag associations from the database. Unknown ids produce an error on stderr and a non-zero exit code.
-- **REQ-1.6 (Set and clear a due date)**: A task may carry an optional due date stored as a calendar date in `YYYY-MM-DD` format. It is set with `todo add --due <YYYY-MM-DD>` or `todo update <id> --due <YYYY-MM-DD>`, and cleared with `todo update <id> --clear-due`. The value must be a syntactically valid `YYYY-MM-DD` string representing a real calendar date; otherwise the command prints a human-readable error to stderr mentioning 'due', exits with code 2 and performs no database write. `--due` and `--clear-due` are mutually exclusive.
-- **REQ-2.1 (SQLite persistence and schema)**: All task data is stored in a single local SQLite database file at a path configurable via the `TODO_DB_PATH` environment variable, defaulting to `./todo.db` in the user's working directory. The schema contains a `tasks` table (id INTEGER PRIMARY KEY, title TEXT NOT NULL, state TEXT NOT NULL CHECK(state IN ('open','done')), created_at TEXT NOT NULL, completed_at TEXT NULL, due_date TEXT NULL) and a `tags` table (task_id INTEGER NOT NULL REFERENCES tasks(id) ON DELETE CASCADE, tag TEXT NOT NULL, PRIMARY KEY(task_id, tag)). The schema is created automatically on first run if absent; if an existing database lacks the `due_date` column, it is added on startup without data loss.
-- **REQ-2.2 (Data durability across restarts)**: Every mutating command commits its transaction before exiting with code 0. Data written by one process invocation is visible to all subsequent invocations using the same database path.
-- **REQ-3.1 (Search by title)**: The CLI command `todo search <query>` returns all tasks whose title contains the query as a case-insensitive substring match. Results are printed in the same format as `todo list`, ordered by creation timestamp ascending. After printing its normal output, `todo search` also emits the automatic overdue warning described in REQ-3.5.
-- **REQ-3.2 (Search by tag)**: The CLI command `todo search --tag <tag>` returns all tasks associated with the given tag, matched case-insensitively against the normalised (lower-case) stored tag. Multiple `--tag` options combine with AND semantics. After printing its normal output, `todo search` also emits the automatic overdue warning described in REQ-3.5.
-- **REQ-3.3 (Combined title and tag search)**: When both a positional query and one or more `--tag` options are supplied, `todo search <query> --tag <tag>` returns tasks that match the title substring AND all specified tags. The `--state open|done` option may be added to further restrict results. After printing its normal output, `todo search` also emits the automatic overdue warning described in REQ-3.5.
-- **REQ-3.4 (Empty search results)**: When a search matches no tasks, the CLI prints 'No matching tasks found.' to stdout and exits with code 0 (an empty result is not an error). The overdue warning of REQ-3.5 is still evaluated and emitted independently of whether the search matched anything.
-- **REQ-3.5 (Automatic overdue warning on list and search)**: After producing its normal stdout output, every `todo list` invocation (with or without a state filter) and every `todo search` invocation (title query, `--tag`, combined, with or without `--state`) evaluates the overdue set: all tasks whose state is 'open' and whose due_date is not NULL and is strictly earlier than the current UTC calendar date. If the overdue set is non-empty, the CLI prints exactly one warning line to stderr of the form `Warning: <N> overdue task(s): <title1>; <title2>; ...`, where N is the count and the titles are listed ordered by due_date ascending, then created_at ascending. The warning is emitted without the user passing any flag, is never written to stdout, does not change the exit code (which remains 0 on success), and is not printed when the overdue set is empty. Tasks with state 'done' and tasks with a NULL due_date are never counted.
-- **REQ-4.1 (Input validation and error reporting)**: All commands validate arguments before touching the database. Invalid input (empty or >200-character title, tag longer than 50 characters, malformed or impossible `--due` date, `--due` combined with `--clear-due`, non-integer or unknown task id, unknown option, missing required argument) causes a human-readable message on stderr and exit code 2. Every error message names the offending argument.
-- **REQ-4.2 (Storage failure handling)**: If the SQLite database cannot be opened, created or written (for example unwritable path, locked database, corrupt file), the CLI prints a single-line error to stderr identifying the database path and the failure reason, exits with code 3, and does not print a stack trace.
-- **REQ-5.1 (Offline, single-user operation with no external services)**: The application performs no network I/O and contains no AI or third-party service integration. It operates on a single local SQLite database with no user accounts, authentication, roles or synchronisation. Task content never leaves the local machine. The overdue warning is computed locally from the stored due dates and the system clock, with no external time service.
-- **REQ-5.2 (Built-in help and usage)**: The CLI provides `todo --help` and `todo <command> --help` output listing all commands, options and exit codes, and exits with code 0. Help output documents the `--due` and `--clear-due` options and states that `list` and `search` automatically print an overdue warning to stderr.
+- **REQ-1.1 (Create a task)**: The app shall allow the user to create a task with a required title and an optional description. A new task shall default to open (not completed). The title shall be accepted only if it is not empty, not whitespace-only, and not longer than 100 characters. If the title is invalid, the app shall reject the creation with a short explanation and shall not save the task.
+- **REQ-1.2 (View task list)**: The app shall display all stored tasks with at least the title, description, completion state, and priority. After a task is created, edited, completed, uncompleted, or deleted, the displayed list shall reflect the current stored state.
+- **REQ-1.3 (Edit a task)**: The app shall allow the user to change the title and description of an existing task. The title validation rules from REQ-1.1 shall apply. Valid changes shall be persisted; invalid changes shall be rejected with a short explanation and the existing task shall remain unchanged.
+- **REQ-1.4 (Toggle task completion)**: The app shall allow the user to mark an open task as completed and a completed task as open. The change shall be persisted immediately and reflected in the task list and in search filters.
+- **REQ-1.5 (Delete a task)**: The app shall allow the user to delete an existing task. After deletion, the task shall no longer appear in the task list or in any search result, and the deletion shall be persisted.
+- **REQ-1.6 (Task priority attribute)**: Each task shall have exactly one priority with the allowed values low, normal, and high. A task created without an explicit priority choice shall be stored with priority normal. The user shall be able to choose the priority when creating a task and when editing an existing task. The chosen priority shall be persisted with the task and shall survive app restarts. A priority value outside the allowed set shall be rejected with a short explanation and shall not create or modify a task.
+- **REQ-1.7 (Task list ordering by priority)**: The displayed task list shall be ordered by priority so that all high-priority tasks appear before all normal-priority tasks, and all normal-priority tasks appear before all low-priority tasks. Tasks with the same priority shall keep a stable relative order between displays. The ordering shall be recomputed from the stored priority after any create, edit, or delete operation and after an app restart.
+- **REQ-2.1 (Search title and description)**: For a non-empty search query, the app shall return tasks whose title or description contains the query as a case-insensitive substring, including partial-word matches. Matching shall not require whole words or exact phrases.
+- **REQ-2.2 (Filter search results by completion state)**: The app shall allow the user to filter search results by completion state: all tasks, only open tasks, or only completed tasks. The filter shall combine with the text query using logical AND.
+- **REQ-2.3 (No search results message)**: When a search or filtered search returns zero matching tasks, the app shall display a friendly message containing 'No tasks found' and shall not display an error or crash.
+- **REQ-2.4 (Blank search query)**: When the search query is empty or whitespace-only, the app shall apply no text filter and shall return all tasks that match the selected completion filter.
+- **REQ-3.1 (Local SQLite persistence)**: The app shall store all tasks in a single local SQLite database file on the user's computer. Task data, including each task's priority, shall survive normal app restarts. The app shall not require or provide synchronisation between devices.
+- **REQ-3.2 (Single-user operation without accounts)**: The app shall operate as a single-user personal app with no user accounts, login, logout, roles, or permissions. All tasks belong to the one local user.
+- **REQ-4.1 (Invalid title error handling)**: When a create or edit operation receives an empty, whitespace-only, or longer-than-100-character title, the app shall reject the operation and display a short explanation. No task shall be created or modified by the rejected operation.
+- **REQ-4.2 (Storage open failure handling)**: If the SQLite data file cannot be opened, the app shall display a clear error message and stop. It shall not create, overwrite, truncate, or delete the existing data file.
+- **REQ-5.1 (No AI and no network calls)**: The app shall have no AI features and shall make no network calls. Task content, including task priority, shall never be sent to any external service.
 
 ### Non-functional requirements
 
-- **NFR-1** [Performance]: Any command (add, list, update, done, reopen, delete, search) completes in under 300 ms wall-clock time on a database containing 10,000 tasks and 30,000 tag rows on a reference laptop, including the overdue check performed by list and search.
-- **NFR-2** [Performance]: A title or tag search over 10,000 tasks returns results in under 200 ms, supported by indexes on tasks.title and tags.tag; the additional overdue query must not raise total command time above the NFR-1 budget.
-- **NFR-3** [Security]: The SQLite database file is created with POSIX permissions 0600 (owner read/write only) on first creation.
-- **NFR-4** [Security]: All SQL statements use parameter binding; no user-supplied string is concatenated into SQL. A title containing `'; DROP TABLE tasks; --` is stored and returned verbatim without altering the schema, including when it appears in the overdue warning.
-- **NFR-5** [Privacy/GDPR]: Zero outbound network requests: no task content, tag, due date or metadata is transmitted off the local machine at any time, and no telemetry or analytics is collected.
-- **NFR-6** [Availability]: All mutating operations are atomic (single SQLite transaction); after an abrupt process termination, the database remains readable and contains either the complete pre-operation or post-operation state, never a partial write.
-- **NFR-7** [Usability]: Every error message is a single line of at most 200 characters, names the offending argument or file path, and is emitted on stderr; successful output goes to stdout only.
-- **NFR-8** [Usability]: Cold start of any command (process launch to first output) is under 1 second on a reference laptop with an existing database.
-- **NFR-9** [Usability]: The overdue warning is exactly one line on stderr, is never interleaved into stdout, does not alter stdout content, ordering or the exit code, and is emitted at most once per list or search invocation; when nothing is overdue, stderr stays empty.
+- **NFR-1** [Performance]: Search over a database of up to 10,000 tasks returns and displays results within 1 second on a typical personal computer.
+- **NFR-2** [Privacy/GDPR]: Zero outbound network connections and zero transmission of task content during all app operations.
+- **NFR-3** [Security]: The SQLite data file is accessible only to the local OS user account running the app; no other user account has read/write access by default.
+- **NFR-4** [Availability]: 100% of core task operations (create, list, edit, complete, delete, search) work without network connectivity.
+- **NFR-5** [Usability]: All validation and storage error messages are displayed within 1 second of the triggering action and are no longer than 200 characters.
+- **NFR-6** [Security]: On storage open failure, the existing SQLite file remains byte-for-byte unchanged (same checksum) after the app stops.
+- **NFR-7** [Performance]: Priority-based ordering of the task list for up to 10,000 tasks is computed and displayed within 1 second on a typical personal computer.
 
 ---
 
@@ -49,38 +46,55 @@
 
 | ID | Title | Decision | Rationale |
 | :--- | :--- | :--- | :--- |
-| AD-1 | Single-process, local-only CLI with no external or AI service in or outside the boundary | The system is one locally installed command-line executable. The use-case boundary contains only the CLI commands; the only actor outside the boundary is the local SQLite database file. No web server, cloud API, sync provider, telemetry endpoint or AI/LLM service is modelled, because none exists in the requirements. | UR-4, NFR-5 and NFR-3 demand zero outbound network requests, no telemetry and full offline usability. Placing any external service inside the boundary would create a runtime dependency that the requirements explicitly forbid. Because no AI or external decision service is involved, no confidence guard or human-review handover is required anywhere in the model. |
-| AD-2 | SQLite file treated as an external system behind a repository/adapter | The SQLite database is drawn as an actor outside the use-case boundary and is reached only through TaskRepository and SQLiteAdapter components. All SQL is parameterised and the file is created with owner-only permissions (0600). | Keeping persistence outside the boundary isolates the domain rules (validation, hard delete, due-date handling, overdue derivation) from storage concerns and makes the privacy constraint auditable: there is exactly one data path, it is local file I/O, and NFR-4's parameterisation and NFR-3's permission requirements are enforced at that single adapter. It also keeps the CLI testable against an in-memory database. |
-| AD-3 | Validate-before-persist with fail-fast exit codes 2 and 3 | Every command parses and validates its arguments (title 1-200 characters, each tag 1-50 characters, numeric and existing id, due date absent or a real YYYY-MM-DD calendar date, --due not combined with --clear-due) before any database statement is issued. Rejections print one line to stderr naming the offending argument and exit with code 2; storage failures print one line to stderr naming the database path and exit with code 3. In both cases the database is left unchanged. | REQ-4.1 fixes exit code 2 for invalid input and REQ-4.2 fixes exit code 3 for storage failures, and both require that no write occurs on a rejected command. NFR-7 requires single-line errors naming the offending argument or path. Ordering validation before the write also makes the sequence diagram's business argument visible: authorisation of input precedes any state change. The due date is validated in the same step so a malformed date can never reach the INSERT/UPDATE. |
-| AD-4 | Hard delete with no confirmation prompt and no recovery artefacts | Deletion is a physical DELETE of the row, executed directly by `todo delete <id>` with no interactive confirmation and no --yes flag. The schema carries no deleted/archived/trashed column, no trash table, no undo command and no export of removed rows; tag rows are removed by ON DELETE CASCADE. | REQ-1.5 specifies `todo delete <id>` as a single non-interactive command that permanently removes the task and its tag associations, and its acceptance criteria require that no table, column or file retains the deleted title or tags. This is why the state machine reaches a final state on delete instead of entering a 'deleted' status, and why TaskStatus contains only open and done. |
-| AD-5 | Case-insensitive substring search over title and tags, executed in SQLite with AND-combined filters | Search is implemented as a single parameterised query using case-insensitive LIKE over tasks.title and tags.tag, combined with an optional state predicate under logical AND, returning an empty result set that the CLI renders as 'No matching tasks found.' with exit code 0. No priority, full-text or fuzzy matching is modelled, because the requirements define none. | REQ-3.1, REQ-3.2 and REQ-3.3 require partial, case-insensitive matching over title and tags only, AND semantics across filters, and a clean distinction between 'no matches' and an error. Pushing the predicate into SQLite keeps the 10,000-task search inside NFR-2's 200 ms budget and avoids loading the table into the CLI process. |
-| AD-6 | Due date stored as a nullable ISO-8601 date; overdue is derived at query time, never stored | Task carries a nullable dueDate attribute persisted as an ISO-8601 date string (YYYY-MM-DD) in the tasks.due_date column. Overdue is not a column, not an enum value and not a state: it is computed as due_date IS NOT NULL AND due_date < today AND state = 'open', both in the SQL predicate behind TaskRepository.findOverdue and in Task.isOverdue(today) for display. No background scheduler, timer, notification or reminder process is introduced. | A stored overdue flag would go stale the moment the clock passes midnight without a writer, and a scheduler would need a daemon that the single-process CLI does not have and that NFR-5's offline, dependency-free constraint discourages. Deriving the condition keeps the database the single source of truth, keeps TaskStatus at exactly {open, done} so Rule 4 (state/enum word-for-word match) still holds, and keeps the overdue query on the same local, parameterised, network-free data path as search (NFR-4, NFR-5). ISO-8601 text sorts lexicographically in SQLite, so the comparison needs no date parsing in the query and stays inside the NFR-1/NFR-2 budgets. |
-| AD-7 | Automatic overdue warning on list and search, emitted to stderr with no flag | After producing its normal stdout output, every `todo list` and every `todo search` invocation calls the existing TaskService.listOverdue(today) and, when the returned set is non-empty, writes exactly one line to stderr of the form `Warning: <N> overdue task(s): <title1>; <title2>; ...`, ordered by due_date ascending then created_at ascending. There is no --overdue flag and no separate overdue command; the warning never touches stdout, never changes the exit code, is emitted at most once per invocation, and is suppressed entirely when the set is empty or when the command fails with exit code 3. | UR-6 and REQ-3.5 require the warning to be automatic, so modelling it as a user-invoked use case or a `list --overdue` option would contradict the requirement and would also make the warning easy to miss. Reusing TaskService.listOverdue keeps the public API unchanged (CR-1 declares no API changes) and keeps the overdue predicate on the same parameterised, local, network-free path as search. Writing to stderr rather than stdout preserves NFR-9's guarantee that stdout content and ordering are identical whether or not the warning fires, and keeps the exit code at 0 so scripts are unaffected. |
+| AD-1 | Closed, offline system boundary with no external actors | The system boundary contains only the To-Do App; the single human actor is the local User. No AI service, no external API, no payment provider and no remote database is modelled as an actor, because REQ-5.1 and NFR-2 forbid network calls and any transmission of task content. | UR-5 and REQ-5.1 state the app has no AI features and makes no network calls, and NFR-2 requires zero outbound connections. Placing any external service inside or outside the boundary would contradict the approved requirements, so the boundary is deliberately closed and the only crossing is the human user. |
+| AD-2 | Single local SQLite file behind a repository/adapter pair | All task data lives in one SQLite database file on the user's computer. Domain code talks to a TaskRepository interface, which declares the full persistence contract including open(), findAll(), findById(), save(), delete() and search(). SqliteTaskRepository implements that interface and is the only class that opens or touches the file. TaskRepository is a compile-time interface only and is therefore not deployed as an artifact: the deployed SqliteTaskRepository realizes it inside the ToDoApp process, and the deployment view records it as a non-deployed interface. | REQ-3.1 requires exactly one local SQLite file and survival across restarts, and REQ-3.2 forbids accounts and synchronisation. Isolating file access in one implementing class keeps the persistence rule in a single place and makes the storage-failure rule (REQ-4.2, NFR-6: file must stay byte-for-byte unchanged) enforceable without touching domain logic. Declaring open() on the interface means callers never depend on the concrete adapter, so the sequence diagram only uses operations the class diagram declares. Declaring the interface as non-deployed keeps the deployed artifact set (TaskCli, TaskService, SearchService, TitleValidator, SqliteTaskRepository) exactly aligned with the sequence lifelines and the component view, so Rule 2 holds without inventing a phantom artifact. |
+| AD-3 | Validation in the service layer before any write | Title validation (non-blank, not whitespace-only, at most 100 characters) is performed by a TitleValidator invoked by TaskService before any repository write, for both create and edit. Priority validation (value in {Low, Normal, High}) is performed by TaskService before the same write. | REQ-1.1, REQ-1.3, REQ-1.6 and REQ-4.1 require rejected operations to leave stored data untouched. Validating before the write guarantees 'no task created or modified' and keeps the error message within the 1-second, 200-character usability limit of NFR-5. |
+| AD-4 | Search executed in SQLite with case-insensitive substring matching plus status filter, blank query handled explicitly | Search is pushed down to SQLite as a case-insensitive substring match over title and description (LIKE with lower-cased operands) combined by AND with the completion-state filter. SearchService evaluates SearchQuery.isBlank() first: when the query is empty or whitespace-only the text predicate is dropped entirely and only the completion filter is applied, returning all tasks that match the selected filter (REQ-2.4); otherwise the substring predicate is applied together with the filter. Both branches are modelled as an explicit decision in the Activity Diagram ('SearchQuery.isBlank()?') and as an alt branch in the Sequence Diagram, and both delegate to TaskRepository.search(query). | REQ-2.1 requires partial-word, case-insensitive matching, REQ-2.2 requires AND-combination with the open/completed filter, and REQ-2.4 requires a blank query to return everything matching the filter. Doing this in the database keeps the whole result set on the local machine (NFR-2) and meets the 1-second budget for 10,000 tasks (NFR-1) without loading all rows into the UI. Making the blank-query case an explicit branch in both behavioural views keeps the guard identical to SearchQuery.isBlank() in the class model, so the behaviour diagrams and the domain model cannot drift apart. |
+| AD-5 | Fail-stop on storage open failure and non-destructive write failure | If the SQLite file cannot be opened at app start, SqliteTaskRepository reports the failure, the app shows a clear error and stops; it never creates, truncates, overwrites or deletes the file. If a write fails during create, edit, toggle or delete, the app reports a short storage error and leaves the existing tasks unchanged, and the app remains usable. | REQ-4.2 and NFR-6 require the existing file to remain byte-for-byte unchanged (same checksum) after the app stops on open failure. A fail-stop policy with no fallback to an in-memory or new database is the only behaviour that satisfies that constraint and protects the user's only copy of their tasks. REQ-1.1, REQ-1.3 and REQ-4.1 require rejected operations to leave stored data untouched, so a failed write must not partially modify the task list; the activity and sequence diagrams therefore both branch on open failure at start and on write failure after any persistence attempt. |
+| AD-6 | Thin CLI presentation layer delegating to services | TaskCli owns the menu for creating, editing, completing, deleting and searching tasks and only collects input and renders messages; it delegates startup to TaskService.start(), every command to TaskService and every search to SearchService, and holds no validation or persistence logic. TaskCli prompts for priority on create and edit and passes Normal when the user makes no choice. | Keeping presentation, validation and persistence separate means the title rule (REQ-1.1, REQ-4.1), the priority rule (REQ-1.6) and the storage rule (REQ-4.2) are enforced in exactly one place each, and the CLI can display the required short messages (NFR-5) without duplicating business conditions that the activity and sequence diagrams model. Routing startup through TaskService.start() means the CLI never talks to the repository directly, so the class diagram's associations are sufficient to explain every sequence message. |
+| AD-7 | Use case extend relationships point from the optional behaviour to its base use case | Filter Tasks by Completion State and Show No Tasks Found Message extend Search Tasks, and Report Storage Failure extends View Task List; the dashed <<extend>> arrow always originates at the extending use case and terminates at the base use case. Mandatory behaviour (Validate Task Title, Set Task Priority, Order Task List by Priority, list refresh) is modelled with <<include>> from the base use case to the included use case. | REQ-2.2, REQ-2.3 and REQ-4.2 describe behaviour that conditionally augments a base flow, which is exactly UML extension semantics. Drawing the arrows in this direction keeps the use case view readable against the activity decision points (Results, DBOK, PriorityValid) and the sequence alt blocks, so the guards in Rule 1 line up with the use case relationships. |
+| AD-8 | Startup orchestration owned by TaskService.start() | App startup is a service-layer operation: TaskCli calls TaskService.start(), which calls open() on the TaskRepository interface, which is realized by SqliteTaskRepository. The activity diagram models the same order (Start -> TaskService.start() -> open data file -> Data file opened?), and the sequence diagram shows the same call chain with the failure alt block. | REQ-4.2 and NFR-6 make open failure a first-class, fail-stop outcome that must be decided before any task is read or written. Putting the open call behind TaskService.start() keeps that decision in the service layer, gives the CLI a single entry point, and removes the direct TaskCli-to-TaskRepository dependency that previously had no counterpart in the class diagram. Declaring open() on the interface keeps the sequence diagram within the operations the class diagram declares. |
+| AD-9 | Persisted task priority with Normal default and high-first ordering | Each Task carries exactly one TaskPriority value from the enumeration {Low, Normal, High}. TaskService.createTask and TaskService.editTask accept a TaskPriority argument; when the user does not choose one, TaskCli passes Normal. The priority is stored in the SQLite task row and survives restarts. TaskService.listTasks() returns tasks ordered High, then Normal, then Low, with a stable relative order inside each group; the ordering is recomputed from stored priority after every create, edit, delete and on startup. Priority is independent of TaskStatus and is never changed by toggleCompletion. | REQ-1.6 requires exactly one priority per task, a Normal default, create/edit selection, persistence across restarts, rejection of values outside the allowed set, and independence from completion state. REQ-1.7 and NFR-7 require high-before-normal-before-low ordering recomputed after every mutation and after restart within the 1-second budget. Keeping the ordering in the repository query (ORDER BY priority rank) and the default in the CLI-to-service call keeps the rule in one place and matches the activity diagram's Order action and the sequence diagram's ordered findAll() path. |
 
 ### Consistency audit
 
 - Consistent: True
-- Checks performed: 10
-  - Rule 1 (Guards): the input guard 'title 1-200 chars AND each tag 1-50 chars AND id numeric AND due_date absent or a real YYYY-MM-DD AND --due not combined with --clear-due' is stated identically in the activity diagram's input-validity decision, the state machine's add/update transitions and the sequence diagram's Flow 1 alt block. The overdue guard 'due_date IS NOT NULL AND due_date < today AND state = open' is word-for-word identical in the activity diagram's overdue query node, the state machine note, the sequence diagram's listOverdue SELECT and AD-6/AD-7.
-  - Rule 2 (Participants): every sequence lifeline (CommandParser, InputValidator, TaskService, TaskRepository, SQLiteDatabase) exists as a component in the component diagram (SQLiteDatabase realised by SQLiteAdapter); the todo-cli executable and todo.db are deployed as artefacts on the Laptop device in the deployment diagram, and no lifeline is left undeployed.
-  - Rule 3 (Boundary and data protection): due_date, title, tags and state travel only on the local file-I/O path (ART1 -> ART2) and never cross the device boundary; the 'No Remote Node' path is labelled as carrying no protocol and no data, satisfying NFR-5. The overdue warning is rendered locally from stored due dates and the system clock, so no PII leaves the machine and no external time service is contacted.
-  - Rule 4 (State/Enum): the state machine contains exactly the states open and done, matching the TaskStatus enumeration word for word and the schema CHECK(state IN ('open','done')). Overdue was deliberately NOT added as a state or enum value; it is documented as a derived condition in a state-machine note and in AD-6.
-  - Rule 5 (Actors): the single actor User appears as the User lane in the activity diagram and as the `actor User` lifeline in the sequence diagram; the external SQLite Database actor appears as the DBLane in the activity diagram and as the SQLiteDatabase lifeline in the sequence diagram.
-  - Change propagation (CR-1): the former user-invoked 'List Overdue Tasks' use case and the `list --overdue` option were removed. The capability is now UC12 'Warn About Overdue Tasks', which extends List Tasks and Search Tasks (automatic, no actor association), appears as the post-output warning branch in the activity diagram, as TaskService.listOverdue / TaskRepository.findOverdue in the class diagram, and as the trailing listOverdue call in sequence Flows 2 and 3.
-  - Class vs. requirements: the non-required Priority enumeration and all priority filters were removed from the class, activity and sequence diagrams, since the approved requirements define search over title and tags only; Task.dueDate is nullable so `todo add` still works without --due; no deleted/archived column was introduced, preserving REQ-1.5.
-  - Activity: every decision node has all outgoing edges labelled; the unhappy paths covered are invalid input (including a malformed due date and mutually exclusive --due/--clear-due), non-existent id, empty result set, storage failure (exit code 3) and an empty overdue set, and every branch reaches an end node.
-  - Sequence: requests use ->> and responses -->>; alt blocks cover invalid input, zero rows, task-not-found and the empty/non-empty overdue set; the warning is shown as a stderr-only response that leaves the exit code at 0, matching REQ-3.5 and NFR-9.
-  - Deployment: every communication path is labelled with both mechanism and the concrete data crossing it, including due_date in the SQLite file-I/O label and the overdue warning in the shell invocation label.
+- Checks performed: 25
+  - Mapped every system requirement (REQ-1.1 through REQ-5.1) to at least one use case and at least one activity or sequence path; all 15 requirements are realised.
+  - Verified REQ-1.1/REQ-1.3/REQ-4.1 title validation is realised by UC8, the Activity 'Valid' decision, and the Sequence 'title invalid' alt block.
+  - Verified REQ-1.6 priority attribute is realised by UC11, the Class Diagram TaskPriority enumeration and Task.priority, the Activity 'PriorityValid' decision, and the Sequence 'priority invalid' alt block.
+  - Verified REQ-1.7 priority ordering is realised by UC12, the Activity 'Order' action, the Class Diagram TaskService.listTasks() note, and the Sequence ordered findAll() path.
+  - Verified REQ-2.1/REQ-2.2 search and filter are realised by UC6/UC7, the Activity 'Search' action, and the Sequence SQL LIKE + status filter path.
+  - Verified REQ-2.3 no-results is realised by UC9, the Activity 'Results'/'NoRes' branch, and the Sequence 'no matching tasks' alt.
+  - Verified REQ-2.4 blank query is realised by the Activity 'SearchQuery.isBlank()?' decision and the Sequence 'query is blank or whitespace-only' alt.
+  - Verified REQ-4.2 storage open failure is realised by UC10, the Activity 'DBOK'/'ErrDB'/'Stop' path, and the Sequence 'data file cannot be opened' alt.
+  - Compared the title-validation guard across Activity ('Title non-blank, not whitespace-only, and <= 100 chars?'), State Machine ('create task with valid title and priority') and Sequence ('title invalid (blank, whitespace-only, or > 100 chars)') - they agree.
+  - Compared the priority-validation guard across Activity ('Priority in {Low, Normal, High}?'), Sequence ('priority in {Low, Normal, High}?') and Class Diagram TaskPriority values Low, Normal, High - they agree word for word.
+  - Compared the blank-query guard across Activity ('SearchQuery.isBlank()?'), Sequence ('query.isBlank()?') and Class Diagram (SearchQuery.isBlank()) - same predicate and semantics.
+  - Compared the results guard across Activity ('Any matching tasks?') and Sequence ('no matching tasks') - both lead to the 'No tasks found' message.
+  - Compared the storage-open guard across Activity ('Data file opened?') and Sequence ('data file cannot be opened') - both fail-stop without modifying the file.
+  - Compared the write-failure guard across Activity ('Write succeeded?') and Sequence ('write fails') - both leave existing tasks unchanged and keep the app usable.
+  - Verified every Sequence lifeline (TaskCli, TaskService, TitleValidator, TaskRepository, SqliteTaskRepository, SearchService) exists as a class/interface in the Class Diagram and as a component/interface in the Component Diagram.
+  - Verified concrete components in the Component Diagram are deployed as artifacts in the Deployment Diagram; TaskRepository is explicitly recorded as a non-deployed compile-time interface.
+  - Traced deployment data paths: the only edge leaving the process is local file I/O to todo.db; no network edge exists, so NFR-2 privacy and NFR-4 offline operation are respected.
+  - Confirmed the SQLite file sits inside the desktop OS user account execution environment, matching NFR-3 local-account-only access.
+  - Compared State Machine states Open and Completed word for word against the TaskStatus enumeration values Open and Completed - exact match.
+  - Confirmed Task is the only domain entity with a lifecycle (status enumeration plus createdAt/updatedAt) and it is modelled in the State Machine Diagram; TaskPriority is recorded as orthogonal to lifecycle state.
+  - Confirmed the single Use Case actor User appears as the UserLane swimlane in the Activity Diagram and as the actor User lifeline in the Sequence Diagram.
+  - Verified unhappy paths exist for Activity decision points DBOK, Valid, PriorityValid, WriteOK, Blank, Results and Choice, and for Sequence alt blocks open failure, invalid title, invalid priority, write failure, blank query and no search results.
+  - Verified the Sequence Diagram calls the declared operation search(query) on TaskRepository in both query branches, matching the Class Diagram signature.
+  - Verified the Sequence Diagram calls createTask(title, description, priority) and save(Task(status = Open, priority = priority)), matching the Class Diagram signatures and the TaskPriority enumeration.
+  - Deterministic structural checks re-run after the class diagram was aligned to the code.
 
 Suggestions:
-- Overdue is intentionally modelled as a derived condition rather than a state or enum value. Adding an Overdue state would either break Rule 4 (states must match TaskStatus word for word) or force a stored overdue flag that goes stale at midnight without a writer. If a persisted overdue flag is ever required, TaskStatus, the state machine and the schema must change together.
-- The activity diagram merges the write commands into one 'execute parameterised SQL write' step to stay readable; the per-command difference (add needs no existing id) is preserved by the 'operation needs an existing id?' decision node, and the due-date handling is stated once in that step's label.
-- Tag is modelled as its own class with its own table. A denormalised comma-separated tags column would also satisfy REQ-2.1, but would make the tag substring search and any future index harder; the normalised form is preferred.
-- Search uses LIKE '%query%', which cannot use a B-tree index. For 10,000 rows this stays well inside NFR-2, but SQLite FTS5 is the fallback if the 200 ms budget is ever missed. The overdue predicate can use a plain index on (state, due_date) if the table grows.
-- The sequence diagram shows the delete flow without a confirmation prompt, matching REQ-1.5's non-interactive `todo delete <id>`; if a confirmation is ever reintroduced it must be added to the activity diagram, the sequence diagram and AD-4 together.
-- SQLite's default LIKE is case-insensitive for ASCII only. The adapter should apply NOCASE collation or normalise both sides so that REQ-3.1's case-insensitivity holds for non-ASCII titles; this is an implementation note, not a contradiction in the model.
-- 'Today' for the overdue comparison is the machine's local calendar date, computed once per invocation so a single listing is internally consistent even if the clock crosses midnight mid-command.
-- The overdue warning is emitted after the normal output rather than before it, so a caller that pipes stdout still receives complete results before any stderr text; this ordering is a deliberate choice and is not observable in the exit code.
+- Add explicit Sequence flows for edit, toggle, delete and the post-operation list refresh; currently only startup, create and search are sequenced, so those requirements are realised only via the Activity Diagram.
+- Add task-selection steps for edit, toggle and delete in the Activity Diagram so the target task is explicitly identified before the write.
+- Make the search data path explicit in the Activity Diagram by connecting the FilterOnly and Search actions to a Storage read, matching the Sequence SQL query path.
+- Consider anchoring 'Report Storage Failure' to an explicit 'Open App/Startup' use case rather than 'View Task List', since REQ-4.2 triggers before the list can be viewed.
+- Clarify or remove the duplicate title-validation responsibility between Task.isValidTitle and TitleValidator so the validation rule has one authoritative owner.
+- Align the Component Diagram's TaskRepository operation list with the Class Diagram (findAll, findById) or note that the component view intentionally omits them.
+- Show an explicit 'display task list' action in the Activity Diagram after ReadTasks, mirroring the Sequence 'show task list' message.
+- Search results are not explicitly ordered by priority; REQ-1.7 only mandates the task list, but consider applying the same High/Normal/Low ordering to search results for consistency.
 
 ---
 
@@ -91,20 +105,19 @@ Suggestions:
 ```mermaid
 flowchart LR
   User(["User"])
-  DB(["SQLite Database\n(local file, external system)"])
-  subgraph SystemBoundary["Local To-Do CLI"]
+  subgraph SystemBoundary["To-Do App"]
     UC1(["Create Task"])
-    UC2(["List Tasks"])
-    UC3(["Update Task"])
-    UC4(["Mark Task Done"])
-    UC5(["Reopen Task"])
-    UC6(["Delete Task"])
-    UC7(["Search Tasks"])
-    UC8(["Validate Input"])
-    UC9(["Access Task Data"])
-    UC10(["Report No Matches"])
-    UC11(["Show Help"])
-    UC12(["Warn About Overdue Tasks"])
+    UC2(["View Task List"])
+    UC3(["Edit Task"])
+    UC4(["Toggle Task Completion"])
+    UC5(["Delete Task"])
+    UC6(["Search Tasks"])
+    UC7(["Filter Tasks by Completion State"])
+    UC8(["Validate Task Title"])
+    UC9(["Show No Tasks Found Message"])
+    UC10(["Report Storage Failure"])
+    UC11(["Set Task Priority"])
+    UC12(["Order Task List by Priority"])
   end
   User --> UC1
   User --> UC2
@@ -112,26 +125,18 @@ flowchart LR
   User --> UC4
   User --> UC5
   User --> UC6
-  User --> UC7
-  User --> UC11
   UC1 -.->|"<<include>>"| UC8
   UC3 -.->|"<<include>>"| UC8
-  UC4 -.->|"<<include>>"| UC8
-  UC5 -.->|"<<include>>"| UC8
-  UC6 -.->|"<<include>>"| UC8
-  UC1 -.->|"<<include>>"| UC9
-  UC2 -.->|"<<include>>"| UC9
-  UC3 -.->|"<<include>>"| UC9
-  UC4 -.->|"<<include>>"| UC9
-  UC5 -.->|"<<include>>"| UC9
-  UC6 -.->|"<<include>>"| UC9
-  UC7 -.->|"<<include>>"| UC9
-  UC12 -.->|"<<include>>"| UC9
-  UC2 -.->|"<<extend>>"| UC10
-  UC7 -.->|"<<extend>>"| UC10
-  UC12 -.->|"<<extend>>"| UC2
-  UC12 -.->|"<<extend>>"| UC7
-  UC9 --> DB
+  UC1 -.->|"<<include>>"| UC11
+  UC3 -.->|"<<include>>"| UC11
+  UC1 -.->|"<<include>>"| UC2
+  UC3 -.->|"<<include>>"| UC2
+  UC4 -.->|"<<include>>"| UC2
+  UC5 -.->|"<<include>>"| UC2
+  UC2 -.->|"<<include>>"| UC12
+  UC7 -.->|"<<extend>>"| UC6
+  UC9 -.->|"<<extend>>"| UC6
+  UC10 -.->|"<<extend>>"| UC2
 ```
 
 ### 3.2 Activity Diagram
@@ -139,47 +144,74 @@ flowchart LR
 ```mermaid
 flowchart TD
   subgraph UserLane["User"]
-    S([Start]) --> C1["Enter subcommand and options\n(add | list | update | done | reopen | delete | search)"]
-    C1 --> C2["Submit command"]
+    Start([Start])
+    Menu["Open app and view task list"]
+    Choice{"Which action?"}
+    Input["Enter title, description, and priority (default Normal)"]
+    Query["Enter search text and completion filter"]
+    ReadMsg["Read message"]
+    End([End])
   end
-  subgraph SystemLane["CLI / System"]
-    C2 --> V1{"Input valid?\n(title 1-200 chars, each tag 1-50 chars,\nid numeric, due date YYYY-MM-DD or absent,\n--due not combined with --clear-due)"}
-    V1 -->|no| ERR["Print single-line error to stderr\nnaming the offending argument"]
-    ERR --> E2([End: exit code 2, database unchanged])
-    V1 -->|yes| NEED{"Operation needs an existing id?\n(update | done | reopen | delete)"}
-    NEED -->|yes| D1{"Task id exists?"}
-    D1 -->|no| ERR2["Print 'task <id> not found' to stderr"]
-    ERR2 --> E3([End: exit code 2, database unchanged])
-    D1 -->|yes| OP{"Which operation?"}
-    NEED -->|no| OP
-    OP -->|"add / update / done / reopen / delete"| W["Execute parameterised SQL write\n(due_date stored as YYYY-MM-DD or NULL)"]
-    OP -->|"list / search"| Q["Build parameterised query\ntitle substring AND every --tag AND optional --state"]
-    OV["Build parameterised overdue query\ndue_date IS NOT NULL AND due_date < today AND state = 'open'"]
+  subgraph SystemLane["System"]
+    StartSvc["TaskService.start()"]
+    OpenDB["Open SQLite data file via TaskRepository.open()"]
+    DBOK{"Data file opened?"}
+    ErrDB["Show clear storage error message"]
+    Stop([Stop app without touching the file])
+    Valid{"Title non-blank, not whitespace-only, and <= 100 chars?"}
+    ErrTitle["Show short validation explanation"]
+    PriorityValid{"Priority in {Low, Normal, High}?"}
+    ErrPriority["Show short priority explanation"]
+    WriteOK{"Write succeeded?"}
+    ErrWrite["Show short storage error message; existing tasks unchanged"]
+    Apply["Refresh displayed task list"]
+    Order["Order tasks High, then Normal, then Low; stable within same priority"]
+    Blank{"SearchQuery.isBlank()?"}
+    FilterOnly["Skip text match: select all tasks matching the completion filter"]
+    Search["Match query as case-insensitive substring in title or description, then apply completion filter"]
+    Results{"Any matching tasks?"}
+    NoRes["Show 'No tasks found' message"]
+    Show["Display matching tasks"]
   end
-  subgraph DBLane["SQLite Database"]
-    W --> DBW[("Insert / update / delete row")]
-    Q --> DBR[("Read matching rows")]
-    OV --> DBO[("Read overdue rows")]
+  subgraph StorageLane["Storage (SQLite file)"]
+    ReadTasks["Read all tasks"]
+    WriteTask["Insert / update / delete task"]
   end
-  DBW --> SFW{"Storage error?"}
-  SFW -->|yes| ERR3["Print single-line error to stderr\nnaming the database path and the reason"]
-  ERR3 --> E8([End: exit code 3, no overdue warning])
-  SFW -->|no| OK["Print result line(s) to stdout\n(id, state, title, tags, due date)"]
-  DBR --> SFR{"Storage error?"}
-  SFR -->|yes| ERR3
-  SFR -->|no| R1{"Any rows matched?"}
-  R1 -->|no| NF["Print 'No tasks found.' (list)\nor 'No matching tasks found.' (search) to stdout"]
-  R1 -->|yes| OK
-  NF --> WARN{"Command is list or search?"}
-  OK --> WARN
-  WARN -->|no| E5([End: exit code 0])
-  WARN -->|yes| OV
-  DBO --> OVE{"Overdue read succeeded?"}
-  OVE -->|no| ERR3
-  OVE -->|yes| OVQ{"Overdue set non-empty?"}
-  OVQ -->|no| E6([End: exit code 0, stderr empty])
-  OVQ -->|yes| OVL["Print exactly one line to stderr:\nWarning: N overdue task(s): title1; title2; ...\nordered by due_date, then created_at"]
-  OVL --> E7([End: exit code 0])
+  Start --> StartSvc
+  StartSvc --> OpenDB
+  OpenDB --> DBOK
+  DBOK -->|no| ErrDB
+  ErrDB --> Stop
+  DBOK -->|yes| ReadTasks
+  ReadTasks --> Order
+  Order --> Menu
+  Menu --> Choice
+  Choice -->|create or edit| Input
+  Choice -->|toggle or delete| WriteTask
+  Choice -->|search| Query
+  Choice -->|exit| End
+  Input --> Valid
+  Valid -->|no| ErrTitle
+  ErrTitle --> ReadMsg
+  ReadMsg --> Menu
+  Valid -->|yes| PriorityValid
+  PriorityValid -->|no| ErrPriority
+  ErrPriority --> ReadMsg
+  PriorityValid -->|yes| WriteTask
+  WriteTask --> WriteOK
+  WriteOK -->|no| ErrWrite
+  ErrWrite --> ReadMsg
+  WriteOK -->|yes| Apply
+  Apply --> Order
+  Query --> Blank
+  Blank -->|yes| FilterOnly
+  Blank -->|no| Search
+  FilterOnly --> Results
+  Search --> Results
+  Results -->|no| NoRes
+  NoRes --> ReadMsg
+  Results -->|yes| Show
+  Show --> Menu
 ```
 
 ### 3.3 Class Diagram
@@ -189,84 +221,109 @@ classDiagram
   class Task {
     +int id
     +String title
-    +String dueDate
-    +String createdAt
-    +String completedAt
-    +create(title, tags, dueDate) Task
-    +markDone() void
-    +reopen() void
-    +isOverdue(today) bool
-    +delete()
-    +edit(title, priority, tags, dueDate)
-  }
-  class Tag {
-    +String name
-    +normalise() String
+    +String description
+    +TaskStatus status
+    +TaskPriority priority
+    +DateTime createdAt
+    +DateTime updatedAt
+    +isValidTitle(String title) bool
+    +toggleStatus() void
   }
   class TaskStatus {
     <<enumeration>>
-    open
-    done
+    Open
+    Completed
   }
-  class SearchCriteria {
-    +String query
-    +List~String~ tags
-    +matches(Task) bool
+  class TaskPriority {
+    <<enumeration>>
+    Low
+    Normal
+    High
+  }
+  class StatusFilter {
+    <<enumeration>>
+    All
+    OpenOnly
+    CompletedOnly
+  }
+  class SearchQuery {
+    +String text
+    +StatusFilter filter
+    +isBlank() bool
+    +matches(Task task) bool
   }
   class TaskRepository {
-    +insert(Task) int
-    +update(Task) void
-    +deleteById(int) void
-    +findById(int) Task
-    +findAll(SearchCriteria) List~Task~
-    +search(SearchCriteria) List~Task~
-    +findOverdue(date) List~Task~
+    <<interface>>
+    +open() bool
+    +findAll() List~Task~
+    +findById(int id) Task
+    +save(Task task) Task
+    +delete(int id) void
+    +search(SearchQuery query) List~Task~
+  }
+  class SqliteTaskRepository {
+    -String dbPath
+    +open() bool
+    +findAll() List~Task~
+    +findById(int id) Task
+    +save(Task task) Task
+    +delete(int id) void
+    +search(SearchQuery query) List~Task~
+  }
+  class TitleValidator {
+    +validate(String title) ValidationResult
   }
   class TaskService {
-    +repository
-    +createTask(title, tags, dueDate)
-    +updateTask(task_id, title, tags, dueDate)
-    +markDone(task_id)
-    +reopen(task_id)
-    +deleteTask(task_id)
-    +getTask(task_id)
-    +listTasks(criteria)
-    +search(criteria)
-    +listOverdue(today)
+    -TaskRepository repository
+    -TitleValidator validator
+    +start() void
+    +createTask(String title, String description, TaskPriority priority) Task
+    +editTask(int id, String title, String description, TaskPriority priority) Task
+    +toggleCompletion(int id) Task
+    +deleteTask(int id) void
+    +listTasks() List~Task~
   }
-  class Priority {
-    <<enumeration>>
-    low
-    medium
-    high
+  class SearchService {
+    -TaskRepository repository
+    +search(SearchQuery query) List~Task~
   }
-  Task "1" --> "0..*" Tag : labelled with
-  Task "0..*" --> "1" TaskStatus : has state
+  class TaskCli {
+    +run() void
+    +showMenu() void
+    +promptForTask() void
+    +promptForSearch() void
+  }
+  class ValidationResult {
+    +is_valid
+    +message
+  }
+  Task "1" --> "1" TaskStatus : has status
+  Task "1" --> "1" TaskPriority : has priority
+  SearchQuery "1" --> "1" StatusFilter : uses filter
   TaskRepository "1" --> "0..*" Task : persists
-  SearchCriteria "1" --> "0..*" Task : filters
-  Task ..> SearchCriteria : matched by
+  SqliteTaskRepository ..|> TaskRepository : implements
+  TaskService "1" --> "1" TaskRepository : writes through
+  TaskService "1" --> "1" TitleValidator : validates titles with
+  SearchService "1" --> "1" TaskRepository : queries
+  TaskCli "1" --> "1" TaskService : delegates commands and startup to
+  TaskCli "1" --> "1" SearchService : delegates searches to
+  SearchQuery "1" ..> "0..*" Task : matches
+  note for Task "priority defaults to Normal when not chosen"
+  note for TaskService "listTasks() returns tasks ordered High, then Normal, then Low"
 ```
 
 ### 3.4 State Machine Diagram
 
 ```mermaid
-%% entities: Task
 stateDiagram-v2
-  [*] --> open : add [title 1-200 chars AND tags valid AND due_date absent or YYYY-MM-DD]
-  open --> done : done [task id exists]
-  done --> done : done [already done, no duplicate row]
-  done --> open : reopen [task id exists]
-  open --> open : update [task id exists AND fields valid]
-  done --> done : update [task id exists AND fields valid]
-  open --> [*] : delete [task id exists, row removed]
-  done --> [*] : delete [task id exists, row removed]
-  note right of open
-    Overdue is a derived condition, not a state:
-    due_date IS NOT NULL AND due_date < today AND state = 'open'.
-    TaskStatus therefore stays exactly {open, done};
-    no overdue state and no stored overdue flag exist.
-    The warning is emitted by list and search, never by a state change.
-  end note
+  %% entities: Task
+  [*] --> Open : create task with valid title and priority
+  Open --> Completed : mark completed
+  Completed --> Open : mark open
+  Open --> [*] : delete task
+  Completed --> [*] : delete task
+  note right of Open : Priority (Low, Normal, High) is orthogonal to status
+  note right of Completed : Priority (Low, Normal, High) is orthogonal to status
 ```
 
 ### 3.5 Sequence Diagram
@@ -274,98 +331,84 @@ stateDiagram-v2
 ```mermaid
 sequenceDiagram
   actor User
-  participant CLI as CommandParser
-  participant Val as InputValidator
-  participant Svc as TaskService
-  participant Repo as TaskRepository
-  participant DB as SQLiteDatabase
+  participant CLI as TaskCli
+  participant TaskService
+  participant Validator as TitleValidator
+  participant Repository as TaskRepository
+  participant SqliteRepo as SqliteTaskRepository
+  participant SearchService
 
-  Note over User,DB: Flow 1 - create a task (validation strictly before persistence)
-  User->>CLI: todo add --title "Buy milk" --tags shopping,home --due 2030-01-31
-  CLI->>Val: validate(title, tags, dueDate)
-  alt title empty or >200 chars, tag >50 chars, or dueDate not a real YYYY-MM-DD
-    Val-->>CLI: ValidationError
-    CLI-->>User: stderr single-line error naming the argument, exit code 2
-  else input valid
-    Val-->>CLI: ok
-    CLI->>Svc: createTask(title, tags, dueDate)
-    Svc->>Repo: insert(Task)
-    Repo->>DB: INSERT (parameterised, due_date as YYYY-MM-DD text or NULL)
-    DB-->>Repo: newId
-    Repo-->>Svc: Task(id, state=open, dueDate)
-    Svc-->>CLI: Task
-    CLI-->>User: stdout "1", exit code 0
+  User->>CLI: start app
+  CLI->>TaskService: start()
+  TaskService->>Repository: open()
+  Repository->>SqliteRepo: open()
+  alt data file cannot be opened
+    SqliteRepo-->>Repository: StorageError
+    Repository-->>TaskService: StorageError
+    TaskService-->>CLI: StorageError
+    CLI-->>User: show clear storage error message
+    CLI->>CLI: stop app without modifying the file
+  else data file opened
+    SqliteRepo-->>Repository: opened
+    Repository-->>TaskService: opened
+    TaskService->>Repository: findAll()
+    Repository->>SqliteRepo: SELECT tasks ORDER BY priority rank (High, Normal, Low)
+    SqliteRepo-->>Repository: tasks ordered High, then Normal, then Low
+    Repository-->>TaskService: ordered task list
+    TaskService-->>CLI: ordered task list
+    CLI-->>User: show task list ordered High, then Normal, then Low
   end
 
-  Note over User,DB: Flow 2 - list tasks, then the automatic overdue warning
-  User->>CLI: todo list --open
-  CLI->>Val: validate(filters)
-  Val-->>CLI: ok
-  CLI->>Svc: listTasks(criteria)
-  Svc->>Repo: findAll(criteria)
-  Repo->>DB: SELECT ... WHERE state = ? ORDER BY created_at ASC (parameterised)
-  DB-->>Repo: rows
-  Repo-->>Svc: List<Task>
-  Svc-->>CLI: List<Task>
-  CLI-->>User: stdout task lines (or "No tasks found."), exit code 0
-  CLI->>Svc: listOverdue(today)
-  Svc->>Repo: findOverdue(today)
-  Repo->>DB: SELECT ... WHERE due_date IS NOT NULL AND due_date < ? AND state = 'open' (parameterised)
-  DB-->>Repo: rows
-  Repo-->>Svc: List<Task>
-  Svc-->>CLI: List<Task>
-  alt overdue set empty
-    CLI-->>User: nothing written to stderr
-  else one or more overdue tasks
-    CLI-->>User: stderr "Warning: N overdue task(s): title1; title2; ..." ordered by due_date, then created_at
+  User->>CLI: choose "create task" and submit title, description, and priority (default Normal)
+  CLI->>TaskService: createTask(title, description, priority)
+  TaskService->>Validator: validate(title)
+  Validator-->>TaskService: valid or invalid
+  alt title invalid (blank, whitespace-only, or > 100 chars)
+    TaskService-->>CLI: ValidationError("Title must be 1-100 characters")
+    CLI-->>User: show short explanation, no task saved
+  else title valid
+    TaskService->>TaskService: priority in {Low, Normal, High}?
+    alt priority invalid
+      TaskService-->>CLI: ValidationError("Priority must be Low, Normal, or High")
+      CLI-->>User: show short explanation, no task saved
+    else priority valid
+      TaskService->>Repository: save(Task(status = Open, priority = priority))
+      Repository->>SqliteRepo: save(task)
+      SqliteRepo->>SqliteRepo: INSERT task row with priority
+      alt write fails
+        SqliteRepo-->>Repository: SQLite error
+        Repository-->>TaskService: StorageError
+        TaskService-->>CLI: StorageError
+        CLI-->>User: show storage error message; existing tasks unchanged
+      else write succeeds
+        SqliteRepo-->>Repository: saved Task with new id
+        Repository-->>TaskService: saved Task
+        TaskService-->>CLI: saved Task
+        CLI-->>User: refreshed list shows new open task with its priority, ordered High first
+      end
+    end
   end
 
-  Note over User,DB: Flow 3 - search by title and tag, then the same automatic warning
-  User->>CLI: todo search milk --tag shopping --state open
-  CLI->>Val: validate(query, tags, state)
-  Val-->>CLI: ok
-  CLI->>Svc: search(criteria)
-  Svc->>Repo: search(criteria)
-  Repo->>DB: SELECT ... WHERE title LIKE ? AND tag IN (...) AND state = ? (parameterised)
-  DB-->>Repo: rows
-  Repo-->>Svc: List<Task>
-  Svc-->>CLI: List<Task>
-  alt zero rows
-    CLI-->>User: stdout "No matching tasks found.", exit code 0
-  else one or more rows
-    CLI-->>User: stdout one line per task, exit code 0
+  User->>CLI: choose "search" and submit query and completion filter
+  CLI->>SearchService: search(SearchQuery)
+  SearchService->>SearchService: query.isBlank()?
+  alt query is blank or whitespace-only
+    SearchService->>Repository: search(query) with text predicate dropped
+    Repository->>SqliteRepo: search(query): SELECT rows WHERE status filter only
+    SqliteRepo-->>Repository: rows matching the completion filter
+    Repository-->>SearchService: List~Task~
+  else query has text
+    SearchService->>Repository: search(query)
+    Repository->>SqliteRepo: search(query): SELECT rows WHERE lower(title/description) LIKE query AND status filter
+    SqliteRepo-->>Repository: matching rows
+    Repository-->>SearchService: List~Task~
   end
-  CLI->>Svc: listOverdue(today)
-  Svc->>Repo: findOverdue(today)
-  Repo->>DB: SELECT ... WHERE due_date IS NOT NULL AND due_date < ? AND state = 'open' (parameterised)
-  DB-->>Repo: rows
-  Repo-->>Svc: List<Task>
-  Svc-->>CLI: List<Task>
-  alt overdue set empty
-    CLI-->>User: nothing written to stderr
-  else one or more overdue tasks
-    CLI-->>User: stderr "Warning: N overdue task(s): title1; title2; ..." ordered by due_date, then created_at
-  end
-
-  Note over User,DB: Flow 4 - delete a task permanently
-  User->>CLI: todo delete 1
-  CLI->>Val: validateId(1)
-  Val-->>CLI: ok
-  CLI->>Svc: deleteTask(1)
-  Svc->>Repo: findById(1)
-  Repo->>DB: SELECT ... WHERE id = ? (parameterised)
-  DB-->>Repo: row
-  alt task not found
-    Repo-->>Svc: null
-    Svc-->>CLI: NotFound
-    CLI-->>User: stderr "task 1 not found", exit code 2
-  else task found
-    Svc->>Repo: deleteById(1)
-    Repo->>DB: DELETE FROM tasks WHERE id = ? (tag rows removed by ON DELETE CASCADE)
-    DB-->>Repo: 1 row removed
-    Repo-->>Svc: ok
-    Svc-->>CLI: ok
-    CLI-->>User: stdout "deleted", exit code 0
+  alt no matching tasks
+    SearchService-->>CLI: empty list
+    CLI-->>User: show "No tasks found"
+  else matches found
+    SearchService-->>CLI: matching tasks
+    CLI-->>User: display matching tasks
   end
 ```
 
@@ -373,44 +416,46 @@ sequenceDiagram
 
 ```mermaid
 flowchart LR
-  User(["User"])
-  subgraph App["<<component>>\nTodoCLI Application"]
-    CP["<<component>>\nCommandParser"]
-    VAL["<<component>>\nInputValidator"]
-    SVC["<<component>>\nTaskService"]
-    REPO["<<component>>\nTaskRepository"]
-    FMT["<<component>>\nOutputFormatter"]
-    SCH["<<component>>\nSchemaInitializer"]
-  end
-  ADP["<<component>>\nSQLiteAdapter"]
-  DB[("todo.db\nSQLite file, mode 0600")]
-  User -->|"argv, exit code"| CP
-  CP -.->|"<<use>>"| VAL
-  CP -.->|"<<use>>"| SVC
-  CP -.->|"<<use>>"| FMT
-  SVC -.->|"<<use>>"| REPO
-  REPO -.->|"<<use>>"| ADP
-  SCH -.->|"<<use>>"| ADP
-  ADP -->|"parameterised SQL statements (incl. due_date, overdue predicate)"| DB
-  FMT -->|"stdout task lines; stderr overdue warning line"| User
+  CLI["<<component>>\nTaskCli"]
+  TaskService["<<component>>\nTaskService"]
+  SearchService["<<component>>\nSearchService"]
+  Validator["<<component>>\nTitleValidator"]
+  Repo["<<interface>>\nTaskRepository\n+open()\n+search()\n+save()\n+delete()"]
+  SqliteRepo["<<component>>\nSqliteTaskRepository"]
+  Store[("SQLite data file\ntodo.db")]
+  CLI -.->|"<<use>>"| TaskService
+  CLI -.->|"<<use>>"| SearchService
+  TaskService -.->|"<<use>>"| Validator
+  TaskService -.->|"<<use>>"| Repo
+  SearchService -.->|"<<use>>"| Repo
+  SqliteRepo -.->|"implements"| Repo
+  SqliteRepo -.->|"local file I/O: SQL statements and rows"| Store
 ```
 
 ### 3.7 Deployment Diagram
 
 ```mermaid
 flowchart TB
-  subgraph Laptop["<<device>>\nUser Laptop (Linux / macOS / Windows)"]
-    subgraph Shell["<<executionEnvironment>>\nUser Shell (TTY)"]
-      ART1["<<artifact>>\ntodo-cli executable"]
-    end
-    subgraph FS["<<executionEnvironment>>\nLocal File System (POSIX mode 0600)"]
-      ART2["<<artifact>>\ntodo.db (SQLite database file, incl. due_date column)"]
+  subgraph PC["<<device>>\nUser Personal Computer"]
+    subgraph OSUser["<<executionEnvironment>>\nDesktop OS user account"]
+      subgraph AppProc["<<executionEnvironment>>\nToDoApp process"]
+        CLIArt["<<artifact>>\nTaskCli"]
+        SvcArt["<<artifact>>\nTaskService"]
+        SearchArt["<<artifact>>\nSearchService"]
+        ValidatorArt["<<artifact>>\nTitleValidator"]
+        RepoArt["<<artifact>>\nSqliteTaskRepository"]
+        RepoIface["<<interface>>\nTaskRepository\n(compile-time only, not deployed)"]
+      end
+      FileArt[("<<artifact>>\ntodo.db (single SQLite file)")]
     end
   end
-  NET["<<device>>\nNo Remote Node\n(no server, no cloud, no AI service, no scheduler)"]
-  Shell -->|"CLI invocation: argv, stdout, stderr (incl. overdue warning), exit code (no PII leaves the device)"| ART1
-  ART1 -->|"SQLite file I/O: parameterised SQL rows (title, tags, state, due_date, created_at, completed_at)"| ART2
-  ART1 -.->|"none: no protocol, no data crosses the device boundary"| NET
+  CLIArt -->|"in-process call: start() and task commands"| SvcArt
+  CLIArt -->|"in-process call: search query and filter"| SearchArt
+  SvcArt -->|"in-process call: validate title"| ValidatorArt
+  SvcArt -->|"in-process call: open() and repository calls via TaskRepository"| RepoArt
+  SearchArt -->|"in-process call: SQL SELECT with optional LIKE and status filter via TaskRepository"| RepoArt
+  RepoArt -.->|"realizes"| RepoIface
+  RepoArt -->|"local file I/O: SQLite pages (no network, no PII leaves the device)"| FileArt
 ```
 
 ---

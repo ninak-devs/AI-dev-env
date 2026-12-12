@@ -34,6 +34,10 @@ if ($untracked) {
 }
 
 if ($Before) {
+    # The showcases were run again on 2026-12-12 and committed only after their
+    # change requests, so there is no earlier state of them to rewind to. The
+    # presentation demo used the first runs (git history before 1f433d5).
+    throw "-Before is not available for the current showcases: they were committed after their change request. Start the drift check (P7) and run a new change request instead."
     # 2. The commit that added this showcase's maintenance history.
     $marker = "$path/p7_maintenance/maintenance.json"
     $added = git log --diff-filter=A --format=%h -1 -- $marker

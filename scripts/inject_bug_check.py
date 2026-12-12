@@ -57,52 +57,41 @@ MUTATIONS: List[Mutation] = [
     Mutation(
         showcase="01_small_task_tracker",
         bug_id="BUG-1",
-        requirement="REQ-1.4 Complete and reopen a task",
-        description="`Task.markDone()` leaves the task open instead of setting it to done.",
+        requirement="REQ-1.4 Toggle task completion",
+        description="`Task.toggleStatus()` leaves an open task open instead of completing it.",
         file="app/models.py",
         find=(
-            "    def markDone(self) -> None:\n"
-            "        self.status = TaskStatus.Completed\n"
+            "        if self.status is TaskStatus.Open:\n"
+            "            self.status = TaskStatus.Completed\n"
         ),
         replace=(
-            "    def markDone(self) -> None:\n"
-            "        self.status = TaskStatus.Open\n"
+            "        if self.status is TaskStatus.Open:\n"
+            "            self.status = TaskStatus.Open\n"
         ),
     ),
     Mutation(
         showcase="02_medium_booking",
         bug_id="BUG-1",
-        requirement="REQ-3.2 Prevent double booking of the same room and slot",
+        requirement="REQ-2.2 Atomic conflict prevention and next-free-hour response",
         description=(
-            "The `UNIQUE (room_id, slot_start)` constraint is dropped from the "
-            "bookings table, so the same room can be booked twice for one slot."
+            "The conflict check is skipped: the overlapping bookings are looked up "
+            "but ignored, so a room can be booked twice for the same hour."
         ),
-        file="app/repository.py",
-        find=(
-            "    slot_start TEXT NOT NULL,\n"
-            "    UNIQUE (room_id, slot_start)\n"
-        ),
-        replace="    slot_start TEXT NOT NULL\n",
+        file="app/service.py",
+        find="            if overlaps:\n",
+        replace="            if False:\n",
     ),
     Mutation(
         showcase="03_large_alerting",
         bug_id="BUG-1",
-        requirement="REQ-2.3 Rule evaluation semantics (trigger on a false-to-true transition)",
+        requirement="REQ-2.2 Rule evaluation and crossing semantics",
         description=(
-            "The `Armed` guard in `Evaluator.evaluateRules` is removed, so an "
-            "already triggered rule fires a new alert on every measurement."
+            "The evaluator ignores the rule's last result, so a rule fires on every "
+            "evaluation while its condition stays true instead of once per crossing."
         ),
         file="app/service.py",
-        find=(
-            "            if rule.state is not RuleState.Armed:\n"
-            "                continue\n"
-            "            self._attachBaseline(rule, measurement)\n"
-            "            if not self.ruleEngine.evaluate(rule, measurement):\n"
-        ),
-        replace=(
-            "            self._attachBaseline(rule, measurement)\n"
-            "            if not self.ruleEngine.evaluate(rule, measurement):\n"
-        ),
+        find="            if result and not rule.lastResult:\n",
+        replace="            if result:\n",
     ),
 ]
 

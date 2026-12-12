@@ -1,37 +1,34 @@
 stateDiagram-v2
-  %% entities: Rule, Metric, Measurement, Event, Alert
-  state "Rule" as RuleLifecycle {
-    state "Armed" as RuleArmed
-    state "Triggered" as RuleTriggered
-    [*] --> RuleArmed : rule created and validated
-    RuleArmed --> RuleTriggered : condition false to true AND metric Fresh
-    RuleTriggered --> RuleArmed : condition false again (rearm)
-    RuleTriggered --> RuleTriggered : condition still true (no duplicate alert)
-    RuleArmed --> RuleArmed : condition false (no trigger)
+  %% entities: Rule, Metric, Measurement, Alert, QueueEvent
+  %% Stale is a StaleStatus value of Metric, not a separate lifecycle entity
+  state Rule {
+    [*] --> Active : rule created and validated
+    Active --> Paused : user pauses rule (settings preserved)
+    Paused --> Active : user resumes rule (lastResult reset to false)
+    Active --> Deleted : user deletes rule
+    Paused --> Deleted : user deletes rule
+    Deleted --> [*]
   }
-  state "Metric" as MetricLifecycle {
-    state "Fresh" as MetricFresh
-    state "Stale" as MetricStale
-    [*] --> MetricFresh : first successful collection
-    MetricFresh --> MetricStale : provider failed after 3 retries
-    MetricStale --> MetricFresh : next successful collection clears stale flag
+  state Metric {
+    [*] --> Fresh : metric registered and first collection succeeds
+    [*] --> Stale : first collection fails after three retries
+    Fresh --> Stale : three provider retries failed or provider returned stale data
+    Stale --> Fresh : subsequent collection succeeds with fresh data
   }
-  state "Measurement" as MeasurementLifecycle {
-    state "Fresh" as MeasurementFresh
-    state "Stale" as MeasurementStale
-    [*] --> MeasurementFresh : collected successfully
-    [*] --> MeasurementStale : provider failed after 3 retries
+  state Measurement {
+    [*] --> Stored : measurement collected and persisted with staleFlag
+    Stored --> Purged : retention purge after 48 hours
+    Purged --> [*]
   }
-  state "Event" as EventLifecycle {
-    state "Pending" as EventPending
-    state "Processed" as EventProcessed
-    [*] --> EventPending : inserted by collector or evaluator
-    EventPending --> EventProcessed : consumer finished handling
-    EventPending --> EventPending : redelivered (idempotent, no duplicate alert)
+  state Alert {
+    [*] --> Pending : rule crosses false to true
+    Pending --> Delivered : web frontend delivers alert
+    Pending --> Purged : 30-day retention purge before delivery
+    Delivered --> Purged : 30-day retention purge
+    Purged --> [*]
   }
-  state "Alert" as AlertLifecycle {
-    state "Pending" as AlertPending
-    state "Delivered" as AlertDelivered
-    [*] --> AlertPending : rule triggered
-    AlertPending --> AlertDelivered : shown in user's alert history
+  state QueueEvent {
+    [*] --> Pending : event inserted into queue table
+    Pending --> Consumed : consumer marks event consumed (evaluator for measurement events, web server for alert events after delivery)
+    Consumed --> [*] : event processed
   }

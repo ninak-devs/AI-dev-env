@@ -1,51 +1,314 @@
 sequenceDiagram
-    actor Staff
-    participant API as JsonApiHandler
-    participant SVC as BookingService
-    participant VAL as SlotValidator
-    participant REPO as BookingRepository
-    participant DB as SqliteAdapter
-
-    Staff->>API: POST /bookings {staff_id, room_id, slot_start}
-    API->>SVC: createBooking(staff_id, room_id, slot_start)
-    SVC->>VAL: isFullHour(slot_start)
-    VAL-->>SVC: boolean
-    alt slot_start not on a full hour
-        SVC-->>API: ValidationError
-        API-->>Staff: 400 JSON {error}
-    else full hour
-        SVC->>VAL: isFuture(slot_start) and isWithin30Days(slot_start)
-        VAL-->>SVC: boolean
-        alt outside the allowed window
-            SVC-->>API: ValidationError
-            API-->>Staff: 400 JSON {error}
-        else valid window
-            SVC->>REPO: findStaff(staff_id)
-            REPO->>DB: SELECT id, email FROM staff
-            DB-->>REPO: row or none
-            REPO-->>SVC: Staff or none
-            SVC->>REPO: findRoom(room_id)
-            REPO->>DB: SELECT id, name FROM rooms
-            DB-->>REPO: row or none
-            REPO-->>SVC: Room or none
-            alt staff or room missing
-                SVC-->>API: NotFoundError
-                API-->>Staff: 404 JSON {error}
-            else both exist
-                SVC->>REPO: insertBooking(staff_id, room_id, slot_start)
-                REPO->>DB: INSERT INTO bookings
-                alt UNIQUE(room_id, slot_start) violated
-                    DB-->>REPO: IntegrityError
-                    REPO-->>SVC: ConflictError
-                    SVC-->>API: ConflictError
-                    API-->>Staff: 409 JSON {error}
-                else insert succeeded
-                    DB-->>REPO: booking row
-                    REPO-->>SVC: Booking
-                    SVC-->>API: Booking
-                    API-->>Staff: 201 JSON {id, staff_id, room_id, slot_start}
-                end
-            end
+  actor Staff
+  participant Proxy as Company Reverse Proxy
+  participant API as BookingHttpHandler
+  participant Auth as TokenAuthenticator
+  participant Sessions as SessionStore
+  participant Booking as BookingService
+  participant Rooms as RoomService
+  participant StaffSvc as StaffService
+  participant Repo as SqliteRepository
+  participant DB as SQLite Database
+  Note over Staff,DB: Flow 1 - create booking (JSON API)
+  Staff->>Proxy: HTTPS POST /bookings (token header, JSON body)
+  Proxy->>API: HTTP POST /bookings (token header, JSON body)
+  API->>Auth: authenticate(token)
+  Auth->>Repo: findStaffByTokenHash(hash(token))
+  Repo->>DB: SELECT staff WHERE token_hash = ?
+  DB-->>Repo: staff row or none
+  Repo-->>Auth: staff row or none
+  alt token missing, invalid or staff deleted
+    Auth-->>API: 401 UNAUTHORIZED
+    API-->>Proxy: 401 JSON {code, message}
+    Proxy-->>Staff: 401 JSON {code, message}
+  else token valid
+    Auth-->>API: staff identity + role
+    API->>Booking: createBooking(staff, roomId, date, startHour, endHour)
+    Booking->>Booking: validate rules (weekday, 07:00-20:00, 1-4h, future start, <=30 days, no recurrence)
+    alt validation fails
+      Booking-->>API: 400 VALIDATION_ERROR
+      API-->>Proxy: 400 JSON {code, message}
+      Proxy-->>Staff: 400 JSON {code, message}
+    else validation passes
+      Booking->>Repo: findRoom(roomId)
+      Repo->>DB: SELECT room
+      DB-->>Repo: room row or none
+      Repo-->>Booking: room or none
+      alt room not found
+        Booking-->>API: 404 ROOM_NOT_FOUND
+        API-->>Proxy: 404 JSON {code, message}
+        Proxy-->>Staff: 404 JSON {code, message}
+      else room is Closed
+        Booking-->>API: 409 ROOM_CLOSED
+        API-->>Proxy: 409 JSON {code, message}
+        Proxy-->>Staff: 409 JSON {code, message}
+      else room is Open
+        Booking->>Repo: beginImmediate()
+        Repo->>DB: BEGIN IMMEDIATE
+        Booking->>Repo: findOverlappingBookings(roomId, date, startHour, endHour)
+        Repo->>DB: SELECT bookings WHERE overlap
+        DB-->>Repo: overlapping rows
+        Repo-->>Booking: overlapping bookings
+        alt overlap found
+          Booking->>Repo: listBookingsForRoom(roomId, date)
+          Repo->>DB: SELECT bookings WHERE room and date
+          DB-->>Repo: rows
+          Repo-->>Booking: bookings
+          Booking->>Booking: compute next free hour
+          Booking->>Repo: rollback()
+          Repo->>DB: ROLLBACK
+          alt a free hour exists
+            Booking-->>API: 409 ROOM_ALREADY_BOOKED + next_free_hour
+            API-->>Proxy: 409 JSON {code, message, next_free_hour}
+            Proxy-->>Staff: 409 JSON {code, message, next_free_hour}
+          else no free hour remains
+            Booking-->>API: 409 ROOM_ALREADY_BOOKED, next_free_hour null
+            API-->>Proxy: 409 JSON {code, message: no free hour remains, next_free_hour: null}
+            Proxy-->>Staff: 409 JSON {code, message: no free hour remains, next_free_hour: null}
+          end
+        else no overlap
+          Booking->>Repo: insertBooking(booking)
+          Repo->>DB: INSERT booking; COMMIT
+          DB-->>Repo: bookingId
+          Repo-->>Booking: bookingId
+          Booking-->>API: 201 created booking
+          API-->>Proxy: 201 JSON {id, room, date, startHour, endHour}
+          Proxy-->>Staff: 201 JSON {id, room, date, startHour, endHour}
         end
+      end
     end
-    Note over API,Staff: POST /ui/bookings uses the same validation and conflict branches; success returns 303 Location / (see Activity Diagram).
+  end
+  Note over Staff,DB: Flow 2 - cancel own booking
+  Staff->>Proxy: HTTPS DELETE /bookings/{id} (token header)
+  Proxy->>API: HTTP DELETE /bookings/{id}
+  API->>Auth: authenticate(token)
+  Auth->>Repo: findStaffByTokenHash(hash(token))
+  Repo->>DB: SELECT staff WHERE token_hash = ?
+  DB-->>Repo: staff row or none
+  Repo-->>Auth: staff row or none
+  alt token missing, invalid or staff deleted
+    Auth-->>API: 401 UNAUTHORIZED
+    API-->>Proxy: 401 JSON {code, message}
+    Proxy-->>Staff: 401 JSON {code, message}
+  else token valid
+    API->>Booking: cancelBooking(staff, bookingId)
+    Booking->>Repo: findBooking(bookingId)
+    Repo->>DB: SELECT booking
+    DB-->>Repo: booking row or none
+    Repo-->>Booking: booking or none
+    alt booking not found
+      Booking-->>API: 404 BOOKING_NOT_FOUND
+      API-->>Proxy: 404 JSON {code, message}
+      Proxy-->>Staff: 404 JSON {code, message}
+    else booking belongs to another staff member
+      Booking-->>API: 403 FORBIDDEN
+      API-->>Proxy: 403 JSON {code, message}
+      Proxy-->>Staff: 403 JSON {code, message}
+    else booking belongs to caller
+      Booking->>Repo: deleteBooking(bookingId)
+      Repo->>DB: DELETE booking; COMMIT
+      DB-->>Repo: ok
+      Repo-->>Booking: ok
+      Booking-->>API: 204 No Content
+      API-->>Proxy: 204 No Content
+      Proxy-->>Staff: 204 No Content (hours freed for new bookings)
+    end
+  end
+  Note over Staff,DB: Flow 3 - list own bookings
+  Staff->>Proxy: HTTPS GET /bookings (token header)
+  Proxy->>API: HTTP GET /bookings
+  API->>Auth: authenticate(token)
+  Auth->>Repo: findStaffByTokenHash(hash(token))
+  Repo->>DB: SELECT staff WHERE token_hash = ?
+  DB-->>Repo: staff row or none
+  Repo-->>Auth: staff row or none
+  alt token missing, invalid or staff deleted
+    Auth-->>API: 401 UNAUTHORIZED
+    API-->>Proxy: 401 JSON {code, message}
+    Proxy-->>Staff: 401 JSON {code, message}
+  else token valid
+    API->>Booking: listOwnBookings(staff)
+    Booking->>Repo: listBookingsByStaff(staff.id)
+    Repo->>DB: SELECT bookings WHERE staff_id = ?
+    DB-->>Repo: rows
+    Repo-->>Booking: bookings
+    Booking-->>API: 200 own bookings
+    API-->>Proxy: 200 JSON [bookings]
+    Proxy-->>Staff: 200 JSON [bookings]
+  end
+  Note over Staff,DB: Flow 4 - HTML booking page with HttpOnly session cookie
+  Staff->>Proxy: HTTPS GET /
+  Proxy->>API: HTTP GET /
+  API->>API: renderHtmlPage() with token form, no token in HTML
+  API-->>Proxy: 200 text/html (token form, open rooms)
+  Proxy-->>Staff: 200 text/html
+  Staff->>Proxy: HTTPS POST /session (token in form body)
+  Proxy->>API: HTTP POST /session
+  API->>Auth: authenticate(token)
+  Auth->>Repo: findStaffByTokenHash(hash(token))
+  Repo->>DB: SELECT staff WHERE token_hash = ?
+  DB-->>Repo: staff row or none
+  Repo-->>Auth: staff row or none
+  alt token invalid
+    Auth-->>API: 401 UNAUTHORIZED
+    API-->>Proxy: 401 text/html with token form and error
+    Proxy-->>Staff: 401 text/html with token form and error
+  else token valid
+    Auth-->>API: staff identity + role
+    API->>Sessions: createSession(staff.id)
+    Sessions-->>API: sessionId
+    API-->>Proxy: 303 redirect to / with Set-Cookie session; HttpOnly; SameSite=Strict
+    Proxy-->>Staff: 303 redirect, HttpOnly session cookie stored
+    Staff->>Proxy: HTTPS GET / (session cookie)
+    Proxy->>API: HTTP GET / (session cookie)
+    API->>Sessions: resolveSession(sessionId)
+    Sessions-->>API: staff identity
+    API->>Rooms: listOpenRooms()
+    Rooms->>Repo: SELECT rooms WHERE status = Open
+    Repo->>DB: SELECT rooms
+    DB-->>Repo: rows
+    Repo-->>Rooms: rooms
+    Rooms-->>API: open rooms
+    API->>Booking: listOwnBookings(staff)
+    Booking->>Repo: listBookingsByStaff(staff.id)
+    Repo->>DB: SELECT bookings WHERE staff_id = ?
+    DB-->>Repo: rows
+    Repo-->>Booking: bookings
+    Booking-->>API: own bookings
+    API-->>Proxy: 200 text/html (rooms, free hours, own bookings, cancel forms; no token)
+    Proxy-->>Staff: 200 text/html
+    Staff->>Proxy: HTTPS POST /bookings (form body, session cookie)
+    Proxy->>API: HTTP POST /bookings (form body, session cookie)
+    API->>Sessions: resolveSession(sessionId)
+    Sessions-->>API: staff identity
+    API->>Booking: createBooking(staff, roomId, date, startHour, endHour)
+    Booking->>Booking: validate rules (same rules as JSON API)
+    alt validation fails
+      Booking-->>API: 400 VALIDATION_ERROR
+      API-->>Proxy: 400 text/html with error message, nothing stored
+      Proxy-->>Staff: 400 text/html with error message
+    else room already booked
+      Booking-->>API: 409 ROOM_ALREADY_BOOKED + next_free_hour
+      API-->>Proxy: 409 text/html with 'room already booked' and next free hour
+      Proxy-->>Staff: 409 text/html with 'room already booked' and next free hour
+    else booking created
+      Booking-->>API: 201 created booking
+      API-->>Proxy: 201 text/html showing confirmed booking
+      Proxy-->>Staff: 201 text/html showing confirmed booking
+    end
+  end
+  Note over Proxy,DB: Flow 5 - health check (no token required)
+  Proxy->>API: HTTP GET /health
+  API->>Repo: healthCheck()
+  Repo->>DB: SELECT 1
+  alt database reachable
+    DB-->>Repo: ok
+    Repo-->>API: true
+    API-->>Proxy: 200 JSON {status: ok}
+  else database unavailable
+    DB-->>Repo: error
+    Repo-->>API: false
+    API-->>Proxy: 503 JSON {code: DB_UNAVAILABLE, message}
+  end
+  Note over Staff,DB: Flow 6 - administrator room administration
+  Staff->>Proxy: HTTPS POST /rooms (admin token header, JSON body)
+  Proxy->>API: HTTP POST /rooms
+  API->>Auth: authenticate(token)
+  Auth->>Repo: findStaffByTokenHash(hash(token))
+  Repo->>DB: SELECT staff WHERE token_hash = ?
+  DB-->>Repo: staff row or none
+  Repo-->>Auth: staff row or none
+  alt token missing, invalid or staff deleted
+    Auth-->>API: 401 UNAUTHORIZED
+    API-->>Proxy: 401 JSON {code, message}
+    Proxy-->>Staff: 401 JSON {code, message}
+  else token valid but role is normal staff
+    Auth-->>API: 403 FORBIDDEN
+    API-->>Proxy: 403 JSON {code, message}
+    Proxy-->>Staff: 403 JSON {code, message}
+  else token valid and role is administrator
+    Auth-->>API: administrator identity
+    API->>Rooms: createRoom(name)
+    Rooms->>Repo: findRoomByName(name)
+    Repo->>DB: SELECT room WHERE name = ?
+    DB-->>Repo: room row or none
+    Repo-->>Rooms: room or none
+    alt duplicate name
+      Rooms-->>API: 409 DUPLICATE_NAME
+      API-->>Proxy: 409 JSON {code, message}
+      Proxy-->>Staff: 409 JSON {code, message}
+    else name free
+      Rooms->>Repo: insertRoom(room)
+      Repo->>DB: INSERT room; COMMIT
+      DB-->>Repo: roomId
+      Repo-->>Rooms: roomId
+      Rooms-->>API: 201 created room
+      API-->>Proxy: 201 JSON {room}
+      Proxy-->>Staff: 201 JSON {room}
+    end
+  end
+  Note over Staff,DB: Flow 6b - administrator deletes a staff member
+  Staff->>Proxy: HTTPS DELETE /staff/{id} (admin token header)
+  Proxy->>API: HTTP DELETE /staff/{id}
+  API->>Auth: authenticate(token)
+  Auth->>Repo: findStaffByTokenHash(hash(token))
+  Repo->>DB: SELECT staff WHERE token_hash = ?
+  DB-->>Repo: staff row or none
+  Repo-->>Auth: staff row or none
+  alt token missing, invalid or staff deleted
+    Auth-->>API: 401 UNAUTHORIZED
+    API-->>Proxy: 401 JSON {code, message}
+    Proxy-->>Staff: 401 JSON {code, message}
+  else token valid but role is normal staff
+    Auth-->>API: 403 FORBIDDEN
+    API-->>Proxy: 403 JSON {code, message}
+    Proxy-->>Staff: 403 JSON {code, message}
+  else token valid and role is administrator
+    Auth-->>API: administrator identity
+    API->>StaffSvc: deleteStaff(staffId)
+    StaffSvc->>Repo: findStaff(staffId)
+    Repo->>DB: SELECT staff WHERE id = ?
+    DB-->>Repo: staff row or none
+    Repo-->>StaffSvc: staff or none
+    alt staff not found
+      StaffSvc-->>API: 404 STAFF_NOT_FOUND
+      API-->>Proxy: 404 JSON {code, message}
+      Proxy-->>Staff: 404 JSON {code, message}
+    else staff exists
+      StaffSvc->>Repo: deleteStaffAndFutureBookings(staffId)
+      Repo->>DB: BEGIN IMMEDIATE; DELETE future bookings; DELETE staff; anonymize past bookings; COMMIT
+      DB-->>Repo: ok
+      Repo-->>StaffSvc: ok
+      StaffSvc-->>API: 204 No Content
+      API-->>Proxy: 204 No Content
+      Proxy-->>Staff: 204 No Content (deleted staff token now returns 401)
+    end
+  end
+  Note over Staff,DB: Flow 6c - administrator creates a staff member
+  Staff->>Proxy: HTTPS POST /staff (admin token header, JSON body: name, email, role)
+  Proxy->>API: HTTP POST /staff
+  API->>Auth: authenticate(token)
+  Auth->>Repo: findStaffByTokenHash(hash(token))
+  Repo->>DB: SELECT staff WHERE token_hash = ?
+  DB-->>Repo: staff row or none
+  Repo-->>Auth: staff row or none
+  alt token missing, invalid or staff deleted
+    Auth-->>API: 401 UNAUTHORIZED
+    API-->>Proxy: 401 JSON {code, message}
+    Proxy-->>Staff: 401 JSON {code, message}
+  else token valid but role is normal staff
+    Auth-->>API: 403 FORBIDDEN
+    API-->>Proxy: 403 JSON {code, message}
+    Proxy-->>Staff: 403 JSON {code, message}
+  else token valid and role is administrator
+    Auth-->>API: administrator identity
+    API->>StaffSvc: createStaff(name, email, role)
+    StaffSvc->>StaffSvc: issueToken() and hashToken(token)
+    StaffSvc->>Repo: insertStaff(staff with tokenHash)
+    Repo->>DB: INSERT staff; COMMIT
+    DB-->>Repo: staffId
+    Repo-->>StaffSvc: staffId
+    StaffSvc-->>API: 201 created staff + one-time plaintext token
+    API-->>Proxy: 201 JSON {id, name, email, role, token}
+    Proxy-->>Staff: 201 JSON (token shown once, stored only as hash)
+  end

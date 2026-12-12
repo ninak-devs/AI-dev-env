@@ -463,7 +463,7 @@ def test_showcase_can_start_directly_at_p4():
         (base / "p1_requirements" / "requirements.json").read_text(encoding="utf-8")
     )
     design = UMLDiagrams.model_validate_json(
-        (base / "p3_refined" / "design.json").read_text(encoding="utf-8")
+        (base / "p2_design" / "design.json").read_text(encoding="utf-8")
     )
     req.is_approved = True
     design.is_approved = True

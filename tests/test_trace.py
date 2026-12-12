@@ -113,8 +113,10 @@ def test_code_symbols_skip_unparsable_files():
 
 
 @pytest.mark.parametrize("showcase, requirement, element, test_name", [
-    ("01_small_task_tracker", "REQ-1.4", "Task.reopen", "test_reopen_clears_completed_at"),
-    ("02_medium_booking", "REQ-3.2", "Booking", "test_double_booking_sequential_conflict"),
+    ("01_small_task_tracker", "REQ-2.4", "SearchService.search", "test_blank_search_returns_all"),
+    ("02_medium_booking", "REQ-2.2", "Booking.create", "test_conflict_next_free_hour_is_free"),
+    # added by the change request CR-1
+    ("02_medium_booking", "REQ-2.4", "BookingService.createBooking", "test_booking_title_returned_in_api"),
 ])
 def test_showcase_traces(showcase, requirement, element, test_name):
     path = Path(__file__).resolve().parents[1] / "showcases" / showcase / "project_state.json"
@@ -144,13 +146,13 @@ def test_trace_tab_for_a_loaded_showcase():
     root = Path(__file__).resolve().parents[1]
     page = AppTest.from_string(_UI_SCRIPT.format(root=root), default_timeout=30).run()
     assert not page.exception
-    page.selectbox(key="trace_req").set_value("REQ-1.4").run()
+    page.selectbox(key="trace_req").set_value("REQ-2.4").run()
     assert not page.exception
     text = " ".join(e.value for e in page.markdown) + " ".join(str(c.value) for c in page.code)
-    assert "Task.reopen" in text  # named element and its code
-    assert "test_reopen_clears_completed_at" in text
-    assert any("Task.reopen" in e.label and "app/models.py" in e.label for e in page.expander)
+    assert "SearchService.search" in text  # named element and its code
+    assert "test_blank_search_returns_all" in text
+    assert any("SearchService.search" in e.label and "app/service.py" in e.label for e in page.expander)
 
-    page.selectbox(key="trace_symbol").set_value("Task.reopen").run()
+    page.selectbox(key="trace_symbol").set_value("SearchQuery.matches").run()
     assert not page.exception
-    assert any("REQ-5.2" in e.value for e in page.markdown)
+    assert any("REQ-2.1" in e.value for e in page.markdown)

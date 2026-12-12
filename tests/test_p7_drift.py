@@ -106,14 +106,24 @@ def test_extra_class_enum_value_and_missing_class():
     assert ("class", "missing_in_code", "TaskList", "") in drift
 
 
-def test_showcase_one_only_task_service_is_drift():
+def test_showcase_one_drift_before_and_after_maintenance():
+    """The approved P3 design lacks two classes of the final code: one the
+    drift check found in P7 (ValidationResult) and one added by CR-1
+    (TaskPriority). The maintained design has no drift."""
     base = Path("showcases/01_small_task_tracker")
-    design = UMLDiagrams.model_validate_json((base / "p3_refined/design.json").read_text(encoding="utf-8"))
     code = GeneratedCode.model_validate_json((base / "p4_code/code.json").read_text(encoding="utf-8"))
+    design = UMLDiagrams.model_validate_json((base / "p2_design/design.json").read_text(encoding="utf-8"))
     report = detect_drift(design.class_diagram, code.files)
-    assert [(i.kind, i.class_name) for i in report.drift_items()] == [("class", "TaskService")]
+    assert {(i.kind, i.direction, i.class_name) for i in report.drift_items()} == {
+        ("class", "missing_in_uml", "ValidationResult"),
+        ("class", "missing_in_uml", "TaskPriority"),
+    }
     info_classes = {i.class_name for i in report.info_items() if i.kind == "class"}
-    assert info_classes == {"NotFoundError", "StorageError", "ValidationError"}
+    assert info_classes == {"StorageError", "TaskNotFoundError", "ValidationError"}
+
+    maintained = UMLDiagrams.model_validate_json(
+        (base / "p7_maintenance/design.json").read_text(encoding="utf-8"))
+    assert not detect_drift(maintained.class_diagram, code.files).has_drift
 
 
 # ---------------------------------------------------------------------------

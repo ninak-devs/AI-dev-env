@@ -1,17 +1,9 @@
-%% entities: Task
 stateDiagram-v2
-  [*] --> open : add [title 1-200 chars AND tags valid AND due_date absent or YYYY-MM-DD]
-  open --> done : done [task id exists]
-  done --> done : done [already done, no duplicate row]
-  done --> open : reopen [task id exists]
-  open --> open : update [task id exists AND fields valid]
-  done --> done : update [task id exists AND fields valid]
-  open --> [*] : delete [task id exists, row removed]
-  done --> [*] : delete [task id exists, row removed]
-  note right of open
-    Overdue is a derived condition, not a state:
-    due_date IS NOT NULL AND due_date < today AND state = 'open'.
-    TaskStatus therefore stays exactly {open, done};
-    no overdue state and no stored overdue flag exist.
-    The warning is emitted by list and search, never by a state change.
-  end note
+  %% entities: Task
+  [*] --> Open : create task with valid title and priority
+  Open --> Completed : mark completed
+  Completed --> Open : mark open
+  Open --> [*] : delete task
+  Completed --> [*] : delete task
+  note right of Open : Priority (Low, Normal, High) is orthogonal to status
+  note right of Completed : Priority (Low, Normal, High) is orthogonal to status

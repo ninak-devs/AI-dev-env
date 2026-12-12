@@ -1,442 +1,191 @@
-"""Domain model, enumerations, provider adapters and the rule engine.
-
-Only the Python standard library is used.
-"""
-
 from __future__ import annotations
 
-import enum
-import logging
-import os
-import random
-import threading
+import uuid
 from dataclasses import dataclass, field
-from datetime import datetime, timedelta, timezone
-from typing import Any, Dict, List, Optional
-
-logger = logging.getLogger(__name__)
-
-
-# ---------------------------------------------------------------------------
-# helpers
-# ---------------------------------------------------------------------------
-def utcnow() -> str:
-    """Return the current UTC time as a sortable ISO-8601 string."""
-    return datetime.now(timezone.utc).isoformat()
+from datetime import datetime, timedelta
+from enum import Enum
+from typing import List, Optional
 
 
-def iso_before(
-    seconds: float = 0.0,
-    minutes: float = 0.0,
-    hours: float = 0.0,
-    days: float = 0.0,
-) -> str:
-    """Return an ISO-8601 timestamp ``delta`` before now."""
-    delta = timedelta(seconds=seconds, minutes=minutes, hours=hours, days=days)
-    return (datetime.now(timezone.utc) - delta).isoformat()
+class ProviderError(Exception):
+    pass
 
 
-def _is_number(value: Any) -> bool:
-    if isinstance(value, bool):
-        return False
-    if not isinstance(value, (int, float)):
-        return False
-    return value == value and value not in (float("inf"), float("-inf"))
+class RuleStatus(Enum):
+    Active = "Active"
+    Paused = "Paused"
+    Deleted = "Deleted"
 
 
-# ---------------------------------------------------------------------------
-# exceptions
-# ---------------------------------------------------------------------------
-class AppError(Exception):
-    """Base class for every application level error."""
+class AlertStatus(Enum):
+    Pending = "Pending"
+    Delivered = "Delivered"
+    Purged = "Purged"
 
 
-class ValidationError(AppError):
-    """Raised when external input does not satisfy the domain rules."""
+class QueueEventStatus(Enum):
+    Pending = "Pending"
+    Consumed = "Consumed"
 
 
-class ProviderError(AppError):
-    """Raised by a provider adapter when a value cannot be fetched."""
-
-
-class NotFoundError(AppError):
-    """Raised when a requested entity does not exist."""
-
-
-# ---------------------------------------------------------------------------
-# enumerations
-# ---------------------------------------------------------------------------
-class RuleState(enum.Enum):
-    Armed = "Armed"
-    Triggered = "Triggered"
-
-
-class MeasurementState(enum.Enum):
+class StaleStatus(Enum):
     Fresh = "Fresh"
     Stale = "Stale"
 
 
-class EventStatus(enum.Enum):
-    Pending = "Pending"
-    Processed = "Processed"
+class MeasurementStatus(Enum):
+    Stored = "Stored"
+    Purged = "Purged"
 
 
-class AlertStatus(enum.Enum):
-    Pending = "Pending"
-    Delivered = "Delivered"
+class Operator(Enum):
+    Above = "Above"
+    Below = "Below"
 
 
-class RuleType(enum.Enum):
-    Threshold = "Threshold"
-    PercentChange = "PercentChange"
+class Aggregation(Enum):
+    Latest = "Latest"
+    Average = "Average"
 
 
-# ---------------------------------------------------------------------------
-# domain classes
-# ---------------------------------------------------------------------------
+class MetricKind(Enum):
+    Weather = "Weather"
+    Market = "Market"
+
+
+class EventType(Enum):
+    Measurement = "Measurement"
+    Alert = "Alert"
+
+
+def _uid() -> str:
+    return uuid.uuid4().hex
+
+
+def metric_id(kind: MetricKind, location_or_symbol: str, name: str) -> str:
+    return f"{kind.value}:{location_or_symbol}:{name}"
+
+
 @dataclass
-class User:
-    """A user identified by username only (no email, no password)."""
+class Condition:
+    conditionId: str = field(default_factory=_uid)
+    metric: str = ""
+    operator: Operator = Operator.Above
+    threshold: float = 0.0
+    aggregation: Aggregation = Aggregation.Latest
+    windowMinutes: int = 5
 
-    username: str
-    createdAt: str = field(default_factory=utcnow)
-    _repository: Any = field(default=None, repr=False, compare=False)
-
-    def createRule(self) -> "Rule":
-        """Return a new, unvalidated rule owned by this user."""
-        return Rule(username=self.username)
-
-    def deleteAccount(self) -> None:
-        """Delete this user together with all of their rules and alerts."""
-        if self._repository is None:
-            raise AppError("user is not attached to a repository")
-        self._repository.deleteUser(self.username)
+    def evaluate(self, measurements: List["Measurement"]) -> bool:
+        series = sorted(
+            (m for m in measurements if m.metric == self.metric),
+            key=lambda m: m.collectedAt,
+        )
+        if not series:
+            return False
+        if self.aggregation is Aggregation.Latest:
+            value = series[-1].value
+        else:
+            value = sum(m.value for m in series) / len(series)
+        if self.operator is Operator.Above:
+            return value > self.threshold
+        return value < self.threshold
 
 
 @dataclass
 class Rule:
-    """A threshold or percent-change rule on a single metric."""
+    ruleId: str = field(default_factory=_uid)
+    name: str = ""
+    status: RuleStatus = RuleStatus.Active
+    lastResult: bool = False
+    createdAt: datetime = field(default_factory=datetime.utcnow)
+    conditions: List[Condition] = field(default_factory=list)
 
-    ruleId: int = 0
-    metricId: str = ""
-    type: RuleType = RuleType.Threshold
-    threshold: float = 0.0
-    percentChange: float = 0.0
-    windowMinutes: int = 0
-    state: RuleState = RuleState.Armed
-    username: str = ""
-    direction: str = "above"
-    baselineValue: Optional[float] = field(default=None, repr=False, compare=False)
+    def evaluate(self, measurement: "Measurement") -> bool:
+        return self.isSatisfied([measurement])
 
-    def validate(self) -> None:
-        """Validate the rule definition, raising :class:`ValidationError`."""
-        if not isinstance(self.metricId, str) or not self.metricId.strip():
-            raise ValidationError("metricId is required")
-        if "," in self.metricId:
-            raise ValidationError(
-                "a rule must reference exactly one metric; combined weather and "
-                "stock conditions are not supported"
-            )
-        if not isinstance(self.type, RuleType):
-            raise ValidationError("type must be a RuleType")
-        if self.type is RuleType.Threshold:
-            if not _is_number(self.threshold):
-                raise ValidationError("threshold must be numeric")
-            if self.direction not in ("above", "below"):
-                raise ValidationError("direction must be 'above' or 'below'")
-        else:
-            if not _is_number(self.percentChange) or float(self.percentChange) <= 0:
-                raise ValidationError("percentChange must be greater than 0")
-            if (
-                isinstance(self.windowMinutes, bool)
-                or not isinstance(self.windowMinutes, int)
-                or self.windowMinutes <= 0
-            ):
-                raise ValidationError("windowMinutes must be a positive integer")
+    def isSatisfied(self, measurements: List["Measurement"]) -> bool:
+        if not self.conditions:
+            return False
+        return all(c.evaluate(measurements) for c in self.conditions)
 
-    def evaluate(self, measurement: "Measurement") -> None:
-        """Update this rule's state for the given measurement."""
-        if measurement.state is MeasurementState.Stale:
-            return
-        engine = RuleEngine()
-        condition = engine.evaluate(self, measurement)
-        if condition and self.state is RuleState.Armed:
-            self.state = RuleState.Triggered
-        elif not condition and self.state is RuleState.Triggered:
-            engine.rearm(self)
+    def recordEvaluation(self, result: bool) -> None:
+        self.lastResult = result
 
 
 @dataclass
 class Metric:
-    """A single measurable series (e.g. temperature in Zurich)."""
+    metricId: str = ""
+    name: str = ""
+    kind: MetricKind = MetricKind.Weather
+    locationOrSymbol: str = ""
+    staleStatus: StaleStatus = StaleStatus.Fresh
 
-    metricId: str
-    kind: str
-    location: str
-    unit: str
-    _latest: Optional["Measurement"] = field(default=None, repr=False, compare=False)
+    def markStale(self) -> None:
+        self.staleStatus = StaleStatus.Stale
 
-    def latestMeasurement(self) -> Optional["Measurement"]:
-        return self._latest
+    def clearStale(self) -> None:
+        self.staleStatus = StaleStatus.Fresh
 
 
 @dataclass
 class Measurement:
-    """A value collected for a metric at a point in time."""
-
-    measurementId: int = 0
+    measurementId: str = field(default_factory=_uid)
+    metric: str = ""
     value: float = 0.0
-    collectedAt: str = field(default_factory=utcnow)
-    state: MeasurementState = MeasurementState.Fresh
-    metricId: str = ""
+    sourceTimestamp: datetime = field(default_factory=datetime.utcnow)
+    collectedAt: datetime = field(default_factory=datetime.utcnow)
+    staleFlag: StaleStatus = StaleStatus.Fresh
+    status: MeasurementStatus = MeasurementStatus.Stored
 
-    def isStale(self) -> bool:
-        return self.state is MeasurementState.Stale
-
-
-@dataclass
-class Event:
-    """A measurement event travelling through the SQLite event queue."""
-
-    eventId: int = 0
-    eventType: str = "measurement"
-    status: EventStatus = EventStatus.Pending
-    processedAt: Optional[str] = None
-    createdAt: str = field(default_factory=utcnow)
-    payload: Dict[str, Any] = field(default_factory=dict)
-
-    def markProcessed(self) -> None:
-        self.status = EventStatus.Processed
-        self.processedAt = utcnow()
+    def isWithinWindow(self, windowMinutes: int) -> bool:
+        return self.collectedAt >= datetime.utcnow() - timedelta(minutes=windowMinutes)
 
 
 @dataclass
 class Alert:
-    """An alert produced when a rule crosses from false to true."""
-
-    alertId: int = 0
-    triggerValue: float = 0.0
-    triggeredAt: str = field(default_factory=utcnow)
+    alertId: str = field(default_factory=_uid)
+    ruleId: str = ""
+    metric: str = ""
+    observedValue: float = 0.0
+    threshold: float = 0.0
+    triggeredAt: datetime = field(default_factory=datetime.utcnow)
     status: AlertStatus = AlertStatus.Pending
-    ruleId: int = 0
-    username: str = ""
-    metricId: str = ""
-    measurementAt: str = ""
 
-    def markDelivered(self) -> None:
+    def deliver(self) -> None:
         self.status = AlertStatus.Delivered
 
 
-# ---------------------------------------------------------------------------
-# provider adapters
-# ---------------------------------------------------------------------------
-class ProviderAdapter:
-    """Interface every metric provider must implement."""
-
-    def fetch(self, metricId: str) -> Measurement:  # pragma: no cover - interface
-        raise NotImplementedError
-
-    def metricIds(self) -> List[str]:  # pragma: no cover - interface
-        raise NotImplementedError
-
-
-class SimulatedWeatherProvider(ProviderAdapter):
-    """Random-walk weather provider for five cities (no network calls)."""
-
-    CITIES = ("Zurich", "London", "New York", "Tokyo", "Sydney")
-    KINDS = ("temperature", "wind")
-    UNITS = {"temperature": "C", "wind": "km/h"}
-    BASE = {"temperature": 15.0, "wind": 12.0}
-    STEP = {"temperature": 1.5, "wind": 2.0}
-
-    def __init__(self, failureRate: float = 0.0, rng: Optional[random.Random] = None) -> None:
-        self.failureRate = max(0.0, min(1.0, float(failureRate)))
-        self._rng = rng if rng is not None else random.Random()
-        self._values: Dict[str, float] = {}
-        self._lock = threading.Lock()
-        self._metricIds = [
-            f"weather:{city}:{kind}" for city in self.CITIES for kind in self.KINDS
-        ]
-        self._metricIdSet = set(self._metricIds)
-
-    def metricIds(self) -> List[str]:
-        return list(self._metricIds)
-
-    def fetch(self, metricId: str) -> Measurement:
-        if metricId not in self._metricIdSet:
-            raise ValidationError(f"unknown weather metric: {metricId}")
-        if self._rng.random() < self.failureRate:
-            raise ProviderError(f"simulated weather provider failure for {metricId}")
-        kind = metricId.split(":")[2]
-        with self._lock:
-            current = self._values.get(metricId, self.BASE[kind])
-            step = self.STEP[kind]
-            value = current + self._rng.uniform(-step, step)
-            if kind == "wind":
-                value = max(0.0, value)
-            self._values[metricId] = value
-        return Measurement(
-            value=round(value, 2),
-            collectedAt=utcnow(),
-            state=MeasurementState.Fresh,
-            metricId=metricId,
-        )
-
-
-class SimulatedStockProvider(ProviderAdapter):
-    """Random-walk stock price provider for five symbols (no network calls)."""
-
-    SYMBOLS = ("ABC", "DEF", "GHI", "JKL", "MNO")
-    KINDS = ("price",)
-    UNITS = {"price": "USD"}
-    BASE = {"price": 100.0}
-    STEP = {"price": 3.0}
-
-    def __init__(self, failureRate: float = 0.0, rng: Optional[random.Random] = None) -> None:
-        self.failureRate = max(0.0, min(1.0, float(failureRate)))
-        self._rng = rng if rng is not None else random.Random()
-        self._values: Dict[str, float] = {}
-        self._lock = threading.Lock()
-        self._metricIds = [
-            f"stock:{symbol}:{kind}" for symbol in self.SYMBOLS for kind in self.KINDS
-        ]
-        self._metricIdSet = set(self._metricIds)
-
-    def metricIds(self) -> List[str]:
-        return list(self._metricIds)
-
-    def fetch(self, metricId: str) -> Measurement:
-        if metricId not in self._metricIdSet:
-            raise ValidationError(f"unknown stock metric: {metricId}")
-        if self._rng.random() < self.failureRate:
-            raise ProviderError(f"simulated stock provider failure for {metricId}")
-        kind = metricId.split(":")[2]
-        with self._lock:
-            current = self._values.get(metricId, self.BASE[kind])
-            step = self.STEP[kind]
-            value = max(0.01, current + self._rng.uniform(-step, step))
-            self._values[metricId] = value
-        return Measurement(
-            value=round(value, 2),
-            collectedAt=utcnow(),
-            state=MeasurementState.Fresh,
-            metricId=metricId,
-        )
-
-
-# ---------------------------------------------------------------------------
-# rule engine
-# ---------------------------------------------------------------------------
-class RuleEngine:
-    """Stateless evaluation of rule conditions against a measurement."""
-
-    def evaluate(self, rule: Rule, measurement: Measurement) -> bool:
-        """Return ``True`` when the rule condition currently holds."""
-        if measurement.state is MeasurementState.Stale:
-            return False
-        if rule.type is RuleType.Threshold:
-            if rule.direction == "below":
-                return float(measurement.value) < float(rule.threshold)
-            return float(measurement.value) > float(rule.threshold)
-        baseline = rule.baselineValue
-        if baseline is None or float(baseline) == 0.0:
-            return False
-        change = abs(float(measurement.value) - float(baseline)) / abs(float(baseline)) * 100.0
-        return change > float(rule.percentChange)
-
-    def hasBaseline(self, rule: Rule) -> bool:
-        return rule.baselineValue is not None
-
-    def rearm(self, rule: Rule) -> None:
-        rule.state = RuleState.Armed
-
-
-# ---------------------------------------------------------------------------
-# configuration
-# ---------------------------------------------------------------------------
-def _env_positive_float(name: str, default: float) -> float:
-    raw = os.environ.get(name)
-    if raw is None or not str(raw).strip():
-        return default
-    try:
-        value = float(str(raw).strip())
-    except (TypeError, ValueError):
-        logger.warning("invalid %s=%r, using default %s", name, raw, default)
-        return default
-    if value != value or value in (float("inf"), float("-inf")) or value <= 0:
-        logger.warning("invalid %s=%r, using default %s", name, raw, default)
-        return default
-    return value
-
-
-def _env_backoff(name: str, default: List[float]) -> List[float]:
-    raw = os.environ.get(name)
-    if raw is None or not str(raw).strip():
-        return list(default)
-    parts = [p.strip() for p in str(raw).split(",") if p.strip()]
-    if len(parts) != 3:
-        logger.warning("invalid %s=%r, using default %s", name, raw, default)
-        return list(default)
-    values: List[float] = []
-    for part in parts:
-        try:
-            value = float(part)
-        except (TypeError, ValueError):
-            logger.warning("invalid %s=%r, using default %s", name, raw, default)
-            return list(default)
-        if value != value or value in (float("inf"), float("-inf")) or value < 0:
-            logger.warning("invalid %s=%r, using default %s", name, raw, default)
-            return list(default)
-        values.append(value)
-    return values
-
-
-def _env_int(name: str, default: int) -> int:
-    raw = os.environ.get(name)
-    if raw is None or not str(raw).strip():
-        return default
-    try:
-        value = int(str(raw).strip())
-    except (TypeError, ValueError):
-        logger.warning("invalid %s=%r, using default %s", name, raw, default)
-        return default
-    if value <= 0:
-        return default
-    return value
-
-
-def _env_rate(name: str, default: float) -> float:
-    raw = os.environ.get(name)
-    if raw is None or not str(raw).strip():
-        return default
-    try:
-        value = float(str(raw).strip())
-    except (TypeError, ValueError):
-        logger.warning("invalid %s=%r, using default %s", name, raw, default)
-        return default
-    if value != value or value in (float("inf"), float("-inf")):
-        return default
-    return max(0.0, min(1.0, value))
-
-
 @dataclass
-class Config:
-    """Runtime configuration read from environment variables."""
+class QueueEvent:
+    eventId: str = field(default_factory=_uid)
+    eventType: EventType = EventType.Measurement
+    payload: str = ""
+    status: QueueEventStatus = QueueEventStatus.Pending
+    createdAt: datetime = field(default_factory=datetime.utcnow)
+    consumedAt: Optional[datetime] = None
 
-    collectionInterval: float = 10.0
-    retryBackoff: List[float] = field(default_factory=lambda: [1.0, 2.0, 4.0])
-    frontendRefresh: float = 10.0
-    dbPath: str = "alerts.db"
-    port: int = 8000
-    failureRate: float = 0.0
+    def markConsumed(self) -> None:
+        self.status = QueueEventStatus.Consumed
+        self.consumedAt = datetime.utcnow()
 
-    @classmethod
-    def load(cls) -> "Config":
-        return cls(
-            collectionInterval=_env_positive_float("COLLECTION_INTERVAL_SECONDS", 10.0),
-            retryBackoff=_env_backoff("RETRY_BACKOFF_SECONDS", [1.0, 2.0, 4.0]),
-            frontendRefresh=_env_positive_float("FRONTEND_REFRESH_SECONDS", 10.0),
-            dbPath=(os.environ.get("DB_PATH") or "alerts.db").strip() or "alerts.db",
-            port=_env_int("PORT", 8000),
-            failureRate=_env_rate("FAILURE_RATE", 0.0),
-        )
+
+def condition_to_dict(condition: Condition) -> dict:
+    return {
+        "conditionId": condition.conditionId,
+        "metric": condition.metric,
+        "operator": condition.operator.value,
+        "threshold": condition.threshold,
+        "aggregation": condition.aggregation.value,
+        "windowMinutes": condition.windowMinutes,
+    }
+
+
+def condition_from_dict(data: dict) -> Condition:
+    return Condition(
+        conditionId=data["conditionId"],
+        metric=data["metric"],
+        operator=Operator(data["operator"]),
+        threshold=float(data["threshold"]),
+        aggregation=Aggregation(data["aggregation"]),
+        windowMinutes=int(data["windowMinutes"]),
+    )

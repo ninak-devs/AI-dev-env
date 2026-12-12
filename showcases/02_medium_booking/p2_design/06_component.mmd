@@ -1,33 +1,25 @@
 flowchart LR
-    Client(["Internal Network Client"])
-
-    subgraph App["Room Booking Application (single process)"]
-        Router["<<component>><br/>HttpRouter"]
-        JsonApi["<<component>><br/>JsonApiHandler"]
-        HtmlUi["<<component>><br/>HtmlUiHandler"]
-        Health["<<component>><br/>HealthHandler"]
-        StaffSvc["<<component>><br/>StaffService"]
-        RoomSvc["<<component>><br/>RoomService"]
-        BookingSvc["<<component>><br/>BookingService"]
-        Validator["<<component>><br/>SlotValidator"]
-        Repo["<<component>><br/>BookingRepository"]
-        DbAdapter["<<component>><br/>SqliteAdapter"]
-    end
-
-    Db[("<<artifact>><br/>booking.db")]
-
-    Client -->|"HTTP: JSON and HTML payloads"| Router
-    Router -.->|"<<use>>"| JsonApi
-    Router -.->|"<<use>>"| HtmlUi
-    Router -.->|"<<use>>"| Health
-    JsonApi -.->|"<<use>>"| StaffSvc
-    JsonApi -.->|"<<use>>"| RoomSvc
-    JsonApi -.->|"<<use>>"| BookingSvc
-    HtmlUi -.->|"<<use>>"| BookingSvc
-    HtmlUi -.->|"<<use>>"| RoomSvc
-    BookingSvc -.->|"<<use>>"| Validator
-    BookingSvc -.->|"<<use>>"| Repo
-    StaffSvc -.->|"<<use>>"| Repo
-    RoomSvc -.->|"<<use>>"| Repo
-    Repo -.->|"<<use>>"| DbAdapter
-    DbAdapter -->|"SQL: staff, room and booking rows"| Db
+  Proxy(["Company Reverse Proxy"])
+  subgraph App["Booking Application (single Python process)"]
+    HTTP["<<component>>\nBookingHttpHandler"]
+    AUTH["<<component>>\nTokenAuthenticator"]
+    SESS["<<component>>\nSessionStore"]
+    BOOK["<<component>>\nBookingService"]
+    ROOMS["<<component>>\nRoomService"]
+    STAFFS["<<component>>\nStaffService"]
+    RET["<<component>>\nRetentionJob"]
+    REPO["<<component>>\nSqliteRepository"]
+  end
+  DB[("<<component>>\nSQLite Database")]
+  Proxy -.->|"<<use>> health probe, JSON API, HTML forms"| HTTP
+  HTTP -.->|"<<use>>"| AUTH
+  HTTP -.->|"<<use>>"| SESS
+  HTTP -.->|"<<use>>"| BOOK
+  HTTP -.->|"<<use>>"| ROOMS
+  HTTP -.->|"<<use>>"| STAFFS
+  AUTH -.->|"<<use>>"| REPO
+  BOOK -.->|"<<use>>"| REPO
+  ROOMS -.->|"<<use>>"| REPO
+  STAFFS -.->|"<<use>>"| REPO
+  RET -.->|"<<use>>"| REPO
+  REPO -.->|"<<use>>"| DB

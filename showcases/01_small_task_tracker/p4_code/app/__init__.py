@@ -1,1 +1,1 @@
-"""Offline single-user to-do list application."""
+"""Personal to-do application package."""

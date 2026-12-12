@@ -1,128 +1,108 @@
-"""Command line entry point for the web, collector and evaluator processes."""
-
-from __future__ import annotations
-
-import argparse
-import logging
 import os
-import signal
 import sys
-import threading
-from typing import List, Optional
 
-from .models import Config
-from .repository import EventQueue, Repository
-from .service import CollectorWorker, EvaluatorWorker, WebServer
-
-logger = logging.getLogger(__name__)
-
-
-def _buildParser() -> argparse.ArgumentParser:
-    parser = argparse.ArgumentParser(
-        prog="app",
-        description="Weather & stock alerting system (standard library only).",
-    )
-    parser.add_argument(
-        "command",
-        choices=["web", "collector", "evaluator", "all", "init-db"],
-        help="process to start",
-    )
-    parser.add_argument("--port", type=int, default=None, help="override the web port")
-    parser.add_argument(
-        "--log-level",
-        default=os.environ.get("LOG_LEVEL", "INFO"),
-        help="logging level (default: INFO)",
-    )
-    return parser
+from .repository import (
+    AlertRepository,
+    EventQueue,
+    MeasurementRepository,
+    RuleRepository,
+    SQLiteAdapter,
+)
+from .service import (
+    AlertWebServer,
+    CollectorWorker,
+    EvaluatorWorker,
+    Scheduler,
+    SimulatedMarketProvider,
+    SimulatedWeatherProvider,
+)
 
 
-def _configureLogging(level: str) -> None:
+def _env_float(name: str, default: float) -> float:
     try:
-        numeric = getattr(logging, str(level).upper())
-    except AttributeError:
-        numeric = logging.INFO
-    if not isinstance(numeric, int):
-        numeric = logging.INFO
-    logging.basicConfig(
-        level=numeric,
-        format="%(asctime)s %(levelname)s %(name)s %(message)s",
+        return float(os.environ.get(name, default))
+    except (TypeError, ValueError):
+        return float(default)
+
+
+def _env_int(name: str, default: int) -> int:
+    try:
+        return int(os.environ.get(name, default))
+    except (TypeError, ValueError):
+        return int(default)
+
+
+def _env_list(name: str, default) -> list:
+    raw = os.environ.get(name)
+    if not raw:
+        return list(default)
+    return [part.strip() for part in raw.split(",") if part.strip()]
+
+
+def build(db_path=None):
+    path = db_path or os.environ.get("ALERT_DB_PATH", "/data/alerts.sqlite3")
+    db = SQLiteAdapter(path)
+    return (
+        db,
+        RuleRepository(db),
+        MeasurementRepository(db),
+        AlertRepository(db),
+        EventQueue(db),
     )
 
 
-def _runAll(config: Config) -> int:
-    repository = Repository(config.dbPath)
-    eventQueue = EventQueue(config.dbPath)
-    collector = CollectorWorker(config, repository, eventQueue)
-    evaluator = EvaluatorWorker(config, repository, eventQueue)
-    web = WebServer(config, repository, eventQueue)
+def main(argv=None) -> None:
+    args = list(sys.argv[1:] if argv is None else argv)
+    role = args[0] if args else "web"
+    _, rules, measurements, alerts, queue = build()
 
-    stopEvent = threading.Event()
-
-    def _shutdown(signum, frame) -> None:  # noqa: ARG001
-        logger.info("received signal %s, shutting down", signum)
-        collector.stop()
-        evaluator.stop()
-        stopEvent.set()
-
-    signal.signal(signal.SIGINT, _shutdown)
-    signal.signal(signal.SIGTERM, _shutdown)
-
-    threads: List[threading.Thread] = [
-        threading.Thread(target=collector.run, name="collector", daemon=True),
-        threading.Thread(target=evaluator.run, name="evaluator", daemon=True),
-        threading.Thread(target=web.serve, name="web", daemon=True),
-    ]
-    for thread in threads:
-        thread.start()
-
-    while not stopEvent.is_set():
-        stopEvent.wait(0.5)
-    return 0
-
-
-def main(argv: Optional[List[str]] = None) -> int:
-    args = _buildParser().parse_args(argv)
-    _configureLogging(args.log_level)
-
-    config = Config.load()
-    if args.port is not None:
-        if args.port <= 0 or args.port > 65535:
-            logger.error("invalid port: %s", args.port)
-            return 2
-        config.port = args.port
-
-    if args.command == "init-db":
-        Repository(config.dbPath)
-        EventQueue(config.dbPath)
-        logger.info("database initialised at %s", config.dbPath)
-        return 0
-
-    if args.command == "web":
-        repository = Repository(config.dbPath)
-        eventQueue = EventQueue(config.dbPath)
-        WebServer(config, repository, eventQueue).serve()
-        return 0
-
-    if args.command == "collector":
-        repository = Repository(config.dbPath)
-        eventQueue = EventQueue(config.dbPath)
-        worker = CollectorWorker(config, repository, eventQueue)
-        signal.signal(signal.SIGTERM, lambda *_: worker.stop())
-        signal.signal(signal.SIGINT, lambda *_: worker.stop())
-        worker.run()
-        return 0
-
-    if args.command == "evaluator":
-        repository = Repository(config.dbPath)
-        eventQueue = EventQueue(config.dbPath)
-        worker = EvaluatorWorker(config, repository, eventQueue)
-        signal.signal(signal.SIGTERM, lambda *_: worker.stop())
-        signal.signal(signal.SIGINT, lambda *_: worker.stop())
-        worker.run()
-        return 0
-
-    return _runAll(config)
+    if role == "collector":
+        providers = [
+            SimulatedWeatherProvider(
+                _env_list("WEATHER_LOCATIONS", SimulatedWeatherProvider.LOCATIONS)
+            ),
+            SimulatedMarketProvider(
+                _env_list("MARKET_SYMBOLS", SimulatedMarketProvider.SYMBOLS)
+            ),
+        ]
+        CollectorWorker(
+            providers,
+            measurements,
+            queue,
+            collectionInterval=_env_float("COLLECTION_INTERVAL", 5.0),
+            retryBackoff=_env_float("RETRY_BACKOFF", 0.5),
+        ).run()
+    elif role == "evaluator":
+        scheduler = Scheduler(
+            collectionInterval=_env_float("COLLECTION_INTERVAL", 5.0),
+            pollInterval=_env_float("POLL_INTERVAL", 1.0),
+            retryBackoff=_env_float("RETRY_BACKOFF", 0.5),
+            purgeInterval=_env_float("PURGE_INTERVAL", 60.0),
+            webAlertPollInterval=_env_float("WEB_ALERT_POLL_INTERVAL", 1.0),
+            measurementRepo=measurements,
+            alertRepo=alerts,
+        )
+        EvaluatorWorker(
+            queue,
+            rules,
+            measurements,
+            alerts,
+            pollInterval=scheduler.pollInterval,
+            scheduler=scheduler,
+        ).run()
+    elif role == "web":
+        AlertWebServer(
+            rules,
+            measurements,
+            alerts,
+            queue,
+            host=os.environ.get("WEB_HOST", "0.0.0.0"),
+            port=_env_int("WEB_PORT", 8000),
+            alertPollInterval=_env_float("WEB_ALERT_POLL_INTERVAL", 1.0),
+        ).serve()
+    else:
+        raise SystemExit(f"unknown role: {role}")
 
 
-if __name__ == "__main__":  # pragma: no cover
-    sys.exit(main())
+if __name__ == "__main__":
+    main()

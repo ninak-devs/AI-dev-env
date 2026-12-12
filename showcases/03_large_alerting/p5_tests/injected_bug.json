@@ -1,26 +1,26 @@
 {
   "showcase": "03_large_alerting",
   "bug_id": "BUG-1",
-  "requirement": "REQ-2.3 Rule evaluation semantics (trigger on a false-to-true transition)",
-  "description": "The `Armed` guard in `Evaluator.evaluateRules` is removed, so an already triggered rule fires a new alert on every measurement.",
+  "requirement": "REQ-2.2 Rule evaluation and crossing semantics",
+  "description": "The evaluator ignores the rule's last result, so a rule fires on every evaluation while its condition stays true instead of once per crossing.",
   "file": "p4_code/app/service.py",
-  "diff": "--- p4_code/app/service.py (committed)\n+++ p4_code/app/service.py (bug injected)\n@@ -252,6 +252,4 @@\n             return\n         for rule in self.repository.listRulesForMetric(measurement.metricId):\n-            if rule.state is not RuleState.Armed:\n-                continue\n             self._attachBaseline(rule, measurement)\n             if not self.ruleEngine.evaluate(rule, measurement):\n",
-  "run_at": "2026-12-05T15:04:21+00:00",
+  "diff": "--- p4_code/app/service.py (committed)\n+++ p4_code/app/service.py (bug injected)\n@@ -275,5 +275,5 @@\n         for rule in self.ruleRepo.findActive(measurement.metric):\n             result = self.evaluateRule(rule, measurement)\n-            if result and not rule.lastResult:\n+            if result:\n                 alert = Alert(\n                     ruleId=rule.ruleId,\n",
+  "run_at": "2026-12-12T20:32:06+00:00",
   "with_bug": {
     "passed": false,
-    "summary": "3 failed, 53 passed in 37.55s",
+    "summary": "3 failed, 77 passed, 227 warnings in 2.13s",
     "failing_tests": [
-      "tests/test_service.py::test_evaluator_threshold_crossing - AssertionEr...",
-      "tests/test_service.py::test_evaluator_percent_change - AssertionError:...",
-      "tests/test_service.py::test_evaluator_idempotent - AssertionError: ass..."
+      "tests/test_cr1_pause_resume.py::test_resume_rule_evaluates_and_fires_on_crossing",
+      "tests/test_cr1_pause_resume.py::test_resume_preserves_last_result - As...",
+      "tests/test_evaluator.py::test_latest_above_fires_once_on_crossing - As..."
     ],
-    "seconds": 37.3
+    "seconds": 3.4
   },
   "after_fix": {
     "passed": true,
-    "summary": "56 passed in 36.78s",
-    "coverage_percent": 83.0,
-    "seconds": 38.0
+    "summary": "80 passed, 246 warnings in 2.27s",
+    "coverage_percent": 86.0,
+    "seconds": 3.3
   },
   "bug_caught": true,
   "fix_verified": true

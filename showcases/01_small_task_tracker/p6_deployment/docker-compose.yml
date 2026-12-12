@@ -1,23 +1,24 @@
 services:
   todo:
-    build: .
-    image: todo-cli:local
-    user: '10001:10001'
-    read_only: true
+    build:
+      context: .
+    image: todo-app:latest
     environment:
-      TODO_DB_PATH: /tmp/todo.db
+      TODO_DB_PATH: /data/todo.db
     volumes:
-      - todo-data:/tmp
-    healthcheck:
-      test: /bin/sh /app/healthcheck.sh
-      interval: 30s
-      timeout: 5s
-      retries: 3
-      start_period: 15s
+      - todo-data:/data
+    read_only: true
+    tmpfs:
+      - /tmp
     security_opt:
       - no-new-privileges:true
-    cap_drop:
-      - ALL
     restart: unless-stopped
+    healthcheck:
+      test: ["CMD", "/bin/sh", "/app/healthcheck.sh"]
+      interval: 30s
+      timeout: 5s
+      start_period: 5s
+      retries: 3
+
 volumes:
   todo-data:

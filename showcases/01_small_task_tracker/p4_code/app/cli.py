@@ -1,181 +1,220 @@
-"""Command-line interface for the offline to-do list application."""
-
+"""Command line entry point for the personal to-do application."""
 from __future__ import annotations
 
-import argparse
-import sys
+import os
 
-from .models import Priority, SearchCriteria, TaskStatus
-from .repository import StorageError, TaskRepository
-from .service import NotFoundError, TaskService, ValidationError
+from .models import (
+    SearchQuery,
+    StatusFilter,
+    StorageError,
+    Task,
+    TaskNotFoundError,
+    TaskPriority,
+    TaskStatus,
+    ValidationError,
+)
+from .repository import SqliteTaskRepository
+from .service import SearchService, TaskService
 
-EXIT_OK = 0
-EXIT_USAGE = 2
-EXIT_STORAGE = 3
+_FILTER_CHOICES = {
+    "1": StatusFilter.All,
+    "2": StatusFilter.OpenOnly,
+    "3": StatusFilter.CompletedOnly,
+}
 
-
-def build_parser() -> argparse.ArgumentParser:
-    parser = argparse.ArgumentParser(
-        prog="todo",
-        description="Offline single-user to-do list backed by SQLite.",
-        epilog=(
-            "Exit codes: 0 success, 2 invalid input or unknown task, "
-            "3 storage failure."
-        ),
-    )
-    sub = parser.add_subparsers(dest="command", required=True)
-
-    p_add = sub.add_parser("add", help="Create a task")
-    p_add.add_argument("--title", required=True, help="Task title (1-200 characters)")
-    p_add.add_argument("--tags", default=None, help="Comma-separated tags")
-    p_add.add_argument(
-        "--priority", default="medium", choices=[p.value for p in Priority]
-    )
-    p_add.add_argument("--due", default=None, help="ISO-8601 due date")
-
-    p_list = sub.add_parser("list", help="List tasks")
-    group = p_list.add_mutually_exclusive_group()
-    group.add_argument("--all", action="store_true", help="Show all tasks (default)")
-    group.add_argument("--open", dest="state", action="store_const", const="open")
-    group.add_argument("--done", dest="state", action="store_const", const="done")
-    p_list.add_argument("--overdue", action="store_true")
-
-    p_update = sub.add_parser("update", help="Update a task")
-    p_update.add_argument("id", type=int)
-    p_update.add_argument("--title", default=None)
-    p_update.add_argument("--tags", default=None)
-    p_update.add_argument(
-        "--priority", default=None, choices=[p.value for p in Priority]
-    )
-    p_update.add_argument("--due", default=None)
-
-    p_done = sub.add_parser("done", help="Mark a task as done")
-    p_done.add_argument("id", type=int)
-
-    p_reopen = sub.add_parser("reopen", help="Reopen a completed task")
-    p_reopen.add_argument("id", type=int)
-
-    p_delete = sub.add_parser("delete", help="Delete a task permanently")
-    p_delete.add_argument("id", type=int)
-
-    p_search = sub.add_parser("search", help="Search tasks by title and/or tags")
-    p_search.add_argument(
-        "query", nargs="?", default=None, help="Case-insensitive title substring"
-    )
-    p_search.add_argument(
-        "--tag",
-        dest="tags",
-        action="append",
-        default=[],
-        help="Tag filter (repeatable, AND semantics)",
-    )
-    p_search.add_argument("--state", choices=["open", "done"], default=None)
-    p_search.add_argument(
-        "--priority", choices=[p.value for p in Priority], default=None
-    )
-    p_search.add_argument("--overdue", action="store_true")
-
-    return parser
+_PRIORITY_CHOICES = {
+    "low": TaskPriority.Low,
+    "normal": TaskPriority.Normal,
+    "high": TaskPriority.High,
+}
 
 
-def _print_tasks(tasks, empty_message: str) -> None:
-    if not tasks:
-        print(empty_message)
-        return
-    for task in tasks:
-        tags = ",".join(tag.name for tag in task.tags) if task.tags else "-"
-        print(f"{task.id}\t{task.status.value}\t{task.title}\t[{tags}]")
+class TaskCli:
+    """Interactive text interface for the to-do application."""
+
+    def __init__(self, taskService: TaskService, searchService: SearchService) -> None:
+        self._taskService = taskService
+        self._searchService = searchService
+
+    def run(self) -> None:
+        try:
+            self._taskService.start()
+        except StorageError as exc:
+            print(f"Storage error: {exc}")
+            print("The application will now stop. Existing tasks were not modified.")
+            return
+
+        print("Personal To-Do List")
+        while True:
+            self.showMenu()
+            try:
+                choice = input("Choose an option: ").strip()
+            except (EOFError, KeyboardInterrupt, StopIteration):
+                print("\nGoodbye.")
+                return
+
+            if choice == "1":
+                self._showTasks()
+            elif choice == "2":
+                self.promptForTask()
+            elif choice == "3":
+                self._editTask()
+            elif choice == "4":
+                self._toggleTask()
+            elif choice == "5":
+                self._deleteTask()
+            elif choice == "6":
+                self.promptForSearch()
+            elif choice == "0":
+                print("Goodbye.")
+                return
+            else:
+                print("Unknown option. Please choose 0-6.")
+
+    def showMenu(self) -> None:
+        print("")
+        print("1) List tasks")
+        print("2) Create task")
+        print("3) Edit task")
+        print("4) Toggle completion")
+        print("5) Delete task")
+        print("6) Search tasks")
+        print("0) Quit")
+
+    def promptForTask(self) -> None:
+        title = input("Title: ")
+        description = input("Description (optional): ")
+        priority = self._promptPriority(TaskPriority.Normal)
+        try:
+            task = self._taskService.createTask(title, description, priority=priority)
+        except ValidationError as exc:
+            print(f"Cannot create task: {exc}")
+            return
+        except StorageError as exc:
+            print(f"Storage error: {exc}")
+            return
+        print(f"Created task #{task.id}: {task.title} [{task.status.value}]")
+
+    def promptForSearch(self) -> None:
+        text = input("Search text (blank for all): ")
+        print("Filter: 1) All  2) Open only  3) Completed only")
+        raw = input("Filter choice [1]: ").strip() or "1"
+        if raw not in _FILTER_CHOICES:
+            print("Invalid filter choice; using All.")
+        query = SearchQuery(text=text, filter=_FILTER_CHOICES.get(raw, StatusFilter.All))
+        try:
+            tasks = self._searchService.search(query)
+        except StorageError as exc:
+            print(f"Storage error: {exc}")
+            return
+        if not tasks:
+            print("No tasks found.")
+            return
+        self._printTasks(tasks)
+
+    def _showTasks(self) -> None:
+        try:
+            tasks = self._taskService.listTasks()
+        except StorageError as exc:
+            print(f"Storage error: {exc}")
+            return
+        if not tasks:
+            print("No tasks yet.")
+            return
+        self._printTasks(tasks)
+
+    def _editTask(self) -> None:
+        taskId = self._promptTaskId("Task id to edit: ")
+        if taskId is None:
+            return
+        title = input("New title: ")
+        description = input("New description (optional): ")
+        priority = self._promptPriority(None)
+        try:
+            task = self._taskService.editTask(
+                taskId, title, description, priority=priority
+            )
+        except ValidationError as exc:
+            print(f"Cannot edit task: {exc}")
+            return
+        except TaskNotFoundError as exc:
+            print(f"Cannot edit task: {exc}")
+            return
+        except StorageError as exc:
+            print(f"Storage error: {exc}")
+            return
+        print(f"Updated task #{task.id}: {task.title}")
+
+    def _toggleTask(self) -> None:
+        taskId = self._promptTaskId("Task id to toggle: ")
+        if taskId is None:
+            return
+        try:
+            task = self._taskService.toggleCompletion(taskId)
+        except TaskNotFoundError as exc:
+            print(f"Cannot toggle task: {exc}")
+            return
+        except StorageError as exc:
+            print(f"Storage error: {exc}")
+            return
+        print(f"Task #{task.id} is now {task.status.value}.")
+
+    def _deleteTask(self) -> None:
+        taskId = self._promptTaskId("Task id to delete: ")
+        if taskId is None:
+            return
+        try:
+            self._taskService.deleteTask(taskId)
+        except TaskNotFoundError as exc:
+            print(f"Cannot delete task: {exc}")
+            return
+        except StorageError as exc:
+            print(f"Storage error: {exc}")
+            return
+        print(f"Deleted task #{taskId}.")
+
+    @staticmethod
+    def _promptTaskId(prompt: str) -> int | None:
+        raw = input(prompt).strip()
+        try:
+            return int(raw)
+        except ValueError:
+            print("Please enter a numeric task id.")
+            return None
+
+    @staticmethod
+    def _promptPriority(default: TaskPriority | None) -> TaskPriority | None:
+        if default is TaskPriority.Normal:
+            prompt = "Priority (low/normal/high) [normal]: "
+        elif default is None:
+            prompt = "Priority (low/normal/high) [keep current]: "
+        else:
+            prompt = "Priority (low/normal/high): "
+        raw = input(prompt).strip().lower()
+        if not raw:
+            return default
+        priority = _PRIORITY_CHOICES.get(raw)
+        if priority is None:
+            print("Invalid priority; using default.")
+            return default
+        return priority
+
+    @staticmethod
+    def _printTasks(tasks: list[Task]) -> None:
+        for task in tasks:
+            marker = "x" if task.status is TaskStatus.Completed else " "
+            print(f"[{marker}] #{task.id} {task.title}")
+            if task.description:
+                print(f"      {task.description}")
 
 
-def _warn_overdue(service: TaskService) -> None:
-    overdue = service.listOverdue()
-    if not overdue:
-        return
-    count = len(overdue)
-    noun = "task" if count == 1 else "tasks"
-    titles = ", ".join(task.title for task in overdue)
-    print(f"Warning: {count} overdue {noun}: {titles}", file=sys.stderr)
-
-
-def dispatch(args: argparse.Namespace, service: TaskService) -> int:
-    if args.command == "add":
-        task = service.createTask(
-            args.title, priority=args.priority, tags=args.tags, dueDate=args.due
-        )
-        print(task.id)
-        return EXIT_OK
-
-    if args.command == "list":
-        criteria = SearchCriteria()
-        state = getattr(args, "state", None)
-        if state == "open":
-            criteria.status = TaskStatus.Open
-        elif state == "done":
-            criteria.status = TaskStatus.Completed
-        if args.overdue:
-            criteria.overdueOnly = True
-        _print_tasks(service.listTasks(criteria), "No tasks found.")
-        _warn_overdue(service)
-        return EXIT_OK
-
-    if args.command == "update":
-        task = service.updateTask(
-            args.id,
-            title=args.title,
-            priority=args.priority,
-            tags=args.tags,
-            dueDate=args.due,
-        )
-        print(task.id)
-        return EXIT_OK
-
-    if args.command == "done":
-        task = service.markDone(args.id)
-        print(task.id)
-        return EXIT_OK
-
-    if args.command == "reopen":
-        task = service.reopen(args.id)
-        print(task.id)
-        return EXIT_OK
-
-    if args.command == "delete":
-        service.deleteTask(args.id)
-        print(f"deleted {args.id}")
-        return EXIT_OK
-
-    if args.command == "search":
-        criteria = SearchCriteria(
-            query=args.query,
-            priority=Priority(args.priority) if args.priority else None,
-            status=TaskStatus.parse(args.state) if args.state else None,
-            overdueOnly=args.overdue,
-            tags=list(args.tags),
-        )
-        _print_tasks(service.search(criteria), "No matching tasks found.")
-        _warn_overdue(service)
-        return EXIT_OK
-
-    raise ValidationError(f"unknown command {args.command!r}")
-
-
-def main(argv=None) -> int:
-    parser = build_parser()
-    args = parser.parse_args(argv)
-    try:
-        repository = TaskRepository()
-        service = TaskService(repository)
-        return dispatch(args, service)
-    except ValidationError as exc:
-        print(f"error: {exc}", file=sys.stderr)
-        return EXIT_USAGE
-    except NotFoundError as exc:
-        print(f"error: {exc}", file=sys.stderr)
-        return EXIT_USAGE
-    except StorageError as exc:
-        print(f"error: {exc}", file=sys.stderr)
-        return EXIT_STORAGE
+def main() -> None:
+    dbPath = os.environ.get("TODO_DB_PATH", "todo.db")
+    repository = SqliteTaskRepository(dbPath)
+    taskService = TaskService(repository)
+    searchService = SearchService(repository)
+    TaskCli(taskService, searchService).run()
 
 
 if __name__ == "__main__":
-    sys.exit(main())
+    main()

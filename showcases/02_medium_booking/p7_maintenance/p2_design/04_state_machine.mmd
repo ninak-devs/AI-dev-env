@@ -1,20 +1,13 @@
 stateDiagram-v2
-    %% entities: Booking
-    [*] --> Requested : POST /bookings or POST /ui/bookings received
-    Requested --> Stored : validation passed AND slot free AND row inserted
-    Requested --> [*] : validation failed or conflict (400/404/409)
-    Stored --> Deleted : DELETE /bookings/{id} [slot_start >= now + 2 hours]
-    Stored --> Stored : DELETE /bookings/{id} [slot_start < now + 2 hours] / ConflictError, 409, booking kept
-    Stored --> Stored : slot_start reached / row retained, no status change
-    Deleted --> [*]
-    note right of Requested
-        Guards: full hour AND future AND <= 30 days AND slot free.
-    end note
-    note right of Stored
-        Row exists; GET /bookings/{id} returns 200.
-        Cancellation needs at least 2 hours notice (REQ-4.1).
-    end note
-    note right of Deleted
-        Row is deleted; GET /bookings/{id} returns 404;
-        UNIQUE(room_id, slot_start) frees the slot for rebooking.
-    end note
+  %% entities: Booking, Room, Staff
+  %% Booking (a booking row exists only while confirmed; cancel and retention delete the row; optional title is persisted with the confirmed row)
+  [*] --> Confirmed : create booking (rules valid, room open, no overlap, title <=60 or omitted)
+  Confirmed --> [*] : cancel by owning staff member (row deleted, hours freed)
+  Confirmed --> [*] : retention job (end datetime older than one year, row deleted)
+  %% Room
+  [*] --> Open : create room (admin, unique name)
+  Open --> Closed : close room (admin)
+  Closed --> Closed : remains closed (record and existing future bookings retained)
+  %% Staff
+  [*] --> Active : create staff member (admin, personal token issued and stored hashed)
+  Active --> [*] : delete staff (record and future bookings removed, past bookings anonymized)

@@ -1,893 +1,556 @@
-"""Business logic: collector worker, evaluator worker and web server."""
-
-from __future__ import annotations
-
 import json
-import logging
+import random
 import threading
 import time
-from datetime import datetime, timedelta
+from datetime import datetime
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
-from typing import Any, Dict, List, Optional, Tuple
-from urllib.parse import parse_qs, unquote, urlparse
+from typing import List, Optional
 
 from .models import (
+    Aggregation,
     Alert,
-    AlertStatus,
-    Config,
-    Event,
+    Condition,
+    EventType,
     Measurement,
-    MeasurementState,
-    NotFoundError,
+    MeasurementStatus,
+    MetricKind,
+    Operator,
     ProviderError,
-    ProviderAdapter,
+    QueueEvent,
     Rule,
-    RuleEngine,
-    RuleState,
-    RuleType,
-    SimulatedStockProvider,
-    SimulatedWeatherProvider,
-    ValidationError,
-    utcnow,
+    RuleStatus,
+    StaleStatus,
+    condition_to_dict,
+    metric_id,
 )
-from .repository import EventQueue, Repository
-
-logger = logging.getLogger(__name__)
-
-
-# ---------------------------------------------------------------------------
-# small conversion helpers used by the HTTP layer
-# ---------------------------------------------------------------------------
-def _to_float(value: Any, name: str) -> float:
-    if value is None or isinstance(value, bool):
-        raise ValidationError(f"{name} must be numeric")
-    try:
-        result = float(value)
-    except (TypeError, ValueError):
-        raise ValidationError(f"{name} must be numeric") from None
-    if result != result or result in (float("inf"), float("-inf")):
-        raise ValidationError(f"{name} must be a finite number")
-    return result
+from .repository import (
+    AlertRepository,
+    EventQueue,
+    MeasurementRepository,
+    RuleRepository,
+)
 
 
-def _to_int(value: Any, name: str) -> int:
-    if value is None or isinstance(value, bool):
-        raise ValidationError(f"{name} must be an integer")
-    try:
-        return int(value)
-    except (TypeError, ValueError):
-        raise ValidationError(f"{name} must be an integer") from None
+def _measurement_to_payload(m: Measurement) -> dict:
+    return {
+        "measurementId": m.measurementId,
+        "metric": m.metric,
+        "value": m.value,
+        "sourceTimestamp": m.sourceTimestamp.isoformat(),
+        "collectedAt": m.collectedAt.isoformat(),
+        "staleFlag": m.staleFlag.value,
+        "status": m.status.value,
+    }
 
 
-# ---------------------------------------------------------------------------
-# collector
-# ---------------------------------------------------------------------------
+def _measurement_from_payload(d: dict) -> Measurement:
+    return Measurement(
+        measurementId=d["measurementId"],
+        metric=d["metric"],
+        value=float(d["value"]),
+        sourceTimestamp=datetime.fromisoformat(d["sourceTimestamp"]),
+        collectedAt=datetime.fromisoformat(d["collectedAt"]),
+        staleFlag=StaleStatus(d["staleFlag"]),
+        status=MeasurementStatus(d["status"]),
+    )
+
+
+def _rule_to_dict(rule: Rule) -> dict:
+    return {
+        "ruleId": rule.ruleId,
+        "name": rule.name,
+        "status": rule.status.value,
+        "lastResult": rule.lastResult,
+        "createdAt": rule.createdAt.isoformat(),
+        "conditions": [condition_to_dict(c) for c in rule.conditions],
+    }
+
+
+def validate_rule_payload(payload) -> List[Condition]:
+    if not isinstance(payload, dict):
+        raise ValueError("rule payload must be a JSON object")
+    if str(payload.get("logic", "AND")).upper() != "AND":
+        raise ValueError("only AND combination is supported")
+    raw = payload.get("conditions")
+    if not isinstance(raw, list) or not 1 <= len(raw) <= 2:
+        raise ValueError("a rule must have one or two conditions")
+    conditions = []
+    for item in raw:
+        if not isinstance(item, dict):
+            raise ValueError("each condition must be a JSON object")
+        metric = str(item.get("metric") or "").strip()
+        if not metric:
+            raise ValueError("condition metric is required")
+        op = str(item.get("operator") or "").lower()
+        if op not in ("above", "below"):
+            raise ValueError("operator must be above or below")
+        agg = str(item.get("aggregation") or "latest").lower()
+        if agg not in ("latest", "average"):
+            raise ValueError("aggregation must be latest or average")
+        try:
+            window = int(item.get("windowMinutes", 5))
+        except (TypeError, ValueError):
+            raise ValueError("windowMinutes must be an integer")
+        if agg == "average" and not 5 <= window <= 60:
+            raise ValueError("average window must be between 5 and 60 minutes")
+        try:
+            threshold = float(item["threshold"])
+        except (KeyError, TypeError, ValueError):
+            raise ValueError("condition threshold must be a number")
+        conditions.append(
+            Condition(
+                metric=metric,
+                operator=Operator.Above if op == "above" else Operator.Below,
+                threshold=threshold,
+                aggregation=Aggregation.Latest if agg == "latest" else Aggregation.Average,
+                windowMinutes=window,
+            )
+        )
+    return conditions
+
+
+class ProviderAdapter:
+    metricIds: List[str] = []
+
+    def fetchMeasurements(self) -> List[Measurement]:
+        raise NotImplementedError
+
+
+class SimulatedWeatherProvider(ProviderAdapter):
+    LOCATIONS = ("Zurich", "Berlin", "London")
+    METRICS = ("temperature", "wind")
+
+    def __init__(self, locations=None, fail: bool = False):
+        self.locations = list(locations or self.LOCATIONS)
+        self.fail = fail
+        self.metricIds = [
+            metric_id(MetricKind.Weather, loc, name)
+            for loc in self.locations
+            for name in self.METRICS
+        ]
+
+    def fetchMeasurements(self) -> List[Measurement]:
+        if self.fail:
+            raise ProviderError("weather provider unavailable")
+        now = datetime.utcnow()
+        out = []
+        for loc in self.locations:
+            for name in self.METRICS:
+                base = 20.0 if name == "temperature" else 10.0
+                out.append(
+                    Measurement(
+                        metric=metric_id(MetricKind.Weather, loc, name),
+                        value=round(base + random.uniform(-5.0, 5.0), 2),
+                        sourceTimestamp=now,
+                        collectedAt=now,
+                    )
+                )
+        return out
+
+
+class SimulatedMarketProvider(ProviderAdapter):
+    SYMBOLS = ("AAPL", "MSFT", "GOOG", "AMZN", "TSLA")
+
+    def __init__(self, symbols=None, fail: bool = False):
+        self.symbols = list(symbols or self.SYMBOLS)
+        self.fail = fail
+        self.metricIds = [metric_id(MetricKind.Market, s, "price") for s in self.symbols]
+
+    def fetchMeasurements(self) -> List[Measurement]:
+        if self.fail:
+            raise ProviderError("market provider unavailable")
+        now = datetime.utcnow()
+        return [
+            Measurement(
+                metric=metric_id(MetricKind.Market, s, "price"),
+                value=round(100.0 + random.uniform(-20.0, 20.0), 2),
+                sourceTimestamp=now,
+                collectedAt=now,
+            )
+            for s in self.symbols
+        ]
+
+
 class CollectorWorker:
-    """Polls the providers, persists measurements and enqueues events."""
-
     def __init__(
         self,
-        config: Config,
-        repository: Repository,
+        providers,
+        measurementRepo: MeasurementRepository,
         eventQueue: EventQueue,
-        providers: Optional[List[ProviderAdapter]] = None,
-    ) -> None:
-        self.config = config
-        self.collectionInterval = float(config.collectionInterval)
-        self.retryBackoff = list(config.retryBackoff)
-        self.repository = repository
+        collectionInterval: float = 5.0,
+        retryBackoff: float = 0.5,
+        retries: int = 3,
+    ):
+        self.providers = list(providers)
+        self.measurementRepo = measurementRepo
         self.eventQueue = eventQueue
-        self.providers: List[ProviderAdapter] = (
-            list(providers)
-            if providers is not None
-            else [
-                SimulatedWeatherProvider(config.failureRate),
-                SimulatedStockProvider(config.failureRate),
-            ]
-        )
-        self._providersByMetric: Dict[str, ProviderAdapter] = {}
+        self.collectionInterval = collectionInterval
+        self.retryBackoff = retryBackoff
+        self.retries = retries
+
+    def run(self) -> None:
+        while True:
+            try:
+                self.collectCycle()
+            except Exception:
+                pass
+            time.sleep(self.collectionInterval)
+
+    def collectCycle(self) -> None:
         for provider in self.providers:
-            for metricId in provider.metricIds():
-                self._providersByMetric[metricId] = provider
-        self._stop = threading.Event()
+            self._collectProvider(provider)
 
-    def stop(self) -> None:
-        self._stop.set()
-
-    def run(self) -> None:
-        logger.info(
-            "collector started (interval=%ss, backoff=%s)",
-            self.collectionInterval,
-            self.retryBackoff,
-        )
-        while not self._stop.is_set():
-            started = time.monotonic()
+    def _collectProvider(self, provider: ProviderAdapter) -> None:
+        measurements = None
+        for attempt in range(self.retries):
             try:
-                self.collectOnce()
-            except Exception:  # pragma: no cover - defensive
-                logger.exception("collector cycle failed")
-            elapsed = time.monotonic() - started
-            self._stop.wait(max(0.0, self.collectionInterval - elapsed))
+                measurements = provider.fetchMeasurements()
+                break
+            except Exception:
+                if attempt < self.retries - 1:
+                    time.sleep(self.retryBackoff)
+        if measurements is None:
+            for mid in provider.metricIds:
+                self.measurementRepo.markMetricStale(mid)
+            return
+        for measurement in measurements:
+            self.measurementRepo.markMetricFresh(measurement.metric)
+            measurement.staleFlag = StaleStatus.Fresh
+            self.measurementRepo.save(measurement)
+            self.publishMeasurement(measurement)
 
-    def collectOnce(self) -> None:
-        for metricId in list(self._providersByMetric):
-            measurement = self.retryFetch(metricId)
-            if measurement is None:
-                self.markStale(metricId)
-                continue
-            measurement.metricId = metricId
-            measurement.state = MeasurementState.Fresh
-            self.repository.saveMeasurement(measurement)
-            self.eventQueue.enqueue(
-                Event(
-                    eventType="measurement",
-                    payload={
-                        "metricId": metricId,
-                        "measurementId": measurement.measurementId,
-                        "value": measurement.value,
-                        "collectedAt": measurement.collectedAt,
-                        "state": measurement.state.value,
-                    },
-                )
-            )
-
-    def retryFetch(self, metricId: str) -> Optional[Measurement]:
-        provider = self._providersByMetric.get(metricId)
-        if provider is None:
-            raise ValidationError(f"unknown metric: {metricId}")
-        attempts = 1 + len(self.retryBackoff)
-        lastError: Optional[Exception] = None
-        for attempt in range(attempts):
-            try:
-                return provider.fetch(metricId)
-            except ProviderError as exc:
-                lastError = exc
-                logger.warning(
-                    "fetch failed for %s (attempt %s/%s): %s",
-                    metricId,
-                    attempt + 1,
-                    attempts,
-                    exc,
-                )
-                if attempt < len(self.retryBackoff):
-                    delay = float(self.retryBackoff[attempt])
-                    if delay > 0:
-                        time.sleep(delay)
-        logger.error("giving up on %s after %s attempts: %s", metricId, attempts, lastError)
-        return None
-
-    def markStale(self, metricId: str) -> None:
-        previous = self.repository.latestMeasurement(metricId)
-        value = float(previous.value) if previous is not None else 0.0
-        measurement = Measurement(
-            value=value,
-            collectedAt=utcnow(),
-            state=MeasurementState.Stale,
-            metricId=metricId,
-        )
-        self.repository.saveMeasurement(measurement)
+    def publishMeasurement(self, measurement: Measurement) -> None:
         self.eventQueue.enqueue(
-            Event(
-                eventType="measurement",
-                payload={
-                    "metricId": metricId,
-                    "measurementId": measurement.measurementId,
-                    "value": measurement.value,
-                    "collectedAt": measurement.collectedAt,
-                    "state": measurement.state.value,
-                },
+            QueueEvent(
+                eventType=EventType.Measurement,
+                payload=json.dumps(_measurement_to_payload(measurement)),
             )
         )
 
 
-# ---------------------------------------------------------------------------
-# evaluator
-# ---------------------------------------------------------------------------
 class EvaluatorWorker:
-    """Consumes measurement events, evaluates rules and writes alerts."""
-
     def __init__(
         self,
-        config: Config,
-        repository: Repository,
         eventQueue: EventQueue,
-        ruleEngine: Optional[RuleEngine] = None,
-    ) -> None:
-        self.config = config
-        self.repository = repository
+        ruleRepo: RuleRepository,
+        measurementRepo: MeasurementRepository,
+        alertRepo: AlertRepository,
+        pollInterval: float = 1.0,
+        scheduler: Optional["Scheduler"] = None,
+    ):
         self.eventQueue = eventQueue
-        self.ruleEngine = ruleEngine if ruleEngine is not None else RuleEngine()
-        self.pollInterval = max(0.1, min(1.0, float(config.collectionInterval)))
-        self._stop = threading.Event()
-
-    def stop(self) -> None:
-        self._stop.set()
+        self.ruleRepo = ruleRepo
+        self.measurementRepo = measurementRepo
+        self.alertRepo = alertRepo
+        self.pollInterval = pollInterval
+        self.scheduler = scheduler
 
     def run(self) -> None:
-        logger.info("evaluator started (poll=%ss)", self.pollInterval)
-        while not self._stop.is_set():
+        last_purge = time.monotonic()
+        while True:
             try:
-                self._drain()
-                self.repository.purgeExpired()
-                self.eventQueue.purgeOlderThan(24)
-            except Exception:  # pragma: no cover - defensive
-                logger.exception("evaluator cycle failed")
-            self._stop.wait(self.pollInterval)
+                self.consumeEvents()
+                if self.scheduler is not None:
+                    if time.monotonic() - last_purge >= self.scheduler.purgeInterval:
+                        self.scheduler.purgeCycle()
+                        last_purge = time.monotonic()
+            except Exception:
+                pass
+            time.sleep(self.pollInterval)
 
-    def _drain(self) -> None:
-        for _ in range(500):
-            event = self.eventQueue.dequeuePending()
+    def consumeEvents(self) -> None:
+        while True:
+            event = self.eventQueue.dequeue(EventType.Measurement)
             if event is None:
                 return
             try:
-                self.consumeEvent(event)
-            except Exception:
-                logger.exception("failed to consume event %s", event.eventId)
-                return
+                self._process(event)
+            finally:
+                self.eventQueue.markConsumed(event)
 
-    def consumeEvent(self, event: Event) -> None:
-        payload = event.payload or {}
-        measurement: Optional[Measurement] = None
-        measurementId = payload.get("measurementId")
-        if measurementId is not None:
-            try:
-                measurement = self.repository.getMeasurement(int(measurementId))
-            except (TypeError, ValueError):
-                measurement = None
-        if measurement is None:
-            metricId = payload.get("metricId")
-            if isinstance(metricId, str) and metricId:
-                measurement = self.repository.latestMeasurement(metricId)
-        if measurement is not None:
-            if measurement.state is MeasurementState.Stale:
-                logger.info("skipping evaluation for stale metric %s", measurement.metricId)
+    def _process(self, event: QueueEvent) -> None:
+        measurement = _measurement_from_payload(json.loads(event.payload))
+        if measurement.staleFlag is StaleStatus.Stale:
+            return
+        for rule in self.ruleRepo.findActive(measurement.metric):
+            result = self.evaluateRule(rule, measurement)
+            if result and not rule.lastResult:
+                alert = Alert(
+                    ruleId=rule.ruleId,
+                    metric=measurement.metric,
+                    observedValue=measurement.value,
+                    threshold=rule.conditions[0].threshold,
+                    triggeredAt=measurement.collectedAt,
+                )
+                self.alertRepo.save(alert)
+                self.eventQueue.enqueue(
+                    QueueEvent(
+                        eventType=EventType.Alert,
+                        payload=json.dumps({"alertId": alert.alertId}),
+                    )
+                )
+            self.ruleRepo.updateLastResult(rule.ruleId, result)
+            rule.recordEvaluation(result)
+
+    def evaluateRule(self, rule: Rule, measurement: Measurement) -> bool:
+        series: List[Measurement] = []
+        for condition in rule.conditions:
+            if condition.aggregation is Aggregation.Average:
+                series.extend(
+                    self.measurementRepo.findWindow(condition.metric, condition.windowMinutes)
+                )
             else:
-                self.evaluateRules(measurement)
-                self.rearmRules(measurement)
-        self.eventQueue.markProcessed(event.eventId)
-        event.markProcessed()
-
-    def evaluateRules(self, measurement: Measurement) -> None:
-        if measurement.state is MeasurementState.Stale:
-            return
-        for rule in self.repository.listRulesForMetric(measurement.metricId):
-            if rule.state is not RuleState.Armed:
-                continue
-            self._attachBaseline(rule, measurement)
-            if not self.ruleEngine.evaluate(rule, measurement):
-                continue
-            alert = Alert(
-                ruleId=rule.ruleId,
-                username=rule.username,
-                metricId=rule.metricId,
-                triggerValue=float(measurement.value),
-                triggeredAt=utcnow(),
-                measurementAt=measurement.collectedAt,
-                status=AlertStatus.Pending,
-            )
-            self.repository.saveAlert(alert)
-            rule.state = RuleState.Triggered
-            self.repository.updateRuleState(rule.ruleId, rule.state)
-            logger.info(
-                "alert %s created for rule %s (metric=%s value=%s)",
-                alert.alertId,
-                rule.ruleId,
-                rule.metricId,
-                measurement.value,
-            )
-
-    def rearmRules(self, measurement: Measurement) -> None:
-        if measurement.state is MeasurementState.Stale:
-            return
-        for rule in self.repository.listRulesForMetric(measurement.metricId):
-            if rule.state is not RuleState.Triggered:
-                continue
-            self._attachBaseline(rule, measurement)
-            if not self.ruleEngine.evaluate(rule, measurement):
-                self.ruleEngine.rearm(rule)
-                self.repository.updateRuleState(rule.ruleId, rule.state)
-
-    def _attachBaseline(self, rule: Rule, measurement: Measurement) -> None:
-        if rule.type is not RuleType.PercentChange:
-            rule.baselineValue = None
-            return
-        try:
-            collected = datetime.fromisoformat(measurement.collectedAt)
-        except ValueError:
-            rule.baselineValue = None
-            return
-        cutoff = (collected - timedelta(minutes=int(rule.windowMinutes))).isoformat()
-        baseline = self.repository.measurementAtOrBefore(rule.metricId, cutoff)
-        rule.baselineValue = float(baseline.value) if baseline is not None else None
+                latest = self.measurementRepo.findWindow(condition.metric, 48 * 60)
+                if latest:
+                    series.append(latest[-1])
+        return rule.isSatisfied(series)
 
 
-# ---------------------------------------------------------------------------
-# web server
-# ---------------------------------------------------------------------------
-_FRONTEND_TEMPLATE = """<!DOCTYPE html>
-<html lang="en">
-<head>
-<meta charset="utf-8" />
-<meta name="viewport" content="width=device-width, initial-scale=1" />
-<title>Weather &amp; Stock Alerts</title>
-<style>
-  :root { color-scheme: light dark; }
-  body { font-family: system-ui, sans-serif; margin: 0; padding: 1rem 2rem; }
-  h1 { font-size: 1.4rem; }
-  h2 { font-size: 1.1rem; margin-top: 1.5rem; }
-  table { border-collapse: collapse; width: 100%; margin-bottom: 1rem; }
-  th, td { text-align: left; padding: 0.3rem 0.6rem; border-bottom: 1px solid #8884; }
-  .stale { color: #c00; font-weight: 700; }
-  .fresh { color: #080; }
-  .pending { color: #b60; font-weight: 600; }
-  .delivered { color: #080; }
-  form { display: flex; flex-wrap: wrap; gap: 0.6rem; align-items: end; margin-bottom: 1rem; }
-  label { display: flex; flex-direction: column; font-size: 0.8rem; }
-  input, select, button { font: inherit; padding: 0.25rem 0.4rem; }
-  #error { color: #c00; min-height: 1.2rem; }
-  .muted { color: #888; font-size: 0.85rem; }
-</style>
-</head>
-<body>
-<h1>Weather &amp; Stock Alerts</h1>
-<div id="error"></div>
-
-<section>
-  <h2>User</h2>
-  <form id="user-form">
-    <label>Username <input id="username" autocomplete="off" /></label>
-    <button type="submit">Use user</button>
-    <button type="button" id="delete-user">Delete user</button>
-  </form>
-  <p class="muted">Current user: <strong id="current-user">(none)</strong></p>
-</section>
-
-<section>
-  <h2>Metrics</h2>
-  <table>
-    <thead><tr><th>Metric</th><th>Location</th><th>Value</th><th>Unit</th><th>Collected</th><th>Status</th></tr></thead>
-    <tbody id="metrics"></tbody>
-  </table>
-</section>
-
-<section>
-  <h2>Rules</h2>
-  <form id="rule-form">
-    <label>Metric <select id="rule-metric"></select></label>
-    <label>Type
-      <select id="rule-type">
-        <option value="Threshold">Threshold</option>
-        <option value="PercentChange">Percent change</option>
-      </select>
-    </label>
-    <label>Direction
-      <select id="rule-direction"><option value="above">above</option><option value="below">below</option></select>
-    </label>
-    <label>Threshold <input id="rule-threshold" type="number" step="any" value="0" /></label>
-    <label>Percent <input id="rule-percent" type="number" step="any" value="5" /></label>
-    <label>Window (min) <input id="rule-window" type="number" step="1" value="30" /></label>
-    <button type="submit">Create rule</button>
-  </form>
-  <table>
-    <thead><tr><th>ID</th><th>Metric</th><th>Type</th><th>Condition</th><th>State</th><th></th></tr></thead>
-    <tbody id="rules"></tbody>
-  </table>
-</section>
-
-<section>
-  <h2>Alerts</h2>
-  <table>
-    <thead><tr><th>ID</th><th>Rule</th><th>Metric</th><th>Value</th><th>Triggered</th><th>Status</th></tr></thead>
-    <tbody id="alerts"></tbody>
-  </table>
-</section>
-
-<script>
-const REFRESH_SECONDS = __REFRESH_SECONDS__;
-const REFRESH_MS = Math.max(0.2, REFRESH_SECONDS) * 1000;
-let currentUser = localStorage.getItem("alertUsername") || "";
-
-function setError(message) {
-  document.getElementById("error").textContent = message || "";
-}
-
-async function api(path, options) {
-  const response = await fetch(path, options || {});
-  if (response.status === 204) { return null; }
-  const text = await response.text();
-  let data = null;
-  if (text) { try { data = JSON.parse(text); } catch (err) { data = null; } }
-  if (!response.ok) {
-    throw new Error((data && data.error) || response.statusText);
-  }
-  return data;
-}
-
-function fmtTime(value) {
-  if (!value) { return "-"; }
-  const date = new Date(value);
-  return isNaN(date.getTime()) ? value : date.toLocaleTimeString();
-}
-
-async function loadMetrics() {
-  const data = await api("/api/metrics");
-  const metrics = data.metrics || [];
-  const tbody = document.getElementById("metrics");
-  tbody.innerHTML = "";
-  const select = document.getElementById("rule-metric");
-  const previous = select.value;
-  select.innerHTML = "";
-  for (const metric of metrics) {
-    const row = document.createElement("tr");
-    const status = metric.stale ? "STALE" : "fresh";
-    const cls = metric.stale ? "stale" : "fresh";
-    row.innerHTML = "<td>" + metric.metricId + "</td><td>" + metric.location +
-      "</td><td>" + (metric.value === null ? "-" : metric.value) +
-      "</td><td>" + metric.unit + "</td><td>" + fmtTime(metric.collectedAt) +
-      "</td><td class=\"" + cls + "\">" + status + "</td>";
-    tbody.appendChild(row);
-    const option = document.createElement("option");
-    option.value = metric.metricId;
-    option.textContent = metric.metricId;
-    select.appendChild(option);
-  }
-  if (previous) { select.value = previous; }
-}
-
-async function loadRules() {
-  const tbody = document.getElementById("rules");
-  tbody.innerHTML = "";
-  if (!currentUser) { return; }
-  const data = await api("/api/rules?username=" + encodeURIComponent(currentUser));
-  for (const rule of data.rules || []) {
-    const condition = rule.type === "Threshold"
-      ? rule.direction + " " + rule.threshold
-      : rule.percentChange + "% / " + rule.windowMinutes + " min";
-    const row = document.createElement("tr");
-    row.innerHTML = "<td>" + rule.ruleId + "</td><td>" + rule.metricId +
-      "</td><td>" + rule.type + "</td><td>" + condition +
-      "</td><td>" + rule.state + "</td><td><button>Delete</button></td>";
-    row.querySelector("button").addEventListener("click", () => deleteRule(rule.ruleId));
-    tbody.appendChild(row);
-  }
-}
-
-async function loadAlerts() {
-  const tbody = document.getElementById("alerts");
-  tbody.innerHTML = "";
-  if (!currentUser) { return; }
-  const data = await api("/api/alerts?username=" + encodeURIComponent(currentUser));
-  for (const alert of data.alerts || []) {
-    const cls = alert.status === "Delivered" ? "delivered" : "pending";
-    const row = document.createElement("tr");
-    row.innerHTML = "<td>" + alert.alertId + "</td><td>" + alert.ruleId +
-      "</td><td>" + alert.metricId + "</td><td>" + alert.triggerValue +
-      "</td><td>" + fmtTime(alert.triggeredAt) +
-      "</td><td class=\"" + cls + "\">" + alert.status + "</td>";
-    tbody.appendChild(row);
-  }
-}
-
-async function deleteRule(ruleId) {
-  try {
-    await api("/api/rules/" + ruleId, { method: "DELETE" });
-    await refreshAll();
-  } catch (err) { setError(err.message); }
-}
-
-async function refreshAll() {
-  try {
-    setError("");
-    await loadMetrics();
-    await loadRules();
-    await loadAlerts();
-  } catch (err) {
-    setError(err.message);
-  }
-}
-
-document.getElementById("username").value = currentUser;
-document.getElementById("current-user").textContent = currentUser || "(none)";
-
-document.getElementById("user-form").addEventListener("submit", async (event) => {
-  event.preventDefault();
-  const name = document.getElementById("username").value.trim();
-  if (!name) { return; }
-  try {
-    await api("/api/users", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ username: name })
-    });
-    currentUser = name;
-    localStorage.setItem("alertUsername", name);
-    document.getElementById("current-user").textContent = name;
-    await refreshAll();
-  } catch (err) { setError(err.message); }
-});
-
-document.getElementById("delete-user").addEventListener("click", async () => {
-  if (!currentUser) { return; }
-  try {
-    await api("/api/users/" + encodeURIComponent(currentUser), { method: "DELETE" });
-    currentUser = "";
-    localStorage.removeItem("alertUsername");
-    document.getElementById("current-user").textContent = "(none)";
-    await refreshAll();
-  } catch (err) { setError(err.message); }
-});
-
-document.getElementById("rule-form").addEventListener("submit", async (event) => {
-  event.preventDefault();
-  if (!currentUser) { setError("choose a username first"); return; }
-  const body = {
-    username: currentUser,
-    metricId: document.getElementById("rule-metric").value,
-    type: document.getElementById("rule-type").value,
-    direction: document.getElementById("rule-direction").value,
-    threshold: document.getElementById("rule-threshold").value,
-    percentChange: document.getElementById("rule-percent").value,
-    windowMinutes: document.getElementById("rule-window").value
-  };
-  try {
-    await api("/api/rules", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify(body)
-    });
-    await refreshAll();
-  } catch (err) { setError(err.message); }
-});
-
-refreshAll();
-setInterval(refreshAll, REFRESH_MS);
-</script>
-</body>
-</html>
-"""
-
-
-class _ThreadingHTTPServer(ThreadingHTTPServer):
-    daemon_threads = True
-    allow_reuse_address = True
-
-    def __init__(self, address, handler, app: "WebServer") -> None:
-        super().__init__(address, handler)
-        self.app = app
-
-
-class _RequestHandler(BaseHTTPRequestHandler):
-    server_version = "AlertWeb/1.0"
-    protocol_version = "HTTP/1.1"
-
-    def log_message(self, fmt: str, *args: Any) -> None:  # noqa: A003
-        logger.debug("%s - %s", self.address_string(), fmt % args)
-
-    def _readBody(self) -> Dict[str, Any]:
-        try:
-            length = int(self.headers.get("Content-Length") or 0)
-        except (TypeError, ValueError):
-            raise ValidationError("invalid Content-Length header") from None
-        if length <= 0:
-            return {}
-        if length > 1_000_000:
-            raise ValidationError("request body too large")
-        raw = self.rfile.read(length)
-        if not raw:
-            return {}
-        try:
-            parsed = json.loads(raw.decode("utf-8"))
-        except (UnicodeDecodeError, json.JSONDecodeError) as exc:
-            raise ValidationError(f"invalid JSON body: {exc}") from None
-        if not isinstance(parsed, dict):
-            raise ValidationError("request body must be a JSON object")
-        return parsed
-
-    def _send(self, status: int, payload: Any, contentType: str) -> None:
-        if payload is None:
-            body = b""
-        elif isinstance(payload, (dict, list)):
-            body = json.dumps(payload).encode("utf-8")
-            contentType = "application/json"
-        else:
-            body = str(payload).encode("utf-8")
-        self.send_response(status)
-        self.send_header("Content-Type", contentType)
-        self.send_header("Content-Length", str(len(body)))
-        self.send_header("Cache-Control", "no-store")
-        self.end_headers()
-        if body:
-            self.wfile.write(body)
-
-    def _handle(self, method: str) -> None:
-        parsed = urlparse(self.path)
-        path = parsed.path.rstrip("/") or "/"
-        query = parse_qs(parsed.query)
-        try:
-            body = self._readBody() if method in ("POST", "PUT", "PATCH") else {}
-        except ValidationError as exc:
-            self._send(400, {"error": str(exc)}, "application/json")
-            return
-        status, payload, contentType = self.server.app.handleRequest(
-            method, path, query, body
-        )
-        self._send(status, payload, contentType)
-
-    def do_GET(self) -> None:  # noqa: N802
-        self._handle("GET")
-
-    def do_POST(self) -> None:  # noqa: N802
-        self._handle("POST")
-
-    def do_PUT(self) -> None:  # noqa: N802
-        self._handle("PUT")
-
-    def do_DELETE(self) -> None:  # noqa: N802
-        self._handle("DELETE")
-
-
-class WebServer:
-    """Standard-library HTTP server exposing the JSON API and the frontend."""
-
+class Scheduler:
     def __init__(
         self,
-        config: Config,
-        repository: Repository,
-        eventQueue: Optional[EventQueue] = None,
-    ) -> None:
-        self.config = config
-        self.port = int(config.port)
-        self.repository = repository
+        collectionInterval: float = 5.0,
+        pollInterval: float = 1.0,
+        retryBackoff: float = 0.5,
+        purgeInterval: float = 60.0,
+        webAlertPollInterval: float = 1.0,
+        collector: Optional[CollectorWorker] = None,
+        evaluator: Optional[EvaluatorWorker] = None,
+        measurementRepo: Optional[MeasurementRepository] = None,
+        alertRepo: Optional[AlertRepository] = None,
+    ):
+        self.collectionInterval = collectionInterval
+        self.pollInterval = pollInterval
+        self.retryBackoff = retryBackoff
+        self.purgeInterval = purgeInterval
+        self.webAlertPollInterval = webAlertPollInterval
+        self.collector = collector
+        self.evaluator = evaluator
+        self.measurementRepo = measurementRepo
+        self.alertRepo = alertRepo
+
+    def tick(self) -> None:
+        if self.collector is not None:
+            self.collector.collectCycle()
+        if self.evaluator is not None:
+            self.evaluator.consumeEvents()
+
+    def purgeCycle(self) -> None:
+        if self.measurementRepo is not None:
+            self.measurementRepo.purgeOlderThan(48)
+        if self.alertRepo is not None:
+            self.alertRepo.purgeOlderThan(30)
+
+
+class AlertWebServer:
+    def __init__(
+        self,
+        ruleRepo: RuleRepository,
+        measurementRepo: MeasurementRepository,
+        alertRepo: AlertRepository,
+        eventQueue: EventQueue,
+        host: str = "0.0.0.0",
+        port: int = 8000,
+        alertPollInterval: float = 1.0,
+    ):
+        self.ruleRepo = ruleRepo
+        self.measurementRepo = measurementRepo
+        self.alertRepo = alertRepo
         self.eventQueue = eventQueue
-        self._httpd: Optional[_ThreadingHTTPServer] = None
+        self.host = host
+        self.port = port
+        self.alertPollInterval = alertPollInterval
 
-    # -- lifecycle ---------------------------------------------------------
     def serve(self) -> None:
-        httpd = _ThreadingHTTPServer(("0.0.0.0", self.port), _RequestHandler, self)
-        self._httpd = httpd
-        logger.info("web server listening on port %s", self.port)
-        try:
-            httpd.serve_forever()
-        finally:
-            httpd.server_close()
+        threading.Thread(target=self._deliverLoop, daemon=True).start()
+        httpd = ThreadingHTTPServer((self.host, self.port), _make_handler(self))
+        httpd.serve_forever()
 
-    def shutdown(self) -> None:
-        if self._httpd is not None:
-            self._httpd.shutdown()
-
-    # -- request handling --------------------------------------------------
-    def health(self) -> Dict[str, Any]:
-        database = "ok"
-        try:
-            with self.repository.connect() as conn:
-                conn.execute("SELECT 1").fetchone()
-        except Exception:  # pragma: no cover - defensive
-            logger.exception("health check database probe failed")
-            database = "error"
-        return {
-            "status": "healthy",
-            "service": "web",
-            "database": database,
-            "time": utcnow(),
-        }
-
-    def handleRequest(
-        self,
-        method: str,
-        path: str,
-        query: Dict[str, List[str]],
-        body: Dict[str, Any],
-    ) -> Tuple[int, Any, str]:
-        try:
-            return self._route(method, path, query, body)
-        except ValidationError as exc:
-            return 400, {"error": str(exc)}, "application/json"
-        except NotFoundError as exc:
-            return 404, {"error": str(exc)}, "application/json"
-        except Exception:  # pragma: no cover - defensive
-            logger.exception("unhandled error for %s %s", method, path)
-            return 500, {"error": "internal server error"}, "application/json"
-
-    def _route(
-        self,
-        method: str,
-        path: str,
-        query: Dict[str, List[str]],
-        body: Dict[str, Any],
-    ) -> Tuple[int, Any, str]:
-        if path == "/health":
-            if method != "GET":
-                return 405, {"error": "method not allowed"}, "application/json"
-            return 200, self.health(), "application/json"
-
-        if path in ("/", "/index.html"):
-            if method != "GET":
-                return 405, {"error": "method not allowed"}, "application/json"
-            return 200, self.renderFrontend(), "text/html; charset=utf-8"
-
-        if path == "/api/config":
-            if method != "GET":
-                return 405, {"error": "method not allowed"}, "application/json"
-            return 200, {
-                "frontendRefresh": self.config.frontendRefresh,
-                "collectionInterval": self.config.collectionInterval,
-            }, "application/json"
-
-        if path == "/api/metrics":
-            if method != "GET":
-                return 405, {"error": "method not allowed"}, "application/json"
-            return 200, {"metrics": self._metricsPayload()}, "application/json"
-
-        if path == "/api/users":
-            if method == "GET":
-                return 200, {
-                    "users": [
-                        {"username": u.username, "createdAt": u.createdAt}
-                        for u in self.repository.listUsers()
-                    ]
-                }, "application/json"
-            if method == "POST":
-                username = body.get("username")
-                user = self.repository.createUser(username)
-                return 201, {"username": user.username, "createdAt": user.createdAt}, "application/json"
-            return 405, {"error": "method not allowed"}, "application/json"
-
-        if path.startswith("/api/users/"):
-            username = unquote(path[len("/api/users/"):])
-            if method == "DELETE":
-                self.repository.deleteUser(username)
-                return 204, None, "application/json"
-            return 405, {"error": "method not allowed"}, "application/json"
-
-        if path == "/api/rules":
-            if method == "GET":
-                username = (query.get("username") or [None])[0]
-                rules = self.repository.listRules(username)
-                return 200, {"rules": [self._rulePayload(r) for r in rules]}, "application/json"
-            if method == "POST":
-                rule = self._ruleFromBody(body)
-                saved = self.repository.saveRule(rule)
-                return 201, self._rulePayload(saved), "application/json"
-            return 405, {"error": "method not allowed"}, "application/json"
-
-        if path.startswith("/api/rules/"):
-            rawId = path[len("/api/rules/"):]
+    def _deliverLoop(self) -> None:
+        while True:
             try:
-                ruleId = int(rawId)
-            except (TypeError, ValueError):
-                raise ValidationError(f"invalid rule id: {rawId}") from None
-            if method == "PUT":
-                existing = self.repository.getRule(ruleId)
-                if existing is None:
-                    raise NotFoundError(f"rule not found: {ruleId}")
-                rule = self._ruleFromBody(body, base=existing)
-                rule.ruleId = ruleId
-                saved = self.repository.saveRule(rule)
-                return 200, self._rulePayload(saved), "application/json"
-            if method == "DELETE":
-                self.repository.deleteRule(ruleId)
-                return 204, None, "application/json"
-            return 405, {"error": "method not allowed"}, "application/json"
+                self.deliverPendingAlerts()
+            except Exception:
+                pass
+            time.sleep(self.alertPollInterval)
 
-        if path == "/api/alerts":
-            if method != "GET":
-                return 405, {"error": "method not allowed"}, "application/json"
-            username = (query.get("username") or [None])[0]
-            if not username:
-                raise ValidationError("username query parameter is required")
-            alerts = self.repository.listAlerts(username)
-            payload = [self._alertPayload(a) for a in alerts]
-            self.repository.markAlertsDelivered(username)
-            return 200, {"alerts": payload}, "application/json"
+    def deliverPendingAlerts(self) -> None:
+        while True:
+            event = self.eventQueue.dequeue(EventType.Alert)
+            if event is None:
+                return
+            try:
+                alert = Alert(alertId=json.loads(event.payload)["alertId"])
+                self.alertRepo.markDelivered(alert)
+            finally:
+                self.eventQueue.markConsumed(event)
 
-        return 404, {"error": f"not found: {path}"}, "application/json"
+    def handleRuleRequest(self, method: str = "GET", path: str = "/rules", body=None):
+        if method == "GET":
+            return 200, {"rules": [_rule_to_dict(r) for r in self.ruleRepo.findVisible(None)]}
+        if method == "POST":
+            parts = [part for part in path.split("/") if part]
+            if len(parts) == 3 and parts[0] == "rules" and parts[2] in ("pause", "resume"):
+                rule_id = parts[1]
+                status = RuleStatus.Paused if parts[2] == "pause" else RuleStatus.Active
+                self.ruleRepo.updateStatus(rule_id, status)
+                rule = self.ruleRepo.findById(rule_id)
+                return (200, _rule_to_dict(rule)) if rule is not None else (404, {"error": "rule not found"})
+            conditions = validate_rule_payload(body)
+            rule = Rule(name=str((body or {}).get("name") or "rule"), conditions=conditions)
+            self.ruleRepo.save(rule)
+            return 201, _rule_to_dict(rule)
+        if method == "PUT":
+            rule_id = path.rstrip("/").split("/")[-1]
+            conditions = validate_rule_payload(body)
+            existing = self.ruleRepo.findById(rule_id)
+            status = existing.status if existing is not None else RuleStatus.Active
+            raw_status = str((body or {}).get("status") or "").lower()
+            if raw_status in ("paused", "pause"):
+                status = RuleStatus.Paused
+            elif raw_status in ("active", "resume"):
+                status = RuleStatus.Active
+            rule = Rule(
+                ruleId=rule_id,
+                name=str((body or {}).get("name") or "rule"),
+                status=status,
+                lastResult=existing.lastResult if existing is not None else False,
+                createdAt=existing.createdAt if existing is not None else datetime.utcnow(),
+                conditions=conditions,
+            )
+            self.ruleRepo.save(rule)
+            return 200, _rule_to_dict(rule)
+        if method == "DELETE":
+            rule_id = path.rstrip("/").split("/")[-1]
+            self.ruleRepo.delete(rule_id)
+            return 204, {}
+        return 405, {"error": "method not allowed"}
 
-    # -- payload builders --------------------------------------------------
-    def _metricsPayload(self) -> List[Dict[str, Any]]:
-        payload: List[Dict[str, Any]] = []
-        for metric in self.repository.listMetrics():
-            latest = metric.latestMeasurement()
-            payload.append(
+    def handleMetricsRequest(self):
+        metrics = []
+        for metric in self.measurementRepo.findCurrentMetrics():
+            window = self.measurementRepo.findWindow(metric.metricId, 60)
+            metrics.append(
                 {
                     "metricId": metric.metricId,
-                    "kind": metric.kind,
-                    "location": metric.location,
-                    "unit": metric.unit,
-                    "value": float(latest.value) if latest is not None else None,
-                    "collectedAt": latest.collectedAt if latest is not None else None,
-                    "stale": bool(latest.isStale()) if latest is not None else False,
+                    "name": metric.name,
+                    "kind": metric.kind.value,
+                    "locationOrSymbol": metric.locationOrSymbol,
+                    "value": window[-1].value if window else None,
+                    "stale": metric.staleStatus is StaleStatus.Stale,
                 }
             )
-        return payload
+        return 200, {"metrics": metrics}
 
-    @staticmethod
-    def _rulePayload(rule: Rule) -> Dict[str, Any]:
-        return {
-            "ruleId": rule.ruleId,
-            "username": rule.username,
-            "metricId": rule.metricId,
-            "type": rule.type.value,
-            "threshold": rule.threshold,
-            "percentChange": rule.percentChange,
-            "windowMinutes": rule.windowMinutes,
-            "state": rule.state.value,
-            "direction": rule.direction,
+    def handleAlertsRequest(self):
+        return 200, {
+            "alerts": [
+                {
+                    "alertId": a.alertId,
+                    "ruleId": a.ruleId,
+                    "metric": a.metric,
+                    "observedValue": a.observedValue,
+                    "threshold": a.threshold,
+                    "triggeredAt": a.triggeredAt.isoformat(),
+                    "status": a.status.value,
+                }
+                for a in self.alertRepo.findRecent(30)
+            ]
         }
 
-    @staticmethod
-    def _alertPayload(alert: Alert) -> Dict[str, Any]:
-        return {
-            "alertId": alert.alertId,
-            "ruleId": alert.ruleId,
-            "username": alert.username,
-            "metricId": alert.metricId,
-            "triggerValue": alert.triggerValue,
-            "triggeredAt": alert.triggeredAt,
-            "measurementAt": alert.measurementAt,
-            "status": alert.status.value,
-        }
 
-    def _ruleFromBody(self, body: Dict[str, Any], base: Optional[Rule] = None) -> Rule:
-        if not isinstance(body, dict):
-            raise ValidationError("request body must be a JSON object")
-
-        metricIds = body.get("metricIds")
-        if isinstance(metricIds, (list, tuple)) and len(metricIds) > 1:
-            raise ValidationError(
-                "a rule must reference exactly one metric; combined weather and "
-                "stock conditions are not supported"
-            )
-
-        username = body.get("username", base.username if base is not None else None)
-        if not isinstance(username, str) or not username.strip():
-            raise ValidationError("username is required")
-        username = username.strip()
-
-        metricId = body.get("metricId", base.metricId if base is not None else None)
-        if not isinstance(metricId, str) or not metricId.strip():
-            raise ValidationError("metricId is required")
-        metricId = metricId.strip()
-        if self.repository.findMetric(metricId) is None:
-            raise ValidationError(f"unknown metric: {metricId}")
-
-        rawType = body.get("type", base.type.value if base is not None else RuleType.Threshold.value)
-        try:
-            ruleType = RuleType(rawType)
-        except ValueError:
-            raise ValidationError(f"unknown rule type: {rawType}") from None
-
-        direction = body.get("direction", base.direction if base is not None else "above")
-        if not isinstance(direction, str) or direction not in ("above", "below"):
-            raise ValidationError("direction must be 'above' or 'below'")
-
-        threshold = _to_float(
-            body.get("threshold", base.threshold if base is not None else 0.0), "threshold"
+def _page(app: AlertWebServer) -> str:
+    _, metrics = app.handleMetricsRequest()
+    _, alerts = app.handleAlertsRequest()
+    _, rules = app.handleRuleRequest("GET", "/rules", None)
+    metric_rows = "".join(
+        "<tr><td>{}</td><td>{}</td><td>{}</td></tr>".format(
+            m["metricId"],
+            "-" if m["value"] is None else m["value"],
+            "data delayed" if m["stale"] else "",
         )
-        percentChange = _to_float(
-            body.get("percentChange", base.percentChange if base is not None else 0.0),
-            "percentChange",
+        for m in metrics["metrics"]
+    )
+    alert_rows = "".join(
+        "<tr><td>{}</td><td>{}</td><td>{}</td><td>{}</td><td>{}</td></tr>".format(
+            a["ruleId"], a["metric"], a["observedValue"], a["threshold"], a["triggeredAt"]
         )
-        windowMinutes = _to_int(
-            body.get("windowMinutes", base.windowMinutes if base is not None else 0),
-            "windowMinutes",
-        )
+        for a in alerts["alerts"]
+    )
+    rule_rows = "".join(
+        "<li>{} - {}</li>".format(r["ruleId"], r["name"]) for r in rules["rules"]
+    )
+    return (
+        "<!doctype html><html><head><meta charset='utf-8'><title>Alerts</title></head><body>"
+        "<h1>Metrics</h1><table border='1'><tr><th>Metric</th><th>Value</th>"
+        "<th>Status</th></tr>" + metric_rows + "</table>"
+        "<h1>Rules</h1><ul>" + rule_rows + "</ul>"
+        "<h1>Alert history</h1><table border='1'><tr><th>Rule</th><th>Metric</th>"
+        "<th>Value</th><th>Threshold</th><th>Time</th></tr>" + alert_rows + "</table>"
+        "</body></html>"
+    )
 
-        rule = Rule(
-            ruleId=base.ruleId if base is not None else 0,
-            metricId=metricId,
-            type=ruleType,
-            threshold=threshold,
-            percentChange=percentChange,
-            windowMinutes=windowMinutes,
-            state=RuleState.Armed,
-            username=username,
-            direction=direction,
-        )
-        rule.validate()
-        self.repository.createUser(username)
-        return rule
 
-    def renderFrontend(self) -> str:
-        return _FRONTEND_TEMPLATE.replace(
-            "__REFRESH_SECONDS__", repr(float(self.config.frontendRefresh))
-        )
+def _make_handler(app: AlertWebServer):
+    class Handler(BaseHTTPRequestHandler):
+        protocol_version = "HTTP/1.1"
+
+        def log_message(self, *args):
+            pass
+
+        def _write(self, status, payload, ctype="application/json"):
+            if status == 204:
+                body = b""
+            elif ctype.startswith("application/json"):
+                body = json.dumps(payload).encode()
+            else:
+                body = payload.encode()
+            self.send_response(status)
+            self.send_header("Content-Type", ctype)
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            if body:
+                self.wfile.write(body)
+
+        def _body(self):
+            length = int(self.headers.get("Content-Length") or 0)
+            if length <= 0:
+                return {}
+            raw = self.rfile.read(length)
+            try:
+                return json.loads(raw)
+            except json.JSONDecodeError as exc:
+                raise ValueError("invalid JSON body") from exc
+
+        def _dispatch(self, method):
+            path = self.path.split("?", 1)[0]
+            try:
+                if method == "GET" and path in ("/", "/index.html"):
+                    self._write(200, _page(app), "text/html; charset=utf-8")
+                elif method == "GET" and path == "/metrics":
+                    self._write(*app.handleMetricsRequest())
+                elif method == "GET" and path == "/alerts":
+                    self._write(*app.handleAlertsRequest())
+                elif path == "/rules" or path.startswith("/rules/"):
+                    body = self._body() if method in ("POST", "PUT") else None
+                    self._write(*app.handleRuleRequest(method, path, body))
+                else:
+                    self._write(404, {"error": "not found"})
+            except ValueError as exc:
+                self._write(400, {"error": str(exc)})
+            except Exception as exc:
+                self._write(500, {"error": str(exc)})
+
+        def do_GET(self):
+            self._dispatch("GET")
+
+        def do_POST(self):
+            self._dispatch("POST")
+
+        def do_PUT(self):
+            self._dispatch("PUT")
+
+        def do_DELETE(self):
+            self._dispatch("DELETE")
+
+    return Handler

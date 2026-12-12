@@ -1,180 +1,136 @@
-from __future__ import annotations
+import sqlite3, threading
+from datetime import date, datetime, time
+from .models import Staff, Room, RoomStatus, Booking
 
-import os
-import sqlite3
-from datetime import date, datetime, time, timedelta, timezone
-from typing import Any, Sequence
+SCHEMA = '''
+CREATE TABLE IF NOT EXISTS staff(id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT NOT NULL, email TEXT NOT NULL, token_hash TEXT NOT NULL UNIQUE, role TEXT NOT NULL DEFAULT 'staff');
+CREATE TABLE IF NOT EXISTS rooms(id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT NOT NULL UNIQUE, status TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS bookings(id INTEGER PRIMARY KEY AUTOINCREMENT, room_id INTEGER NOT NULL, staff_id INTEGER, booking_date TEXT NOT NULL, start_hour INTEGER NOT NULL, end_hour INTEGER NOT NULL, title TEXT NOT NULL DEFAULT '');
+CREATE INDEX IF NOT EXISTS idx_bookings_room_date ON bookings(room_id, booking_date);
+'''
 
-from .models import Booking, ConflictError, Room, Staff
+class SqliteRepository:
+    def __init__(self, path: str):
+        self.path = path
+        self.lock = threading.RLock()
+        self.conn = sqlite3.connect(path, check_same_thread=False, isolation_level=None)
+        self.conn.row_factory = sqlite3.Row
+        self.conn.execute('PRAGMA journal_mode=WAL')
+        self.conn.executescript(SCHEMA)
+        self._migrate()
 
+    def _migrate(self):
+        cols = [r['name'] for r in self.conn.execute('PRAGMA table_info(bookings)').fetchall()]
+        if 'title' not in cols:
+            self.conn.execute("ALTER TABLE bookings ADD COLUMN title TEXT NOT NULL DEFAULT ''")
 
-SCHEMA = """
-CREATE TABLE IF NOT EXISTS staff (
-    id INTEGER PRIMARY KEY AUTOINCREMENT,
-    email TEXT NOT NULL
-);
-
-CREATE TABLE IF NOT EXISTS rooms (
-    id INTEGER PRIMARY KEY AUTOINCREMENT,
-    name TEXT NOT NULL
-);
-
-CREATE TABLE IF NOT EXISTS bookings (
-    id INTEGER PRIMARY KEY AUTOINCREMENT,
-    staff_id INTEGER REFERENCES staff(id) ON DELETE SET NULL,
-    room_id INTEGER NOT NULL REFERENCES rooms(id),
-    slot_start TEXT NOT NULL,
-    UNIQUE (room_id, slot_start)
-);
-"""
-
-
-class SqliteAdapter:
-    """Thin wrapper around sqlite3 that opens one connection per operation."""
-
-    def __init__(self, db_path: str) -> None:
-        if not isinstance(db_path, str) or not db_path.strip():
-            raise ValueError("db_path must be a non-empty string")
-        self.db_path = db_path
-        parent = os.path.dirname(os.path.abspath(db_path))
-        if parent:
-            os.makedirs(parent, exist_ok=True)
-        self._init_schema()
-
-    def _connect(self) -> sqlite3.Connection:
-        conn = sqlite3.connect(self.db_path, timeout=10.0)
-        conn.row_factory = sqlite3.Row
-        conn.execute("PRAGMA foreign_keys = ON")
-        return conn
-
-    def _init_schema(self) -> None:
-        conn = self._connect()
-        try:
-            conn.executescript(SCHEMA)
-            conn.commit()
-        finally:
-            conn.close()
-
-    def query(self, sql: str, params: Sequence[Any] = ()) -> list[sqlite3.Row]:
-        conn = self._connect()
-        try:
-            cursor = conn.execute(sql, tuple(params))
-            return cursor.fetchall()
-        finally:
-            conn.close()
-
-    def execute(self, sql: str, params: Sequence[Any] = ()) -> int:
-        conn = self._connect()
-        try:
-            cursor = conn.execute(sql, tuple(params))
-            conn.commit()
-            return int(cursor.lastrowid or 0)
-        finally:
-            conn.close()
-
-
-class BookingRepository:
-    """Persistence gateway for staff, rooms and bookings."""
-
-    def __init__(self, adapter: SqliteAdapter) -> None:
-        self.adapter = adapter
-
-    # ------------------------------------------------------------------ staff
-    def insertStaff(self, email: str) -> Staff:
-        new_id = self.adapter.execute("INSERT INTO staff (email) VALUES (?)", (email,))
-        return Staff(id=new_id, email=email)
-
-    def findStaff(self, staffId: int) -> Staff | None:
-        rows = self.adapter.query("SELECT id, email FROM staff WHERE id = ?", (staffId,))
-        if not rows:
+    def _staff(self, r):
+        return Staff(id=r['id'], name=r['name'], email=r['email'], tokenHash=r['token_hash'], role=r['role']) if r else None
+    def _room(self, r):
+        return Room(id=r['id'], name=r['name'], status=RoomStatus(r['status'])) if r else None
+    def _booking(self, r):
+        if not r:
             return None
-        row = rows[0]
-        return Staff(id=int(row["id"]), email=str(row["email"]))
+        title = r['title'] if 'title' in r.keys() else ''
+        return Booking(id=r['id'], bookingDate=date.fromisoformat(r['booking_date']), startHour=r['start_hour'], endHour=r['end_hour'], roomId=r['room_id'], staffId=r['staff_id'], title=title)
 
-    def deleteStaff(self, staffId: int) -> None:
-        self.adapter.execute(
-            "UPDATE bookings SET staff_id = NULL WHERE staff_id = ?", (staffId,)
-        )
-        self.adapter.execute("DELETE FROM staff WHERE id = ?", (staffId,))
-
-    def hasFutureBookings(self, staffId: int, now: datetime) -> bool:
-        reference = now.astimezone(timezone.utc).isoformat()
-        rows = self.adapter.query(
-            "SELECT COUNT(*) AS total FROM bookings WHERE staff_id = ? AND slot_start > ?",
-            (staffId, reference),
-        )
-        return bool(rows) and int(rows[0]["total"]) > 0
-
-    # ------------------------------------------------------------------ rooms
-    def insertRoom(self, name: str) -> Room:
-        new_id = self.adapter.execute("INSERT INTO rooms (name) VALUES (?)", (name,))
-        return Room(id=new_id, name=name)
-
-    def findRoom(self, roomId: int) -> Room | None:
-        rows = self.adapter.query("SELECT id, name FROM rooms WHERE id = ?", (roomId,))
-        if not rows:
-            return None
-        row = rows[0]
-        return Room(id=int(row["id"]), name=str(row["name"]))
-
-    def listRooms(self) -> list[Room]:
-        rows = self.adapter.query("SELECT id, name FROM rooms ORDER BY id ASC")
-        return [Room(id=int(row["id"]), name=str(row["name"])) for row in rows]
-
-    # --------------------------------------------------------------- bookings
-    def insertBooking(self, staffId: int, roomId: int, slotStart: datetime) -> Booking:
-        slot = slotStart.astimezone(timezone.utc)
+    def findStaffByTokenHash(self, h):
+        with self.lock:
+            return self._staff(self.conn.execute('SELECT * FROM staff WHERE token_hash=?', (h,)).fetchone())
+    def findStaff(self, staffId):
+        with self.lock:
+            return self._staff(self.conn.execute('SELECT * FROM staff WHERE id=?', (staffId,)).fetchone())
+    def findRoom(self, roomId):
+        with self.lock:
+            return self._room(self.conn.execute('SELECT * FROM rooms WHERE id=?', (roomId,)).fetchone())
+    def findRoomByName(self, name):
+        with self.lock:
+            return self._room(self.conn.execute('SELECT * FROM rooms WHERE name=?', (name,)).fetchone())
+    def findBooking(self, bookingId):
+        with self.lock:
+            return self._booking(self.conn.execute('SELECT * FROM bookings WHERE id=?', (bookingId,)).fetchone())
+    def findOverlappingBookings(self, roomId, d, startHour, endHour):
+        with self.lock:
+            rows = self.conn.execute('SELECT * FROM bookings WHERE room_id=? AND booking_date=? AND start_hour < ? AND end_hour > ?', (roomId, d.isoformat(), endHour, startHour)).fetchall()
+            return [self._booking(r) for r in rows]
+    def listBookingsForRoom(self, roomId, d):
+        with self.lock:
+            rows = self.conn.execute('SELECT * FROM bookings WHERE room_id=? AND booking_date=? ORDER BY start_hour', (roomId, d.isoformat())).fetchall()
+            return [self._booking(r) for r in rows]
+    def insertBooking(self, b):
+        with self.lock:
+            cur = self.conn.execute('INSERT INTO bookings(room_id,staff_id,booking_date,start_hour,end_hour,title) VALUES(?,?,?,?,?,?)', (b.roomId, b.staffId, b.bookingDate.isoformat(), b.startHour, b.endHour, getattr(b, 'title', '') or ''))
+            return cur.lastrowid
+    def deleteBooking(self, bookingId):
+        with self.lock:
+            self.conn.execute('DELETE FROM bookings WHERE id=?', (bookingId,))
+    def listBookingsByStaff(self, staffId):
+        with self.lock:
+            rows = self.conn.execute('SELECT * FROM bookings WHERE staff_id=? ORDER BY booking_date,start_hour', (staffId,)).fetchall()
+            return [self._booking(r) for r in rows]
+    def insertRoom(self, r):
+        with self.lock:
+            cur = self.conn.execute('INSERT INTO rooms(name,status) VALUES(?,?)', (r.name, r.status.value))
+            return cur.lastrowid
+    def updateRoom(self, r):
+        with self.lock:
+            self.conn.execute('UPDATE rooms SET name=?, status=? WHERE id=?', (r.name, r.status.value, r.id))
+    def insertStaff(self, s):
+        with self.lock:
+            cur = self.conn.execute('INSERT INTO staff(name,email,token_hash,role) VALUES(?,?,?,?)', (s.name, s.email, s.tokenHash, s.role))
+            return cur.lastrowid
+    def deleteStaffAndFutureBookings(self, staffId):
+        self.beginImmediate()
         try:
-            new_id = self.adapter.execute(
-                "INSERT INTO bookings (staff_id, room_id, slot_start) VALUES (?, ?, ?)",
-                (staffId, roomId, slot.isoformat()),
-            )
-        except sqlite3.IntegrityError as exc:
-            raise ConflictError("the room is already booked for that slot") from exc
-        return Booking(id=new_id, slotStart=slot, staff_id=staffId, room_id=roomId)
-
-    def getBooking(self, bookingId: int) -> Booking | None:
-        rows = self.adapter.query(
-            "SELECT id, staff_id, room_id, slot_start FROM bookings WHERE id = ?",
-            (bookingId,),
-        )
-        if not rows:
-            return None
-        return self._rowToBooking(rows[0])
-
-    def deleteBooking(self, bookingId: int) -> None:
-        self.adapter.execute("DELETE FROM bookings WHERE id = ?", (bookingId,))
-
-    def listBookings(
-        self, roomId: int | None = None, date: date | None = None
-    ) -> list[Booking]:
-        sql = "SELECT id, staff_id, room_id, slot_start FROM bookings"
-        clauses: list[str] = []
-        params: list[Any] = []
-        if roomId is not None:
-            clauses.append("room_id = ?")
-            params.append(int(roomId))
-        if date is not None:
-            start = datetime.combine(date, time(0, 0, 0), tzinfo=timezone.utc)
-            end = start + timedelta(days=1)
-            clauses.append("slot_start >= ? AND slot_start < ?")
-            params.append(start.isoformat())
-            params.append(end.isoformat())
-        if clauses:
-            sql += " WHERE " + " AND ".join(clauses)
-        sql += " ORDER BY slot_start ASC, id ASC"
-        rows = self.adapter.query(sql, params)
-        return [self._rowToBooking(row) for row in rows]
-
-    @staticmethod
-    def _rowToBooking(row: sqlite3.Row) -> Booking:
-        slot = datetime.fromisoformat(str(row["slot_start"]))
-        if slot.tzinfo is None:
-            slot = slot.replace(tzinfo=timezone.utc)
-        raw_staff = row["staff_id"]
-        return Booking(
-            id=int(row["id"]),
-            slotStart=slot.astimezone(timezone.utc),
-            staff_id=int(raw_staff) if raw_staff is not None else None,
-            room_id=int(row["room_id"]),
-        )
+            now = datetime.now()
+            today = now.date().isoformat()
+            self.conn.execute('DELETE FROM bookings WHERE staff_id=? AND (booking_date > ? OR (booking_date = ? AND start_hour > ?))', (staffId, today, today, now.hour))
+            self.conn.execute('UPDATE bookings SET staff_id=NULL WHERE staff_id=?', (staffId,))
+            self.conn.execute('DELETE FROM staff WHERE id=?', (staffId,))
+            self.commit()
+        except Exception:
+            self.rollback()
+            raise
+    def anonymizePastBookings(self, staffId):
+        with self.lock:
+            cur = self.conn.execute('UPDATE bookings SET staff_id=NULL WHERE staff_id=?', (staffId,))
+            return cur.rowcount
+    def deleteBookingsEndedBefore(self, cutoff):
+        with self.lock:
+            rows = self.conn.execute('SELECT * FROM bookings').fetchall()
+            ids = []
+            for r in rows:
+                b = self._booking(r)
+                if datetime.combine(b.bookingDate, time(b.endHour)) < cutoff:
+                    ids.append(b.id)
+            for i in ids:
+                self.conn.execute('DELETE FROM bookings WHERE id=?', (i,))
+            return len(ids)
+    def healthCheck(self):
+        try:
+            with self.lock:
+                self.conn.execute('SELECT 1').fetchone()
+            return True
+        except Exception:
+            return False
+    def listOpenRooms(self):
+        with self.lock:
+            rows = self.conn.execute("SELECT * FROM rooms WHERE status='Open' ORDER BY name").fetchall()
+            return [self._room(r) for r in rows]
+    def listStaff(self):
+        with self.lock:
+            rows = self.conn.execute('SELECT * FROM staff ORDER BY id').fetchall()
+            return [self._staff(r) for r in rows]
+    def beginImmediate(self):
+        self.lock.acquire()
+        self.conn.execute('BEGIN IMMEDIATE')
+    def commit(self):
+        try:
+            self.conn.execute('COMMIT')
+        finally:
+            self.lock.release()
+    def rollback(self):
+        try:
+            self.conn.execute('ROLLBACK')
+        finally:
+            self.lock.release()

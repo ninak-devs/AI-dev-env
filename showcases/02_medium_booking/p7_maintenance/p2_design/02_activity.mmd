@@ -1,130 +1,186 @@
 flowchart TD
-    subgraph StaffLane["Staff (User)"]
-        S1(["Start: create booking"])
-        S2["POST /bookings (JSON)"]
-        S2H["POST /ui/bookings (HTML form)"]
-        S3["Read error message (JSON or HTML)"]
-        S4(["End: 201 Created"])
-        S5(["End: request rejected"])
-        S6(["End: 303 redirect to GET /"])
-        S7(["Start: cancel booking"])
-        S8["DELETE /bookings/{id}"]
-        S9(["End: 204 cancelled"])
-        S10(["End: 409 booking kept"])
-        S11(["Start: delete staff"])
-        S12["DELETE /staff/{id}"]
-        S13(["End: 204 deleted"])
-        S14(["End: 409 staff kept"])
-        S15(["Start: browse"])
-        S16["GET / , GET /rooms or GET /bookings"]
-        S17(["End: 200 HTML or JSON"])
-    end
-
-    subgraph OperatorLane["Operator"]
-        O1(["Start"])
-        O2["GET /health"]
-        O3(["End: 200 {status: ok}"])
-    end
-
-    subgraph ApiLane["System / API"]
-        A1["Receive booking request"]
-        A2{"slot_start on a full hour?"}
-        A3{"slot_start in future AND <= 30 days ahead?"}
-        A4["Look up staff and room"]
-        A5{"staff and room exist?"}
-        A6["Insert booking row"]
-        A7{"UNIQUE(room_id, slot_start) violated?"}
-        A14{"HTML form request?"}
-        A8["Return 201 Created (JSON)"]
-        A13["Return 303 with Location /"]
-        A9["Return 400 with error message (JSON or HTML page)"]
-        A10["Return 404 with error message (JSON or HTML page)"]
-        A11["Return 409 with error message (JSON or HTML page)"]
-        A16["HealthHandler returns 200 {status: ok}"]
-        A20["Receive cancellation request"]
-        A21{"booking exists?"}
-        A22{"slot_start >= now + 2 hours?"}
-        A23["Delete booking row"]
-        A24["Return 204 No Content"]
-        A25["Return 404 with error message"]
-        A26["Return 409 ConflictError, booking kept"]
-        A30["Receive staff deletion request"]
-        A31{"staff exists?"}
-        A32{"any booking with slot_start > now?"}
-        A33["Delete staff row and set staff_id NULL on retained past bookings"]
-        A34["Return 204 No Content"]
-        A35["Return 404 with error message"]
-        A36["Return 409 with error message"]
-        A40["Render page or list rows"]
-        A41["Return 200 HTML or JSON"]
-    end
-
-    subgraph DbLane["Database (SQLite)"]
-        D1[("SELECT staff, room")]
-        D2[("INSERT INTO bookings")]
-        D3[("SELECT booking by id")]
-        D4[("DELETE FROM bookings")]
-        D5[("SELECT future bookings of staff")]
-        D6[("DELETE FROM staff; UPDATE bookings SET staff_id = NULL")]
-        D7[("SELECT rooms and bookings")]
-    end
-
-    S1 --> S2
-    S1 --> S2H
-    S2 --> A1
-    S2H --> A1
-    A1 --> A2
-    A2 -->|no| A9
-    A2 -->|yes| A3
-    A3 -->|no| A9
-    A3 -->|yes| A4
-    A4 --> D1
-    D1 --> A5
-    A5 -->|no| A10
-    A5 -->|yes| A6
-    A6 --> D2
-    D2 --> A7
-    A7 -->|yes| A11
-    A7 -->|no| A14
-    A14 -->|yes| A13
-    A14 -->|no| A8
-    A8 --> S4
-    A13 --> S6
-    A9 --> S3
-    A10 --> S3
-    A11 --> S3
-    S3 --> S5
-    S7 --> S8
-    S8 --> A20
-    A20 --> D3
-    D3 --> A21
-    A21 -->|no| A25
-    A21 -->|yes| A22
-    A22 -->|no| A26
-    A22 -->|yes| A23
-    A23 --> D4
-    D4 --> A24
-    A24 --> S9
-    A25 --> S10
-    A26 --> S10
-    S11 --> S12
-    S12 --> A30
-    A30 --> A31
-    A31 -->|no| A35
-    A31 -->|yes| D5
-    D5 --> A32
-    A32 -->|yes| A36
-    A32 -->|no| A33
-    A33 --> D6
-    D6 --> A34
-    A34 --> S13
-    A35 --> S14
-    A36 --> S14
-    S15 --> S16
-    S16 --> A40
-    A40 --> D7
-    D7 --> A41
-    A41 --> S17
-    O1 --> O2
-    O2 --> A16
-    A16 --> O3
+  subgraph ProxyLane["Company Reverse Proxy"]
+    X0(["Receive HTTPS, terminate TLS, forward plain HTTP"])
+    X1{"Path = /health?"}
+    X3{"Path = /session?"}
+    X2(["Health status returned to proxy"])
+  end
+  subgraph StaffLane["Staff Member"]
+    S0(["Start: staff wants a room"])
+    S1["Enter room, weekday, start hour, end hour, optional title (<=60 chars)"]
+    S2["Show error message, nothing stored"]
+    S3["Show confirmed booking with title (JSON or HTML page)"]
+    S4(["End"])
+    S5["Show 'room already booked' with next free hour"]
+    C0(["Start: staff cancels a booking"])
+    C1["Pick own booking and submit cancel"]
+    C2["Show booking removed, hours freed"]
+    L0(["Start: staff lists own bookings"])
+    L1["Request own bookings"]
+    L2["Show own bookings with titles"]
+    H0(["Start: staff opens HTML page"])
+    H1["Paste personal API token into form"]
+    H2["Browse open rooms, free hours and schedule with titles"]
+    H3["Submit booking form with optional title or cancel form"]
+  end
+  subgraph SystemLane["System / API"]
+    P1["Authenticate API token"]
+    D1{"Token valid?"}
+    E1["Return 401 JSON error"]
+    RT["Route request by endpoint"]
+    P2["Validate booking rules including title length"]
+    D2{"Rules valid?"}
+    E2["Return 400 JSON error"]
+    P3["Load room"]
+    D3{"Room exists?"}
+    E7["Return 404 ROOM_NOT_FOUND"]
+    D4{"Room open?"}
+    E3["Return 409 ROOM_CLOSED"]
+    P4["BEGIN IMMEDIATE, check overlap"]
+    D5{"Overlap found?"}
+    P5["Compute next free hour"]
+    D6{"Free hour found?"}
+    E4["Return 409 ROOM_ALREADY_BOOKED with next_free_hour"]
+    E4B["Return 409 ROOM_ALREADY_BOOKED, next_free_hour null"]
+    P6["INSERT booking with title, COMMIT"]
+    P7["Return 201 with booking id and title"]
+    P8["Load booking by id"]
+    D7{"Booking exists?"}
+    E8["Return 404 BOOKING_NOT_FOUND"]
+    D8{"Owned by caller?"}
+    E9["Return 403 FORBIDDEN"]
+    P9["DELETE booking, COMMIT"]
+    P10["Return 204 No Content"]
+    P11["SELECT bookings of authenticated staff"]
+    P12["Return 200 with own bookings and titles"]
+    P13["Probe SQLite connection"]
+    D9{"Database reachable?"}
+    P14["Return 200 healthy"]
+    E10["Return 503 DB_UNAVAILABLE"]
+    P15["Render HTML page with title form, schedule titles, no token"]
+    P16["Set HttpOnly session cookie"]
+    P17["Resolve session cookie to staff"]
+    D10{"Session valid?"}
+    E11["Return 401 and token form"]
+    P1H["Authenticate pasted token"]
+    D1H{"Token valid?"}
+    E1H["Return 401 and token form"]
+    P18["List free hours for chosen room and weekday"]
+  end
+  subgraph AdminLane["Room Administrator"]
+    A0(["Start: admin action"])
+    A1["Submit room create/rename/close, staff create or staff delete"]
+    A2["Check administrator role"]
+    D11{"Administrator?"}
+    E5["Return 403 FORBIDDEN"]
+    A3["Load target room or staff if action needs target (rename/close/delete)"]
+    D12{"Target required and missing?"}
+    E12["Return 404 NOT_FOUND"]
+    D13{"Room create or rename and name duplicate?"}
+    E6["Return 409 DUPLICATE_NAME"]
+    A4["Apply change in one transaction (staff create: insert staff with hashed token; staff delete: remove staff and future bookings, anonymize past bookings)"]
+    A5["Commit change"]
+    A6(["End"])
+  end
+  subgraph SchedulerLane["Scheduler / Retention Job"]
+    R0(["Start: daily tick"])
+    R1["Delete bookings ended more than one year ago"]
+    R2["Log number of deleted bookings"]
+    R3(["End"])
+  end
+  S0 --> S1
+  S1 --> X0
+  C0 --> C1
+  C1 --> X0
+  L0 --> L1
+  L1 --> X0
+  A0 --> A1
+  A1 --> X0
+  H0 --> H1
+  H1 --> X0
+  X0 --> X1
+  X1 -->|"yes"| P13
+  X1 -->|"no"| X3
+  X3 -->|"yes"| P1H
+  X3 -->|"no"| P1
+  P1 --> D1
+  D1 -->|"no"| E1
+  E1 --> S2
+  D1 -->|"yes"| RT
+  RT -->|"POST /bookings"| P2
+  RT -->|"DELETE /bookings/{id}"| P8
+  RT -->|"GET /bookings"| P11
+  RT -->|"GET /"| P15
+  RT -->|"admin endpoints"| A2
+  P2 --> D2
+  D2 -->|"no"| E2
+  E2 --> S2
+  D2 -->|"yes"| P3
+  P3 --> D3
+  D3 -->|"no"| E7
+  E7 --> S2
+  D3 -->|"yes"| D4
+  D4 -->|"no"| E3
+  E3 --> S2
+  D4 -->|"yes"| P4
+  P4 --> D5
+  D5 -->|"yes"| P5
+  P5 --> D6
+  D6 -->|"yes"| E4
+  E4 --> S5
+  D6 -->|"no"| E4B
+  E4B --> S5
+  D5 -->|"no"| P6
+  P6 --> P7
+  P7 --> S3
+  S3 --> S4
+  S5 --> S4
+  S2 --> S4
+  P8 --> D7
+  D7 -->|"no"| E8
+  E8 --> S2
+  D7 -->|"yes"| D8
+  D8 -->|"no"| E9
+  E9 --> S2
+  D8 -->|"yes"| P9
+  P9 --> P10
+  P10 --> C2
+  C2 --> S4
+  P11 --> P12
+  P12 --> L2
+  L2 --> S4
+  P1H --> D1H
+  D1H -->|"no"| E1H
+  E1H --> S2
+  D1H -->|"yes"| P16
+  P16 --> P15
+  P15 --> H2
+  H2 --> P18
+  P18 --> H3
+  H3 --> P17
+  P17 --> D10
+  D10 -->|"no"| E11
+  E11 --> S2
+  D10 -->|"yes, booking form"| P2
+  D10 -->|"yes, cancel form"| P8
+  P13 --> D9
+  D9 -->|"yes"| P14
+  P14 --> X2
+  D9 -->|"no"| E10
+  E10 --> X2
+  A2 --> D11
+  D11 -->|"no"| E5
+  E5 --> A6
+  D11 -->|"yes"| A3
+  A3 --> D12
+  D12 -->|"yes"| E12
+  E12 --> A6
+  D12 -->|"no"| D13
+  D13 -->|"yes"| E6
+  E6 --> A6
+  D13 -->|"no"| A4
+  A4 --> A5
+  A5 --> A6
+  R0 --> R1
+  R1 --> R2
+  R2 --> R3

@@ -1,8 +1,8 @@
 # Changelog
 
-## [2.0.0] - 2026-12-04
+## [1.1.0] - 2026-12-12
 
 ### Additive (CR-1)
-- Added a two-hour minimum cancellation notice in BookingService.cancelBooking, raising ConflictError (HTTP 409) and keeping the booking when its slot starts in less than two hours.
-- Tests: tests/test_cr1_cancel_notice.py
+- Added a persisted booking title of at most 60 characters, validated it, returned it in API responses, and displayed it in the HTML booking schedule and form.
+- Tests: tests/test_cr1_booking_title.py
 

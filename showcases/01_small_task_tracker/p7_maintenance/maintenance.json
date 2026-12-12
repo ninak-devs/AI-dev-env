@@ -3,60 +3,64 @@
   "records": [
     {
       "id": "CR-1",
-      "request": "Overdue warning: tasks already have a due date. When the user runs `list` or `search`, the CLI must automatically print a warning to stderr if there are open tasks whose due date has passed, stating how many and their titles, without the user passing --overdue. Completed tasks and tasks without a due date never trigger the warning, and no warning is printed when nothing is overdue.",
+      "request": "Each task should get a priority of low, normal or high that defaults to normal, can be chosen when creating or editing a task, and the task list should show high-priority tasks first.",
       "status": "closed",
-      "summary": "CR-1 requests automatic stderr overdue warnings on `list` and `search`, which the current CLI does not implement.",
+      "summary": "CR-1 requests adding a low/normal/high priority attribute that defaults to normal, can be chosen when creating or editing a task, is persisted, and causes the task list to show high-priority tasks first.",
       "affected_requirements": [
+        "REQ-1.1",
         "REQ-1.2",
-        "REQ-3.1",
-        "REQ-3.2",
-        "REQ-3.3",
-        "NFR-7"
+        "REQ-1.3",
+        "REQ-3.1"
       ],
       "affected_classes": [
-        "CLI",
+        "Task",
         "TaskService",
+        "TaskCli",
         "TaskRepository",
-        "Task"
+        "SqliteTaskRepository"
       ],
       "reproduction_steps": [
-        "Set `TODO_DB_PATH` to a temporary SQLite database path.",
-        "Run `todo add --title \"Overdue open\" --due 2020-01-01`.",
-        "Run `todo add --title \"Overdue done\" --due 2020-01-01` and then `todo done 2`.",
-        "Run `todo add --title \"Future open\" --due 2999-01-01`.",
-        "Run `todo add --title \"No due open\"`.",
-        "Run `todo list` and capture stdout and stderr separately.",
-        "Run `todo search Overdue` and capture stdout and stderr separately."
+        "Start the app with a fresh local SQLite database and choose 'Create task'.",
+        "Enter a title and description; observe that the CLI prompts only for title and description and offers no priority choice.",
+        "Create three tasks in this order: 'Normal task', 'High task', 'Low task'.",
+        "Choose 'List tasks'; observe that tasks are displayed in id/insertion order rather than high-priority first.",
+        "Inspect the SQLite 'tasks' table schema; observe that there is no priority column.",
+        "Choose 'Edit task' for an existing task; observe that the CLI prompts only for a new title and description and offers no priority change."
       ],
-      "expected_behaviour": "On every `todo list` and `todo search` invocation, without requiring `--overdue`, the CLI must print a warning to stderr if any open tasks have a due date earlier than today, stating the count and titles of those overdue tasks; completed tasks and tasks without a due date must never be included, and no warning must be printed when no open task is overdue.",
-      "actual_behaviour": "The current `todo list` and `todo search` commands never emit an automatic overdue warning; overdue tasks are only filtered when `--overdue` is explicitly supplied, and `TaskService.listOverdue`/`TaskRepository.findOverdue` are not invoked by `list` or `search`.",
+      "expected_behaviour": "Each task should have a priority of low, normal, or high; new tasks should default to normal; the user should be able to choose or change priority during create and edit; the priority should be persisted; and the task list should display high-priority tasks before normal and low-priority tasks.",
+      "actual_behaviour": "The Task model has no priority attribute, the CLI has no priority prompt on create or edit, the SQLite schema has no priority column, and listTasks/findAll returns tasks ordered by id, so priority cannot be set, persisted, or used for sorting.",
       "new_test_files": {
-        "tests/test_cr1_overdue_warning.py": "\"\"\"Tests for CR-1: automatic overdue warning on list and search.\"\"\"\n\nimport re\n\n\ndef _add(run_cli, title, due=None):\n    argv = [\"add\", \"--title\", title]\n    if due is not None:\n        argv += [\"--due\", due]\n    code, out, err = run_cli(argv)\n    assert code == 0\n    return int(out.strip())\n\n\ndef test_list_warns_about_overdue_open_task(run_cli):\n    _add(run_cli, \"Overdue Alpha\", due=\"2020-01-01\")\n    code, out, err = run_cli([\"list\"])\n    assert code == 0\n    assert \"Overdue Alpha\" in err\n    assert re.search(r\"\\b(1|one)\\b\", err, re.IGNORECASE)\n\n\ndef test_list_warning_excludes_completed_and_no_due(run_cli):\n    _add(run_cli, \"Overdue Alpha\", due=\"2020-01-01\")\n    tid = _add(run_cli, \"Overdue Beta\", due=\"2020-01-01\")\n    run_cli([\"done\", str(tid)])\n    _add(run_cli, \"Future Gamma\", due=\"2999-01-01\")\n    _add(run_cli, \"NoDue Delta\")\n    code, out, err = run_cli([\"list\"])\n    assert code == 0\n    assert \"Overdue Alpha\" in err\n    assert \"Overdue Beta\" not in err\n    assert \"Future Gamma\" not in err\n    assert \"NoDue Delta\" not in err\n    assert re.search(r\"\\b(1|one)\\b\", err, re.IGNORECASE)\n\n\ndef test_list_warning_count_multiple(run_cli):\n    _add(run_cli, \"Overdue Alpha\", due=\"2020-01-01\")\n    _add(run_cli, \"Overdue Beta\", due=\"2020-01-01\")\n    code, out, err = run_cli([\"list\"])\n    assert code == 0\n    assert \"Overdue Alpha\" in err\n    assert \"Overdue Beta\" in err\n    assert re.search(r\"\\b(2|two)\\b\", err, re.IGNORECASE)\n\n\ndef test_list_warns_even_with_done_filter(run_cli):\n    _add(run_cli, \"Overdue Alpha\", due=\"2020-01-01\")\n    code, out, err = run_cli([\"list\", \"--done\"])\n    assert code == 0\n    assert \"Overdue Alpha\" in err\n    assert \"Overdue Alpha\" not in out\n\n\ndef test_search_warns_about_overdue_open_task(run_cli):\n    _add(run_cli, \"Overdue Alpha\", due=\"2020-01-01\")\n    code, out, err = run_cli([\"search\", \"Overdue\"])\n    assert code == 0\n    assert \"Overdue Alpha\" in err\n    assert re.search(r\"\\b(1|one)\\b\", err, re.IGNORECASE)\n\n\ndef test_search_warning_excludes_completed_and_no_due(run_cli):\n    _add(run_cli, \"Overdue Alpha\", due=\"2020-01-01\")\n    tid = _add(run_cli, \"Overdue Beta\", due=\"2020-01-01\")\n    run_cli([\"done\", str(tid)])\n    _add(run_cli, \"Future Gamma\", due=\"2999-01-01\")\n    _add(run_cli, \"NoDue Delta\")\n    code, out, err = run_cli([\"search\", \"Overdue\"])\n    assert code == 0\n    assert \"Overdue Alpha\" in err\n    assert \"Overdue Beta\" not in err\n    assert \"Future Gamma\" not in err\n    assert \"NoDue Delta\" not in err\n    assert re.search(r\"\\b(1|one)\\b\", err, re.IGNORECASE)\n\n\ndef test_search_warns_even_when_query_matches_nothing(run_cli):\n    _add(run_cli, \"Overdue Alpha\", due=\"2020-01-01\")\n    code, out, err = run_cli([\"search\", \"zzz\"])\n    assert code == 0\n    assert \"Overdue Alpha\" in err\n\n\ndef test_search_warns_even_with_state_filter(run_cli):\n    _add(run_cli, \"Overdue Alpha\", due=\"2020-01-01\")\n    code, out, err = run_cli([\"search\", \"--state\", \"done\"])\n    assert code == 0\n    assert \"Overdue Alpha\" in err\n"
+        "tests/test_cr1_priority.py": "'''Tests for CR-1: task priority (low/normal/high) and ordering.'''\nfrom __future__ import annotations\n\nimport sqlite3\n\nimport pytest\n\nfrom app.cli import TaskCli\nfrom app.models import Task, TaskPriority\nfrom app.repository import SqliteTaskRepository\nfrom app.service import SearchService, TaskService\n\n\n@pytest.fixture\ndef cli(repo):\n    return TaskCli(TaskService(repo), SearchService(repo))\n\n\ndef _run_cli(cli, monkeypatch, menu_choices, *, title='', description='', priority='', task_id=None):\n    menu_iter = iter(menu_choices)\n    prompts = []\n\n    def fake_input(prompt=''):\n        prompts.append(prompt)\n        p = prompt.lower()\n        if 'choose an option' in p:\n            return next(menu_iter)\n        if 'task id' in p:\n            return str(task_id)\n        if 'title' in p:\n            return title\n        if 'description' in p:\n            return description\n        if 'priority' in p:\n            return priority\n        return ''\n\n    monkeypatch.setattr('builtins.input', fake_input)\n    cli.run()\n    return prompts\n\n\ndef test_new_task_defaults_to_normal_priority():\n    task = Task(title='Something')\n    assert task.priority is TaskPriority.Normal\n\n\ndef test_create_task_defaults_to_normal_priority(service):\n    task = service.createTask('Normal task')\n    assert task.priority is TaskPriority.Normal\n    assert service.listTasks()[0].priority is TaskPriority.Normal\n\n\ndef test_create_task_with_high_priority(service):\n    task = service.createTask('High task', 'desc', priority=TaskPriority.High)\n    assert task.priority is TaskPriority.High\n    stored = service.listTasks()[0]\n    assert stored.priority is TaskPriority.High\n\n\ndef test_create_task_with_low_priority(service):\n    task = service.createTask('Low task', priority=TaskPriority.Low)\n    assert task.priority is TaskPriority.Low\n    assert service.listTasks()[0].priority is TaskPriority.Low\n\n\ndef test_edit_task_changes_priority(service):\n    task = service.createTask('Task', 'desc')\n    updated = service.editTask(task.id, 'Task', 'desc', priority=TaskPriority.High)\n    assert updated.priority is TaskPriority.High\n    assert service.listTasks()[0].priority is TaskPriority.High\n\n\ndef test_edit_task_can_set_low_priority(service):\n    task = service.createTask('Task', priority=TaskPriority.High)\n    updated = service.editTask(task.id, 'Task', priority=TaskPriority.Low)\n    assert updated.priority is TaskPriority.Low\n    assert service.listTasks()[0].priority is TaskPriority.Low\n\n\ndef test_list_tasks_orders_high_priority_first(service):\n    service.createTask('Normal task')\n    service.createTask('High task', priority=TaskPriority.High)\n    service.createTask('Low task', priority=TaskPriority.Low)\n    titles = [t.title for t in service.listTasks()]\n    assert titles == ['High task', 'Normal task', 'Low task']\n\n\ndef test_list_tasks_orders_same_priority_by_id(service):\n    service.createTask('High A', priority=TaskPriority.High)\n    service.createTask('High B', priority=TaskPriority.High)\n    service.createTask('Normal', priority=TaskPriority.Normal)\n    titles = [t.title for t in service.listTasks()]\n    assert titles == ['High A', 'High B', 'Normal']\n\n\ndef test_repository_find_all_orders_high_priority_first(repo):\n    repo.save(Task(title='Normal'))\n    repo.save(Task(title='High', priority=TaskPriority.High))\n    repo.save(Task(title='Low', priority=TaskPriority.Low))\n    assert [t.title for t in repo.findAll()] == ['High', 'Normal', 'Low']\n\n\ndef test_priority_survives_restart(tmp_path):\n    path = str(tmp_path / 'todo.db')\n    repo = SqliteTaskRepository(path)\n    repo.open()\n    service = TaskService(repo)\n    service.createTask('High task', priority=TaskPriority.High)\n\n    repo2 = SqliteTaskRepository(path)\n    repo2.open()\n    service2 = TaskService(repo2)\n    stored = service2.listTasks()[0]\n    assert stored.priority is TaskPriority.High\n\n\ndef test_schema_has_priority_column(repo, db_path):\n    conn = sqlite3.connect(db_path)\n    try:\n        columns = [row[1] for row in conn.execute('PRAGMA table_info(tasks)')]\n    finally:\n        conn.close()\n    assert 'priority' in columns\n\n\ndef test_cli_prompts_for_priority_on_create(cli, repo, monkeypatch, capsys):\n    prompts = _run_cli(\n        cli,\n        monkeypatch,\n        ['2', '0'],\n        title='Task',\n        description='',\n        priority='normal',\n    )\n    assert any('priority' in p.lower() for p in prompts)\n\n\ndef test_cli_create_task_with_high_priority(cli, repo, monkeypatch, capsys):\n    _run_cli(\n        cli,\n        monkeypatch,\n        ['2', '0'],\n        title='High task',\n        description='desc',\n        priority='high',\n    )\n    tasks = repo.findAll()\n    assert len(tasks) == 1\n    assert tasks[0].priority is TaskPriority.High\n\n\ndef test_cli_create_task_defaults_to_normal_priority(cli, repo, monkeypatch, capsys):\n    _run_cli(\n        cli,\n        monkeypatch,\n        ['2', '0'],\n        title='Normal task',\n        description='',\n        priority='',\n    )\n    tasks = repo.findAll()\n    assert len(tasks) == 1\n    assert tasks[0].priority is TaskPriority.Normal\n\n\ndef test_cli_prompts_for_priority_on_edit(cli, service, monkeypatch, capsys):\n    task = service.createTask('Task', 'desc')\n    prompts = _run_cli(\n        cli,\n        monkeypatch,\n        ['3', '0'],\n        title='Task',\n        description='desc',\n        priority='normal',\n        task_id=task.id,\n    )\n    assert any('priority' in p.lower() for p in prompts)\n\n\ndef test_cli_edit_task_changes_priority(cli, service, repo, monkeypatch, capsys):\n    task = service.createTask('Task', 'desc')\n    _run_cli(\n        cli,\n        monkeypatch,\n        ['3', '0'],\n        title='Task',\n        description='desc',\n        priority='high',\n        task_id=task.id,\n    )\n    stored = repo.findAll()[0]\n    assert stored.priority is TaskPriority.High\n"
       },
       "red_confirmed": true,
-      "red_run": "RED as expected: 8 new test(s) fail.\nFAILED ../dev::test_list_warns_about_overdue_open_task - AssertionError: asse...\nFAILED ../dev::test_list_warning_excludes_completed_and_no_due - AssertionErr...\nFAILED ../dev::test_list_warning_count_multiple - AssertionError: assert 'Ove...\nFAILED ../dev::test_list_warns_even_with_done_filter - AssertionError: assert...\nFAILED ../dev::test_search_warns_about_overdue_open_task - AssertionError: as...",
-      "fix_summary": "Added automatic stderr overdue warnings to the list and search CLI commands using the existing TaskService.listOverdue method.",
+      "red_run": "RED as expected: 1 new test(s) fail.\nERROR tests/test_cr1_priority.py",
+      "fix_summary": "Added persisted low/normal/high task priority with normal default, create/edit support, CLI prompts, and high-priority-first ordering.",
       "changed_files": [
-        "app/cli.py"
+        "app/cli.py",
+        "app/models.py",
+        "app/repository.py",
+        "app/service.py"
       ],
       "green_confirmed": true,
-      "green_run": "GREEN: all 14 test files pass, coverage 90%, self-healing attempts 0.",
+      "green_run": "GREEN: all 11 test files pass, coverage 94%, self-healing attempts 0.",
       "category": "additive",
       "bump": "minor",
-      "rationale": "The change adds new user-visible behavior (automatic overdue warnings on `list` and `search`) without altering existing public APIs, so it is additive maintenance. Since this is backwards-compatible new functionality rather than a fix or breaking change, the appropriate SemVer bump is minor.",
-      "api_changes": [],
+      "rationale": "The change adds new task priority functionality, including a new public TaskPriority API, without altering existing behavior in a breaking way. This is backwards-compatible new functionality, so it warrants a minor version bump.",
+      "api_changes": [
+        "added TaskPriority"
+      ],
       "version_before": "1.0.0",
       "version_after": "1.1.0",
       "aligned_artefacts": [
         "requirements",
         "all seven diagrams (P3 refine)",
-        "class diagram (aligned to code: Priority, SearchCriteria.state, Task.state, Task.delete, Task.edit, Task.update)",
         "code",
         "tests",
-        "CHANGELOG.md"
+        "CHANGELOG.md",
+        "deployment (regenerated in P6)"
       ],
-      "changelog_entry": "## [1.1.0] - 2026-12-05\n\n### Additive (CR-1)\n- Added automatic stderr overdue warnings to the list and search CLI commands using the existing TaskService.listOverdue method.\n- Tests: tests/test_cr1_overdue_warning.py\n",
-      "commit_message": "feat: added automatic stderr overdue warnings to the list and search...\n\nMaintenance CR-1 (additive, minor): 1.0.0 -> 1.1.0\n\nRequest: Overdue warning: tasks already have a due date. When the user runs `list` or `search`, the CLI must automatically print a warning to stderr if there are open tasks whose due date has passed, stating how many and their titles, without the user passing --overdue. Completed tasks and tasks without a due date never trigger the warning, and no warning is printed when nothing is overdue.\nFix: Added automatic stderr overdue warnings to the list and search CLI commands using the existing TaskService.listOverdue method.\nAligned in this commit: requirements, all seven diagrams (P3 refine), class diagram (aligned to code: Priority, SearchCriteria.state, Task.state, Task.delete, Task.edit, Task.update), code, tests, CHANGELOG.md\nNew tests: tests/test_cr1_overdue_warning.py\n"
+      "changelog_entry": "## [1.1.0] - 2026-12-12\n\n### Additive (CR-1)\n- Added persisted low/normal/high task priority with normal default, create/edit support, CLI prompts, and high-priority-first ordering.\n- Public API: added TaskPriority\n- Tests: tests/test_cr1_priority.py\n",
+      "commit_message": "feat: added persisted low/normal/high task priority with normal defau...\n\nMaintenance CR-1 (additive, minor): 1.0.0 -> 1.1.0\n\nRequest: Each task should get a priority of low, normal or high that defaults to normal, can be chosen when creating or editing a task, and the task list should show high-priority tasks first.\nFix: Added persisted low/normal/high task priority with normal default, create/edit support, CLI prompts, and high-priority-first ordering.\nAligned in this commit: requirements, all seven diagrams (P3 refine), code, tests, CHANGELOG.md, deployment (regenerated in P6)\nNew tests: tests/test_cr1_priority.py\n"
     }
   ]
 }

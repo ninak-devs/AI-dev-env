@@ -1,15 +1,11 @@
 #!/bin/sh
 set -eu
-export PORT="${PORT:-8000}"
-python3 -c '
-import os, sys, urllib.request
-port = os.environ.get("PORT", "8000")
+PORT="${PORT:-8000}"
+export PORT
+python3 -c 'import os,sys,urllib.request
+port=os.environ.get("PORT","8000")
 try:
-    with urllib.request.urlopen("http://127.0.0.1:" + port + "/health", timeout=3) as r:
-        body = r.read().decode("utf-8", "replace")
-    if r.status == 200 and "status" in body and "ok" in body:
-        sys.exit(0)
-except Exception as e:
-    print(e, file=sys.stderr)
-sys.exit(1)
-'
+    r=urllib.request.urlopen("http://127.0.0.1:%s/health"%port, timeout=3)
+    sys.exit(0 if r.status==200 else 1)
+except Exception:
+    sys.exit(1)'

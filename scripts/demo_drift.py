@@ -27,7 +27,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 MODELS = ROOT / "showcases" / "01_small_task_tracker" / "p4_code" / "app" / "models.py"
-ANCHOR = "    def reopen(self) -> None:\n"
+ANCHOR = "    def toggleStatus(self) -> None:\n"
 METHOD = (
     "    def isCompleted(self) -> bool:\n"
     "        return self.status == TaskStatus.Completed\n"

@@ -1,241 +1,257 @@
-"""SQLite persistence layer for the to-do list application."""
-
+"""Persistence layer: TaskRepository interface and its SQLite implementation."""
 from __future__ import annotations
 
 import os
 import sqlite3
-from contextlib import contextmanager
-from datetime import date, datetime
-from typing import Iterator, Optional
+from abc import ABC, abstractmethod
+from datetime import datetime, timezone
+from typing import Optional
 
-from .models import Priority, SearchCriteria, Tag, Task, TaskStatus
+from .models import (
+    SearchQuery,
+    StatusFilter,
+    StorageError,
+    Task,
+    TaskNotFoundError,
+    TaskPriority,
+    TaskStatus,
+)
 
-SCHEMA = """
+_CREATE_TABLE = """
 CREATE TABLE IF NOT EXISTS tasks (
-    id INTEGER PRIMARY KEY AUTOINCREMENT,
-    title TEXT NOT NULL,
-    state TEXT NOT NULL CHECK (state IN ('open', 'done')),
-    priority TEXT NOT NULL CHECK (priority IN ('low', 'medium', 'high')),
-    created_at TEXT NOT NULL,
-    completed_at TEXT NULL,
-    due_date TEXT NULL
-);
-
-CREATE TABLE IF NOT EXISTS tags (
-    task_id INTEGER NOT NULL REFERENCES tasks(id) ON DELETE CASCADE,
-    tag TEXT NOT NULL,
-    PRIMARY KEY (task_id, tag)
-);
-
-CREATE INDEX IF NOT EXISTS idx_tasks_title ON tasks (title);
-CREATE INDEX IF NOT EXISTS idx_tags_tag ON tags (tag);
+    id          INTEGER PRIMARY KEY AUTOINCREMENT,
+    title       TEXT    NOT NULL,
+    description TEXT    NOT NULL DEFAULT '',
+    status      TEXT    NOT NULL,
+    priority    TEXT    NOT NULL DEFAULT 'Normal',
+    created_at  TEXT    NOT NULL,
+    updated_at  TEXT    NOT NULL
+)
 """
 
+_ORDER_BY = (
+    " ORDER BY CASE priority"
+    " WHEN 'High' THEN 0"
+    " WHEN 'Normal' THEN 1"
+    " WHEN 'Low' THEN 2"
+    " ELSE 1 END, id"
+)
 
-class StorageError(Exception):
-    """Raised when the SQLite storage layer cannot be used."""
+
+def _row_to_task(row: sqlite3.Row) -> Task:
+    return Task(
+        id=int(row["id"]),
+        title=row["title"],
+        description=row["description"] or "",
+        status=TaskStatus(row["status"]),
+        createdAt=datetime.fromisoformat(row["created_at"]),
+        updatedAt=datetime.fromisoformat(row["updated_at"]),
+        priority=TaskPriority(row["priority"]),
+    )
 
 
-class TaskRepository:
-    def __init__(self, db_path: Optional[str] = None) -> None:
-        self.db_path = db_path or os.environ.get("TODO_DB_PATH", "./todo.db")
-        self._ensure_schema()
+class TaskRepository(ABC):
+    """Abstract persistence contract for tasks."""
 
-    @contextmanager
-    def _connection(self) -> Iterator[sqlite3.Connection]:
-        conn = self._connect()
+    @abstractmethod
+    def open(self) -> bool:
+        """Open the underlying store. Raises StorageError on failure."""
+
+    @abstractmethod
+    def findAll(self) -> list[Task]:
+        """Return every stored task."""
+
+    @abstractmethod
+    def findById(self, taskId: int) -> Task:
+        """Return one task or raise TaskNotFoundError."""
+
+    @abstractmethod
+    def save(self, task: Task) -> Task:
+        """Insert or update *task* and return it with its id populated."""
+
+    @abstractmethod
+    def delete(self, taskId: int) -> None:
+        """Delete a task or raise TaskNotFoundError."""
+
+    @abstractmethod
+    def search(self, query: SearchQuery) -> list[Task]:
+        """Return tasks matching the query text and completion filter."""
+
+
+class SqliteTaskRepository(TaskRepository):
+    """Single-file local SQLite implementation of TaskRepository."""
+
+    def __init__(self, dbPath: str) -> None:
+        if not isinstance(dbPath, str) or not dbPath.strip():
+            raise ValueError("dbPath must be a non-empty string")
+        self._dbPath = dbPath
+        self._conn: Optional[sqlite3.Connection] = None
+
+    @property
+    def dbPath(self) -> str:
+        return self._dbPath
+
+    def open(self) -> bool:
+        if self._conn is not None:
+            return True
+
+        path = self._dbPath
         try:
-            yield conn
+            if os.path.exists(path):
+                if not os.path.isfile(path):
+                    raise StorageError(
+                        f"Cannot open data file '{path}': it is not a regular file."
+                    )
+                if not os.access(path, os.R_OK | os.W_OK):
+                    raise StorageError(
+                        f"Cannot open data file '{path}': permission denied."
+                    )
+            else:
+                parent = os.path.dirname(os.path.abspath(path))
+                if not os.path.isdir(parent):
+                    raise StorageError(
+                        f"Cannot open data file '{path}': directory does not exist."
+                    )
+        except OSError as exc:
+            raise StorageError(f"Cannot open data file '{path}': {exc}") from exc
+
+        conn: Optional[sqlite3.Connection] = None
+        try:
+            conn = sqlite3.connect(path)
+            conn.row_factory = sqlite3.Row
+            conn.execute(_CREATE_TABLE)
+            columns = {row[1] for row in conn.execute("PRAGMA table_info(tasks)")}
+            if "priority" not in columns:
+                conn.execute(
+                    "ALTER TABLE tasks ADD COLUMN priority TEXT NOT NULL DEFAULT 'Normal'"
+                )
             conn.commit()
-        except Exception:
-            conn.rollback()
-            raise
-        finally:
-            conn.close()
-
-    def _connect(self) -> sqlite3.Connection:
-        try:
-            conn = sqlite3.connect(self.db_path, timeout=5.0)
-            conn.execute("PRAGMA foreign_keys = ON")
-            return conn
         except sqlite3.Error as exc:
-            raise StorageError(f"cannot open database {self.db_path}: {exc}") from exc
-
-    def _ensure_schema(self) -> None:
-        existed = os.path.exists(self.db_path)
-        try:
-            conn = self._connect()
-            try:
-                conn.executescript(SCHEMA)
-                conn.commit()
-            finally:
+            if conn is not None:
                 conn.close()
-        except StorageError:
-            raise
-        except sqlite3.Error as exc:
-            raise StorageError(
-                f"cannot initialise database {self.db_path}: {exc}"
-            ) from exc
-        if not existed:
-            try:
-                os.chmod(self.db_path, 0o600)
-            except OSError:
-                pass
+            raise StorageError(f"Cannot open data file '{path}': {exc}") from exc
 
-    def _row_to_task(self, conn: sqlite3.Connection, row: tuple) -> Task:
-        task_id, title, state, priority, created_at, completed_at, due_date = row
-        tag_rows = conn.execute(
-            "SELECT tag FROM tags WHERE task_id = ? ORDER BY tag", (task_id,)
-        ).fetchall()
-        return Task(
-            id=task_id,
-            title=title,
-            priority=Priority.parse(priority),
-            status=TaskStatus.parse(state),
-            dueDate=datetime.fromisoformat(due_date) if due_date else None,
-            createdAt=datetime.fromisoformat(created_at),
-            tags=[Tag(tag_row[0]) for tag_row in tag_rows],
-            completedAt=datetime.fromisoformat(completed_at) if completed_at else None,
-        )
-
-    def insert(self, task: Task) -> int:
         try:
-            with self._connection() as conn:
+            os.chmod(path, 0o600)
+        except OSError:
+            pass
+
+        self._conn = conn
+        return True
+
+    def _require_conn(self) -> sqlite3.Connection:
+        if self._conn is None:
+            raise StorageError("The task database is not open.")
+        return self._conn
+
+    def findAll(self) -> list[Task]:
+        conn = self._require_conn()
+        try:
+            rows = conn.execute("SELECT * FROM tasks" + _ORDER_BY).fetchall()
+        except sqlite3.Error as exc:
+            raise StorageError(f"Could not read tasks: {exc}") from exc
+        return [_row_to_task(row) for row in rows]
+
+    def findById(self, taskId: int) -> Task:
+        conn = self._require_conn()
+        try:
+            row = conn.execute("SELECT * FROM tasks WHERE id = ?", (taskId,)).fetchone()
+        except sqlite3.Error as exc:
+            raise StorageError(f"Could not read task {taskId}: {exc}") from exc
+        if row is None:
+            raise TaskNotFoundError(f"No task with id {taskId}.")
+        return _row_to_task(row)
+
+    def save(self, task: Task) -> Task:
+        if not isinstance(task, Task):
+            raise TypeError("save() expects a Task instance")
+        conn = self._require_conn()
+        now = datetime.now(timezone.utc)
+        try:
+            if task.id is None:
                 cursor = conn.execute(
-                    "INSERT INTO tasks (title, state, priority, created_at, completed_at, due_date) "
+                    "INSERT INTO tasks (title, description, status, priority, created_at, updated_at) "
                     "VALUES (?, ?, ?, ?, ?, ?)",
                     (
                         task.title,
+                        task.description,
                         task.status.value,
                         task.priority.value,
                         task.createdAt.isoformat(),
-                        task.completedAt.isoformat() if task.completedAt else None,
-                        task.dueDate.isoformat() if task.dueDate else None,
+                        now.isoformat(),
                     ),
                 )
-                task_id = int(cursor.lastrowid)
-                for tag in task.tags:
-                    conn.execute(
-                        "INSERT OR IGNORE INTO tags (task_id, tag) VALUES (?, ?)",
-                        (task_id, tag.name),
-                    )
-        except sqlite3.Error as exc:
-            raise StorageError(
-                f"database write failed at {self.db_path}: {exc}"
-            ) from exc
-        task.id = task_id
-        return task_id
-
-    def update(self, task: Task) -> None:
-        if task.id is None:
-            raise StorageError("cannot update a task without an id")
-        try:
-            with self._connection() as conn:
+                task.id = int(cursor.lastrowid)
+                task.updatedAt = now
+                conn.commit()
+            else:
                 cursor = conn.execute(
-                    "UPDATE tasks SET title = ?, state = ?, priority = ?, "
-                    "completed_at = ?, due_date = ? WHERE id = ?",
+                    "UPDATE tasks SET title = ?, description = ?, status = ?, priority = ?, updated_at = ? "
+                    "WHERE id = ?",
                     (
                         task.title,
+                        task.description,
                         task.status.value,
                         task.priority.value,
-                        task.completedAt.isoformat() if task.completedAt else None,
-                        task.dueDate.isoformat() if task.dueDate else None,
+                        now.isoformat(),
                         task.id,
                     ),
                 )
                 if cursor.rowcount == 0:
-                    raise StorageError(f"task {task.id} not found in {self.db_path}")
-                conn.execute("DELETE FROM tags WHERE task_id = ?", (task.id,))
-                for tag in task.tags:
-                    conn.execute(
-                        "INSERT OR IGNORE INTO tags (task_id, tag) VALUES (?, ?)",
-                        (task.id, tag.name),
-                    )
+                    conn.rollback()
+                    raise TaskNotFoundError(f"No task with id {task.id}.")
+                task.updatedAt = now
+                conn.commit()
         except sqlite3.Error as exc:
-            raise StorageError(
-                f"database write failed at {self.db_path}: {exc}"
-            ) from exc
+            conn.rollback()
+            raise StorageError(f"Could not save task: {exc}") from exc
+        return task
 
-    def deleteById(self, task_id: int) -> None:
+    def delete(self, taskId: int) -> None:
+        conn = self._require_conn()
         try:
-            with self._connection() as conn:
-                cursor = conn.execute("DELETE FROM tasks WHERE id = ?", (task_id,))
-                if cursor.rowcount == 0:
-                    raise StorageError(f"task {task_id} not found in {self.db_path}")
+            cursor = conn.execute("DELETE FROM tasks WHERE id = ?", (taskId,))
+            if cursor.rowcount == 0:
+                conn.rollback()
+                raise TaskNotFoundError(f"No task with id {taskId}.")
+            conn.commit()
         except sqlite3.Error as exc:
-            raise StorageError(
-                f"database write failed at {self.db_path}: {exc}"
-            ) from exc
+            conn.rollback()
+            raise StorageError(f"Could not delete task {taskId}: {exc}") from exc
 
-    def findById(self, task_id: int) -> Optional[Task]:
-        try:
-            with self._connection() as conn:
-                row = conn.execute(
-                    "SELECT id, title, state, priority, created_at, completed_at, due_date "
-                    "FROM tasks WHERE id = ?",
-                    (task_id,),
-                ).fetchone()
-                if row is None:
-                    return None
-                return self._row_to_task(conn, row)
-        except sqlite3.Error as exc:
-            raise StorageError(
-                f"database read failed at {self.db_path}: {exc}"
-            ) from exc
+    def search(self, query: SearchQuery) -> list[Task]:
+        if not isinstance(query, SearchQuery):
+            raise TypeError("search() expects a SearchQuery instance")
+        conn = self._require_conn()
 
-    def findAll(self, criteria: Optional[SearchCriteria] = None) -> list[Task]:
-        return self.search(criteria or SearchCriteria())
-
-    def search(self, criteria: SearchCriteria) -> list[Task]:
-        clauses: list[str] = []
+        sql = "SELECT * FROM tasks WHERE 1 = 1"
         params: list[object] = []
-        if criteria.query:
-            clauses.append("LOWER(t.title) LIKE ?")
-            params.append(f"%{criteria.query.strip().lower()}%")
-        if criteria.priority is not None:
-            clauses.append("t.priority = ?")
-            params.append(criteria.priority.value)
-        if criteria.status is not None:
-            clauses.append("t.state = ?")
-            params.append(criteria.status.value)
-        if criteria.overdueOnly:
-            clauses.append(
-                "t.due_date IS NOT NULL AND t.state = 'open' AND t.due_date < ?"
-            )
-            params.append(date.today().isoformat())
-        for tag in criteria.tags:
-            clauses.append(
-                "EXISTS (SELECT 1 FROM tags x WHERE x.task_id = t.id AND x.tag = ?)"
-            )
-            params.append(str(tag).strip().lower())
-        sql = (
-            "SELECT t.id, t.title, t.state, t.priority, t.created_at, "
-            "t.completed_at, t.due_date FROM tasks t"
-        )
-        if clauses:
-            sql += " WHERE " + " AND ".join(clauses)
-        sql += " ORDER BY t.created_at ASC, t.id ASC"
-        try:
-            with self._connection() as conn:
-                rows = conn.execute(sql, params).fetchall()
-                return [self._row_to_task(conn, row) for row in rows]
-        except sqlite3.Error as exc:
-            raise StorageError(
-                f"database read failed at {self.db_path}: {exc}"
-            ) from exc
 
-    def findOverdue(self, today: date | datetime) -> list[Task]:
-        reference = today.date() if isinstance(today, datetime) else today
+        if not query.isBlank():
+            needle = query.text.strip().lower()
+            escaped = (
+                needle.replace("\\", "\\\\")
+                .replace("%", "\\%")
+                .replace("_", "\\_")
+            )
+            pattern = f"%{escaped}%"
+            sql += (
+                " AND (lower(title) LIKE ? ESCAPE '\\'"
+                " OR lower(description) LIKE ? ESCAPE '\\')"
+            )
+            params.extend([pattern, pattern])
+
+        if query.filter is StatusFilter.OpenOnly:
+            sql += " AND status = ?"
+            params.append(TaskStatus.Open.value)
+        elif query.filter is StatusFilter.CompletedOnly:
+            sql += " AND status = ?"
+            params.append(TaskStatus.Completed.value)
+
+        sql += _ORDER_BY
+
         try:
-            with self._connection() as conn:
-                rows = conn.execute(
-                    "SELECT id, title, state, priority, created_at, completed_at, due_date "
-                    "FROM tasks WHERE due_date IS NOT NULL AND state = 'open' "
-                    "AND due_date < ? ORDER BY created_at ASC, id ASC",
-                    (reference.isoformat(),),
-                ).fetchall()
-                return [self._row_to_task(conn, row) for row in rows]
+            rows = conn.execute(sql, params).fetchall()
         except sqlite3.Error as exc:
-            raise StorageError(
-                f"database read failed at {self.db_path}: {exc}"
-            ) from exc
+            raise StorageError(f"Could not search tasks: {exc}") from exc
+        return [_row_to_task(row) for row in rows]

@@ -1,35 +1,28 @@
-from __future__ import annotations
-
-import uuid
-
 import pytest
 
-from tests.helpers import ServerHandle, build_server
+from app.repository import SqliteRepository
+from app.service import (
+    TokenAuthenticator, SessionStore, BookingService, RoomService, StaffService,
+)
+from app.web import BookingHttpHandler
 
 
 @pytest.fixture
-def api(tmp_path):
-    db_path = str(tmp_path / "test.db")
-    server, thread = build_server(db_path)
-    handle = ServerHandle(server, thread, db_path)
-    try:
-        yield handle
-    finally:
-        handle.stop()
+def repo(tmp_path):
+    return SqliteRepository(str(tmp_path / 'test.db'))
 
 
 @pytest.fixture
-def make_server(tmp_path):
-    handles = []
+def services(repo):
+    auth = TokenAuthenticator(repo)
+    sessions = SessionStore(repo)
+    bs = BookingService(repo)
+    rs = RoomService(repo)
+    ss = StaffService(repo)
+    return auth, sessions, bs, rs, ss
 
-    def _make(db_path=None):
-        if db_path is None:
-            db_path = str(tmp_path / f"db_{uuid.uuid4().hex}.sqlite")
-        server, thread = build_server(db_path)
-        handle = ServerHandle(server, thread, db_path)
-        handles.append(handle)
-        return handle
 
-    yield _make
-    for handle in handles:
-        handle.stop()
+@pytest.fixture
+def app(repo, services):
+    auth, sessions, bs, rs, ss = services
+    return BookingHttpHandler(repo, auth, sessions, bs, rs, ss)

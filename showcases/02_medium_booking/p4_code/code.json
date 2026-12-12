@@ -1,11 +1,11 @@
 {
   "files": {
-    "README.md": "# Meeting Room Booking API\n\nA small single-process HTTP service for booking meeting rooms in one-hour\nslots. It is built **only from the Python standard library**\n(`http.server.ThreadingHTTPServer`, `sqlite3`, `json`) and stores its data in a\nSQLite file.\n\n## Security limitation\n\n**This API has no authentication and no authorization.** Every endpoint accepts\nanonymous requests. It must be deployed **only on a trusted internal network**.\nThis is a documented limitation of this version.\n\n## Configuration\n\n| Environment variable | Default            | Meaning                          |\n| -------------------- | ------------------ | -------------------------------- |\n| `PORT`               | `8000`             | HTTP listening port              |\n| `HOST`               | `0.0.0.0`          | HTTP listening address           |\n| `BOOKING_DB_PATH`    | `/tmp/booking.db`  | Path of the SQLite database file |\n\n## Running\n\n```bash\npython -m app.cli\n```\n\n## Endpoints\n\n### `GET /`\n\nServer-rendered HTML overview page (no JavaScript framework, no external\nclient-side dependency). Lists all rooms and all bookings and contains a form\nthat submits to `POST /ui/bookings`.\n\n* Success: `200` `text/html`\n\n### `GET /health`\n\nHealth check. Does not modify any data.\n\n* Success: `200` `application/json` `{\"status\": \"ok\"}`\n\n### `POST /staff`\n\nCreate a staff record.\n\n* Request body (JSON): `{\"email\": \"alice@example.com\"}`\n* Success: `201` `application/json` `{\"id\": 1, \"email\": \"alice@example.com\"}`\n* Errors: `400` (missing, empty or non-string `email`)\n\n### `GET /staff/{id}`\n\nRetrieve a staff record.\n\n* Success: `200` `application/json` `{\"id\": 1, \"email\": \"alice@example.com\"}`\n* Errors: `404` (unknown id)\n\n### `DELETE /staff/{id}`\n\nDelete a staff record and its email address. Blocked while the staff member has\nat least one future booking. Past bookings are retained with `staff_id` set to\n`NULL`.\n\n* Success: `204` (no body)\n* Errors: `404` (unknown id), `409` (staff member has future bookings)\n\n### `POST /rooms`\n\nCreate a meeting room.\n\n* Request body (JSON): `{\"name\": \"Meeting Room A\"}`\n* Success: `201` `application/json` `{\"id\": 1, \"name\": \"Meeting Room A\"}`\n* Errors: `400` (missing, empty or non-string `name`)\n\n### `GET /rooms`\n\nList all rooms.\n\n* Success: `200` `application/json` `[{\"id\": 1, \"name\": \"Meeting Room A\"}]`\n\n### `POST /bookings`\n\nCreate exactly one booking for one hourly slot.\n\n* Request body (JSON): `{\"staff_id\": 1, \"room_id\": 1, \"slot_start\": \"2030-01-01T10:00:00Z\"}`\n* `slot_start` must be an ISO-8601 UTC timestamp on a full hour, strictly in the\n  future and at most 30 days ahead.\n* Success: `201` `application/json` `{\"id\": 1, \"staff_id\": 1, \"room_id\": 1, \"slot_start\": \"2030-01-01T10:00:00+00:00\"}`\n* Errors: `400` (invalid `slot_start`), `404` (unknown `staff_id` or `room_id`),\n  `409` (the room is already booked for that slot)\n\n### `GET /bookings`\n\nList all bookings sorted by `slot_start` ascending. Read-only.\n\n* Query parameters (optional, combinable):\n  * `room_id` — integer, restricts the result to that room\n  * `date` — ISO-8601 calendar date `YYYY-MM-DD`, interpreted in UTC\n* Success: `200` `application/json` array of\n  `{\"id\", \"staff_id\", \"room_id\", \"slot_start\"}`\n* Errors: `400` (`room_id` not an integer, or `date` not a valid `YYYY-MM-DD`)\n* A `room_id` or `date` that matches nothing returns `200` with `[]`.\n\n### `GET /bookings/{id}`\n\nRetrieve a booking.\n\n* Success: `200` `application/json` `{\"id\", \"staff_id\", \"room_id\", \"slot_start\"}`\n* Errors: `404` (unknown id)\n\n### `DELETE /bookings/{id}`\n\nCancel a booking before its slot starts. The slot becomes bookable again.\n\n* Success: `204` (no body)\n* Errors: `404` (unknown id), `409` (slot has already started)\n\n### `POST /ui/bookings`\n\nHTML form endpoint used by `GET /`.\n\n* Request body (`application/x-www-form-urlencoded`): `staff_id`, `room_id`,\n  `slot_start`\n* Success: `303` with `Location: /`\n* Errors: `400` (invalid input), `404` (unknown staff or room), `409` (slot\n  conflict) — each rendered as an HTML page containing a visible `Error:`\n  message and the booking form again.\n\n## Data model\n\n* `staff(id, email)` — the email address is the only personal data stored.\n* `rooms(id, name)`\n* `bookings(id, staff_id, room_id, slot_start)` with `UNIQUE(room_id, slot_start)`\n  so that two bookings for the same room and slot cannot both succeed.\n",
-    "app/__init__.py": "\"\"\"Meeting room booking API package.\"\"\"\n",
-    "app/cli.py": "from __future__ import annotations\n\nimport html\nimport json\nimport os\nimport re\nfrom datetime import date, datetime, timezone\nfrom http.server import BaseHTTPRequestHandler, ThreadingHTTPServer\nfrom urllib.parse import parse_qs, urlsplit\n\nfrom .models import ConflictError, NotFoundError, ValidationError\nfrom .repository import BookingRepository, SqliteAdapter\nfrom .service import BookingService, RoomService, SlotValidator, StaffService\n\n\nDATE_PATTERN = re.compile(r\"^\\d{4}-\\d{2}-\\d{2}$\")\nINT_PATTERN = re.compile(r\"^-?\\d+$\")\n\n\nclass BookingRequestHandler(BaseHTTPRequestHandler):\n    \"\"\"HTTP entry point for the JSON API and the server-rendered HTML page.\"\"\"\n\n    protocol_version = \"HTTP/1.1\"\n    server_version = \"BookingAPI/1.0\"\n\n    # ------------------------------------------------------------- plumbing\n    @property\n    def services(self) -> dict:\n        server = self.server\n        services = getattr(server, \"services\", None)\n        if services is not None:\n            return services\n        booking_service = server.booking_service  # type: ignore[attr-defined]\n        return {\n            \"staff_service\": server.staff_service,  # type: ignore[attr-defined]\n            \"room_service\": server.room_service,  # type: ignore[attr-defined]\n            \"booking_service\": booking_service,\n            \"repository\": booking_service.repository,\n            \"adapter\": getattr(server, \"adapter\", None),\n        }\n\n    def _send(self, status: int, body: bytes, content_type: str) -> None:\n        self.send_response(status)\n        self.send_header(\"Content-Type\", content_type)\n        self.send_header(\"Content-Length\", str(len(body)))\n        self.end_headers()\n        if body:\n            self.wfile.write(body)\n\n    def _send_json(self, status: int, payload: object) -> None:\n        self._send(status, json.dumps(payload).encode(\"utf-8\"), \"application/json\")\n\n    def _send_json_error(self, status: int, message: str) -> None:\n        self._send_json(status, {\"error\": message})\n\n    def _send_html(self, status: int, markup: str) -> None:\n        self._send(status, markup.encode(\"utf-8\"), \"text/html; charset=utf-8\")\n\n    def _send_empty(self, status: int) -> None:\n        self.send_response(status)\n        self.send_header(\"Content-Length\", \"0\")\n        self.end_headers()\n\n    def _read_body(self) -> bytes:\n        raw_length = self.headers.get(\"Content-Length\")\n        if not raw_length:\n            return b\"\"\n        try:\n            length = int(raw_length)\n        except (TypeError, ValueError) as exc:\n            raise ValidationError(\"invalid Content-Length header\") from exc\n        if length < 0 or length > 1_000_000:\n            raise ValidationError(\"request body is too large\")\n        return self.rfile.read(length)\n\n    def _read_json(self) -> dict:\n        raw = getattr(self, \"_body\", b\"\")\n        if not raw:\n            raise ValidationError(\"request body must be a JSON object\")\n        try:\n            data = json.loads(raw.decode(\"utf-8\"))\n        except (UnicodeDecodeError, json.JSONDecodeError) as exc:\n            raise ValidationError(\"request body must be valid JSON\") from exc\n        if not isinstance(data, dict):\n            raise ValidationError(\"request body must be a JSON object\")\n        return data\n\n    @staticmethod\n    def _parse_int(value: object) -> int | None:\n        if isinstance(value, bool):\n            return None\n        if isinstance(value, int):\n            return value\n        if isinstance(value, str) and INT_PATTERN.match(value.strip()):\n            return int(value.strip())\n        return None\n\n    @staticmethod\n    def _normalise_path(raw_path: str) -> str:\n        path = raw_path\n        if len(path) > 1 and path.endswith(\"/\"):\n            path = path.rstrip(\"/\")\n        return path or \"/\"\n\n    @staticmethod\n    def _booking_json(booking) -> dict:\n        slot = booking.slotStart\n        slot_text = None\n        if slot is not None:\n            slot_text = slot.astimezone(timezone.utc).isoformat()\n        return {\n            \"id\": booking.id,\n            \"staff_id\": booking.staff_id,\n            \"room_id\": booking.room_id,\n            \"slot_start\": slot_text,\n        }\n\n    # ------------------------------------------------------------------ GET\n    def do_GET(self) -> None:  # noqa: N802 - required by BaseHTTPRequestHandler\n        parts = urlsplit(self.path)\n        path = self._normalise_path(parts.path)\n        query = parse_qs(parts.query, keep_blank_values=True)\n        try:\n            if path == \"/\":\n                self._render_index()\n                return\n            if path == \"/health\":\n                self._send_json(200, {\"status\": \"ok\"})\n                return\n            if path == \"/rooms\":\n                rooms = self.services[\"room_service\"].listRooms()\n                self._send_json(200, [{\"id\": r.id, \"name\": r.name} for r in rooms])\n                return\n            if path == \"/bookings\":\n                self._list_bookings(query)\n                return\n            match = re.fullmatch(r\"/staff/([^/]+)\", path)\n            if match:\n                self._get_staff(match.group(1))\n                return\n            match = re.fullmatch(r\"/bookings/([^/]+)\", path)\n            if match:\n                self._get_booking(match.group(1))\n                return\n            self._send_json_error(404, f\"no such endpoint: {path}\")\n        except Exception:  # pragma: no cover - defensive safety net\n            self._send_json_error(500, \"internal server error\")\n\n    def _get_staff(self, raw_id: str) -> None:\n        staff_id = self._parse_int(raw_id)\n        if staff_id is None:\n            self._send_json_error(404, f\"staff {raw_id} not found\")\n            return\n        try:\n            staff = self.services[\"staff_service\"].getStaff(staff_id)\n        except NotFoundError as exc:\n            self._send_json_error(404, str(exc))\n            return\n        self._send_json(200, {\"id\": staff.id, \"email\": staff.email})\n\n    def _get_booking(self, raw_id: str) -> None:\n        booking_id = self._parse_int(raw_id)\n        if booking_id is None:\n            self._send_json_error(404, f\"booking {raw_id} not found\")\n            return\n        booking = self.services[\"repository\"].getBooking(booking_id)\n        if booking is None:\n            self._send_json_error(404, f\"booking {booking_id} not found\")\n            return\n        self._send_json(200, self._booking_json(booking))\n\n    def _list_bookings(self, query: dict) -> None:\n        room_raw = query.get(\"room_id\", [None])[0]\n        room_id: int | None = None\n        if room_raw is not None:\n            room_id = self._parse_int(room_raw)\n            if room_id is None:\n                self._send_json_error(400, \"room_id must be an integer\")\n                return\n\n        date_raw = query.get(\"date\", [None])[0]\n        day: date | None = None\n        if date_raw is not None:\n            if not DATE_PATTERN.match(date_raw):\n                self._send_json_error(400, \"date must be a valid YYYY-MM-DD date\")\n                return\n            try:\n                day = date.fromisoformat(date_raw)\n            except ValueError:\n                self._send_json_error(400, \"date must be a valid YYYY-MM-DD date\")\n                return\n\n        bookings = self.services[\"booking_service\"].listBookings(room_id, day)\n        self._send_json(200, [self._booking_json(b) for b in bookings])\n\n    # ----------------------------------------------------------------- POST\n    def do_POST(self) -> None:  # noqa: N802 - required by BaseHTTPRequestHandler\n        parts = urlsplit(self.path)\n        path = self._normalise_path(parts.path)\n        is_ui = path == \"/ui/bookings\"\n        try:\n            self._body = self._read_body()\n        except ValidationError as exc:\n            if is_ui:\n                self._render_index(error_message=str(exc), status=400)\n            else:\n                self._send_json_error(400, str(exc))\n            return\n        try:\n            if path == \"/staff\":\n                self._post_staff()\n            elif path == \"/rooms\":\n                self._post_room()\n            elif path == \"/bookings\":\n                self._post_booking()\n            elif path == \"/ui/bookings\":\n                self._post_ui_booking()\n            else:\n                self._send_json_error(404, f\"no such endpoint: {path}\")\n        except ValidationError as exc:\n            if is_ui:\n                self._render_index(error_message=str(exc), status=400)\n            else:\n                self._send_json_error(400, str(exc))\n        except NotFoundError as exc:\n            if is_ui:\n                self._render_index(error_message=str(exc), status=404)\n            else:\n                self._send_json_error(404, str(exc))\n        except ConflictError as exc:\n            if is_ui:\n                self._render_index(error_message=str(exc), status=409)\n            else:\n                self._send_json_error(409, str(exc))\n        except Exception:  # pragma: no cover - defensive safety net\n            if is_ui:\n                self._render_index(error_message=\"internal server error\", status=500)\n            else:\n                self._send_json_error(500, \"internal server error\")\n\n    def _post_staff(self) -> None:\n        data = self._read_json()\n        staff = self.services[\"staff_service\"].createStaff(data.get(\"email\"))\n        self._send_json(201, {\"id\": staff.id, \"email\": staff.email})\n\n    def _post_room(self) -> None:\n        data = self._read_json()\n        room = self.services[\"room_service\"].createRoom(data.get(\"name\"))\n        self._send_json(201, {\"id\": room.id, \"name\": room.name})\n\n    def _post_booking(self) -> None:\n        data = self._read_json()\n        booking = self.services[\"booking_service\"].createBooking(\n            data.get(\"staff_id\"), data.get(\"room_id\"), data.get(\"slot_start\")\n        )\n        self._send_json(201, self._booking_json(booking))\n\n    def _post_ui_booking(self) -> None:\n        raw = getattr(self, \"_body\", b\"\")\n        form = parse_qs(raw.decode(\"utf-8\", errors=\"replace\"), keep_blank_values=True)\n        staff_id = self._parse_int(form.get(\"staff_id\", [\"\"])[0])\n        room_id = self._parse_int(form.get(\"room_id\", [\"\"])[0])\n        slot_raw = form.get(\"slot_start\", [\"\"])[0]\n        if staff_id is None:\n            raise ValidationError(\"staff_id must be an integer\")\n        if room_id is None:\n            raise ValidationError(\"room_id must be an integer\")\n        self.services[\"booking_service\"].createBooking(staff_id, room_id, slot_raw)\n        self.send_response(303)\n        self.send_header(\"Location\", \"/\")\n        self.send_header(\"Content-Length\", \"0\")\n        self.end_headers()\n\n    # --------------------------------------------------------------- DELETE\n    def do_DELETE(self) -> None:  # noqa: N802 - required by BaseHTTPRequestHandler\n        parts = urlsplit(self.path)\n        path = self._normalise_path(parts.path)\n        try:\n            match = re.fullmatch(r\"/staff/([^/]+)\", path)\n            if match:\n                staff_id = self._parse_int(match.group(1))\n                if staff_id is None:\n                    self._send_json_error(404, f\"staff {match.group(1)} not found\")\n                    return\n                self.services[\"staff_service\"].deleteStaff(staff_id)\n                self._send_empty(204)\n                return\n            match = re.fullmatch(r\"/bookings/([^/]+)\", path)\n            if match:\n                booking_id = self._parse_int(match.group(1))\n                if booking_id is None:\n                    self._send_json_error(404, f\"booking {match.group(1)} not found\")\n                    return\n                self.services[\"booking_service\"].cancelBooking(booking_id)\n                self._send_empty(204)\n                return\n            self._send_json_error(404, f\"no such endpoint: {path}\")\n        except ValidationError as exc:\n            self._send_json_error(400, str(exc))\n        except NotFoundError as exc:\n            self._send_json_error(404, str(exc))\n        except ConflictError as exc:\n            self._send_json_error(409, str(exc))\n        except Exception:  # pragma: no cover - defensive safety net\n            self._send_json_error(500, \"internal server error\")\n\n    # ------------------------------------------------------------------ HTML\n    def _render_index(self, error_message: str | None = None, status: int = 200) -> None:\n        services = self.services\n        rooms = services[\"room_service\"].listRooms()\n        bookings = services[\"booking_service\"].listBookings(None, None)\n        staff_service = services[\"staff_service\"]\n\n        room_names = {room.id: room.name for room in rooms}\n\n        room_items = \"\".join(\n            f\"<li>#{room.id} &mdash; {html.escape(room.name)}</li>\" for room in rooms\n        ) or \"<li><em>No rooms yet.</em></li>\"\n\n        booking_rows: list[str] = []\n        for booking in bookings:\n            room_name = room_names.get(booking.room_id, f\"room {booking.room_id}\")\n            if booking.staff_id is None:\n                staff_label = \"(deleted staff)\"\n            else:\n                try:\n                    staff_label = staff_service.getStaff(booking.staff_id).email\n                except NotFoundError:\n                    staff_label = f\"staff {booking.staff_id}\"\n            if booking.slotStart is None:\n                slot_text = \"\"\n            else:\n                slot_text = booking.slotStart.astimezone(timezone.utc).isoformat()\n            booking_rows.append(\n                \"<tr>\"\n                f\"<td>{booking.id}</td>\"\n                f\"<td>{html.escape(room_name)}</td>\"\n                f\"<td>{html.escape(slot_text)}</td>\"\n                f\"<td>{html.escape(staff_label)}</td>\"\n                \"</tr>\"\n            )\n        booking_table = \"\".join(booking_rows) or (\n            '<tr><td colspan=\"4\"><em>No bookings yet.</em></td></tr>'\n        )\n\n        room_options = \"\".join(\n            f'<option value=\"{room.id}\">{html.escape(room.name)}</option>'\n            for room in rooms\n        )\n\n        error_block = \"\"\n        if error_message:\n            error_block = (\n                '<p class=\"error\" role=\"alert\">'\n                f\"Error: {html.escape(error_message)}\"\n                \"</p>\"\n            )\n\n        markup = f\"\"\"<!doctype html>\n<html lang=\"en\">\n<head>\n<meta charset=\"utf-8\">\n<title>Meeting Room Booking</title>\n</head>\n<body>\n<h1>Meeting Room Booking</h1>\n{error_block}\n<h2>Rooms</h2>\n<ul>\n{room_items}\n</ul>\n<h2>Bookings</h2>\n<table>\n<thead>\n<tr><th>Booking id</th><th>Room</th><th>Slot start</th><th>Staff</th></tr>\n</thead>\n<tbody>\n{booking_table}\n</tbody>\n</table>\n<h2>Create a booking</h2>\n<form method=\"post\" action=\"/ui/bookings\">\n<p><label>Staff id <input type=\"number\" name=\"staff_id\" min=\"1\" required></label></p>\n<p><label>Room <select name=\"room_id\" required>{room_options}</select></label></p>\n<p><label>Slot start (UTC, full hour) <input type=\"text\" name=\"slot_start\" placeholder=\"2030-01-01T10:00:00Z\" required></label></p>\n<p><button type=\"submit\">Book</button></p>\n</form>\n</body>\n</html>\n\"\"\"\n        self._send_html(status, markup)\n\n\n# --------------------------------------------------------------------- wiring\ndef build_services(db_path: str) -> dict:\n    adapter = SqliteAdapter(db_path)\n    repository = BookingRepository(adapter)\n    return {\n        \"adapter\": adapter,\n        \"repository\": repository,\n        \"staff_service\": StaffService(repository),\n        \"room_service\": RoomService(repository),\n        \"booking_service\": BookingService(repository, SlotValidator()),\n    }\n\n\ndef create_server(\n    host: str = \"0.0.0.0\", port: int = 8000, db_path: str | None = None\n) -> ThreadingHTTPServer:\n    resolved_db = db_path or os.environ.get(\"BOOKING_DB_PATH\", \"/tmp/booking.db\")\n    server = ThreadingHTTPServer((host, port), BookingRequestHandler)\n    server.services = build_services(resolved_db)  # type: ignore[attr-defined]\n    return server\n\n\ndef main(argv: list[str] | None = None) -> int:\n    host = os.environ.get(\"HOST\", \"0.0.0.0\")\n    try:\n        port = int(os.environ.get(\"PORT\", \"8000\"))\n    except ValueError:\n        port = 8000\n    db_path = os.environ.get(\"BOOKING_DB_PATH\", \"/tmp/booking.db\")\n\n    server = create_server(host, port, db_path)\n    print(f\"booking-api listening on http://{host}:{port} (db={db_path})\", flush=True)\n    try:\n        server.serve_forever()\n    except KeyboardInterrupt:\n        pass\n    finally:\n        server.server_close()\n    return 0\n\n\nif __name__ == \"__main__\":\n    raise SystemExit(main())\n",
-    "app/models.py": "from __future__ import annotations\n\nfrom dataclasses import dataclass\nfrom datetime import datetime, timedelta, timezone\n\n\nclass ValidationError(Exception):\n    \"\"\"Raised when external input fails validation (HTTP 400).\"\"\"\n\n\nclass NotFoundError(Exception):\n    \"\"\"Raised when a referenced resource does not exist (HTTP 404).\"\"\"\n\n\nclass ConflictError(Exception):\n    \"\"\"Raised when a request conflicts with existing state (HTTP 409).\"\"\"\n\n\ndef parse_slot_start(value: str) -> datetime:\n    \"\"\"Parse an ISO-8601 timestamp into a timezone-aware UTC datetime.\"\"\"\n    if not isinstance(value, str) or not value.strip():\n        raise ValidationError(\"slot_start must be an ISO-8601 UTC timestamp string\")\n    text = value.strip()\n    if text.endswith((\"Z\", \"z\")):\n        text = text[:-1] + \"+00:00\"\n    try:\n        parsed = datetime.fromisoformat(text)\n    except ValueError as exc:\n        raise ValidationError(\"slot_start is not a valid ISO-8601 timestamp\") from exc\n    if parsed.tzinfo is None:\n        parsed = parsed.replace(tzinfo=timezone.utc)\n    return parsed.astimezone(timezone.utc)\n\n\n@dataclass\nclass Staff:\n    \"\"\"A staff member. Only the email address is stored as personal data.\"\"\"\n\n    id: int | None = None\n    email: str = \"\"\n\n    def create(self) -> None:\n        \"\"\"Hook invoked when the record is created (persistence is done by the repository).\"\"\"\n        return None\n\n    def delete(self) -> None:\n        \"\"\"Remove the personal data held by this instance.\"\"\"\n        self.email = \"\"\n\n\n@dataclass\nclass Room:\n    \"\"\"A meeting room.\"\"\"\n\n    id: int | None = None\n    name: str = \"\"\n\n    def create(self) -> None:\n        \"\"\"Hook invoked when the record is created (persistence is done by the repository).\"\"\"\n        return None\n\n    def list(self) -> None:\n        \"\"\"Listing is performed by RoomService.listRooms().\"\"\"\n        return None\n\n\n@dataclass\nclass Booking:\n    \"\"\"One booking of one room for exactly one hourly slot.\"\"\"\n\n    id: int | None = None\n    slotStart: datetime | None = None\n    staff_id: int | None = None\n    room_id: int | None = None\n\n    def create(self) -> None:\n        \"\"\"Hook invoked when the record is created (persistence is done by the repository).\"\"\"\n        return None\n\n    def cancel(self) -> None:\n        \"\"\"Hook invoked when the booking is cancelled (persistence is done by the repository).\"\"\"\n        return None\n\n    def isFuture(self) -> bool:\n        \"\"\"True when the slot starts strictly after the current UTC time.\"\"\"\n        if self.slotStart is None:\n            return False\n        slot = self.slotStart\n        if slot.tzinfo is None:\n            slot = slot.replace(tzinfo=timezone.utc)\n        return slot.astimezone(timezone.utc) > datetime.now(timezone.utc)\n\n\nclass SlotValidator:\n    \"\"\"Pure validation rules for a booking slot.\"\"\"\n\n    MAX_DAYS = 30\n\n    @staticmethod\n    def isFullHour(slotStart: datetime) -> bool:\n        return (\n            slotStart.minute == 0\n            and slotStart.second == 0\n            and slotStart.microsecond == 0\n        )\n\n    @staticmethod\n    def isFuture(slotStart: datetime, now: datetime | None = None) -> bool:\n        reference = now or datetime.now(timezone.utc)\n        return slotStart > reference\n\n    @staticmethod\n    def isWithin30Days(slotStart: datetime, now: datetime | None = None) -> bool:\n        reference = now or datetime.now(timezone.utc)\n        return slotStart <= reference + timedelta(days=SlotValidator.MAX_DAYS)\n",
-    "app/repository.py": "from __future__ import annotations\n\nimport os\nimport sqlite3\nfrom datetime import date, datetime, time, timedelta, timezone\nfrom typing import Any, Sequence\n\nfrom .models import Booking, ConflictError, Room, Staff\n\n\nSCHEMA = \"\"\"\nCREATE TABLE IF NOT EXISTS staff (\n    id INTEGER PRIMARY KEY AUTOINCREMENT,\n    email TEXT NOT NULL\n);\n\nCREATE TABLE IF NOT EXISTS rooms (\n    id INTEGER PRIMARY KEY AUTOINCREMENT,\n    name TEXT NOT NULL\n);\n\nCREATE TABLE IF NOT EXISTS bookings (\n    id INTEGER PRIMARY KEY AUTOINCREMENT,\n    staff_id INTEGER REFERENCES staff(id) ON DELETE SET NULL,\n    room_id INTEGER NOT NULL REFERENCES rooms(id),\n    slot_start TEXT NOT NULL,\n    UNIQUE (room_id, slot_start)\n);\n\"\"\"\n\n\nclass SqliteAdapter:\n    \"\"\"Thin wrapper around sqlite3 that opens one connection per operation.\"\"\"\n\n    def __init__(self, db_path: str) -> None:\n        if not isinstance(db_path, str) or not db_path.strip():\n            raise ValueError(\"db_path must be a non-empty string\")\n        self.db_path = db_path\n        parent = os.path.dirname(os.path.abspath(db_path))\n        if parent:\n            os.makedirs(parent, exist_ok=True)\n        self._init_schema()\n\n    def _connect(self) -> sqlite3.Connection:\n        conn = sqlite3.connect(self.db_path, timeout=10.0)\n        conn.row_factory = sqlite3.Row\n        conn.execute(\"PRAGMA foreign_keys = ON\")\n        return conn\n\n    def _init_schema(self) -> None:\n        conn = self._connect()\n        try:\n            conn.executescript(SCHEMA)\n            conn.commit()\n        finally:\n            conn.close()\n\n    def query(self, sql: str, params: Sequence[Any] = ()) -> list[sqlite3.Row]:\n        conn = self._connect()\n        try:\n            cursor = conn.execute(sql, tuple(params))\n            return cursor.fetchall()\n        finally:\n            conn.close()\n\n    def execute(self, sql: str, params: Sequence[Any] = ()) -> int:\n        conn = self._connect()\n        try:\n            cursor = conn.execute(sql, tuple(params))\n            conn.commit()\n            return int(cursor.lastrowid or 0)\n        finally:\n            conn.close()\n\n\nclass BookingRepository:\n    \"\"\"Persistence gateway for staff, rooms and bookings.\"\"\"\n\n    def __init__(self, adapter: SqliteAdapter) -> None:\n        self.adapter = adapter\n\n    # ------------------------------------------------------------------ staff\n    def insertStaff(self, email: str) -> Staff:\n        new_id = self.adapter.execute(\"INSERT INTO staff (email) VALUES (?)\", (email,))\n        return Staff(id=new_id, email=email)\n\n    def findStaff(self, staffId: int) -> Staff | None:\n        rows = self.adapter.query(\"SELECT id, email FROM staff WHERE id = ?\", (staffId,))\n        if not rows:\n            return None\n        row = rows[0]\n        return Staff(id=int(row[\"id\"]), email=str(row[\"email\"]))\n\n    def deleteStaff(self, staffId: int) -> None:\n        self.adapter.execute(\n            \"UPDATE bookings SET staff_id = NULL WHERE staff_id = ?\", (staffId,)\n        )\n        self.adapter.execute(\"DELETE FROM staff WHERE id = ?\", (staffId,))\n\n    def hasFutureBookings(self, staffId: int, now: datetime) -> bool:\n        reference = now.astimezone(timezone.utc).isoformat()\n        rows = self.adapter.query(\n            \"SELECT COUNT(*) AS total FROM bookings WHERE staff_id = ? AND slot_start > ?\",\n            (staffId, reference),\n        )\n        return bool(rows) and int(rows[0][\"total\"]) > 0\n\n    # ------------------------------------------------------------------ rooms\n    def insertRoom(self, name: str) -> Room:\n        new_id = self.adapter.execute(\"INSERT INTO rooms (name) VALUES (?)\", (name,))\n        return Room(id=new_id, name=name)\n\n    def findRoom(self, roomId: int) -> Room | None:\n        rows = self.adapter.query(\"SELECT id, name FROM rooms WHERE id = ?\", (roomId,))\n        if not rows:\n            return None\n        row = rows[0]\n        return Room(id=int(row[\"id\"]), name=str(row[\"name\"]))\n\n    def listRooms(self) -> list[Room]:\n        rows = self.adapter.query(\"SELECT id, name FROM rooms ORDER BY id ASC\")\n        return [Room(id=int(row[\"id\"]), name=str(row[\"name\"])) for row in rows]\n\n    # --------------------------------------------------------------- bookings\n    def insertBooking(self, staffId: int, roomId: int, slotStart: datetime) -> Booking:\n        slot = slotStart.astimezone(timezone.utc)\n        try:\n            new_id = self.adapter.execute(\n                \"INSERT INTO bookings (staff_id, room_id, slot_start) VALUES (?, ?, ?)\",\n                (staffId, roomId, slot.isoformat()),\n            )\n        except sqlite3.IntegrityError as exc:\n            raise ConflictError(\"the room is already booked for that slot\") from exc\n        return Booking(id=new_id, slotStart=slot, staff_id=staffId, room_id=roomId)\n\n    def getBooking(self, bookingId: int) -> Booking | None:\n        rows = self.adapter.query(\n            \"SELECT id, staff_id, room_id, slot_start FROM bookings WHERE id = ?\",\n            (bookingId,),\n        )\n        if not rows:\n            return None\n        return self._rowToBooking(rows[0])\n\n    def deleteBooking(self, bookingId: int) -> None:\n        self.adapter.execute(\"DELETE FROM bookings WHERE id = ?\", (bookingId,))\n\n    def listBookings(\n        self, roomId: int | None = None, date: date | None = None\n    ) -> list[Booking]:\n        sql = \"SELECT id, staff_id, room_id, slot_start FROM bookings\"\n        clauses: list[str] = []\n        params: list[Any] = []\n        if roomId is not None:\n            clauses.append(\"room_id = ?\")\n            params.append(int(roomId))\n        if date is not None:\n            start = datetime.combine(date, time(0, 0, 0), tzinfo=timezone.utc)\n            end = start + timedelta(days=1)\n            clauses.append(\"slot_start >= ? AND slot_start < ?\")\n            params.append(start.isoformat())\n            params.append(end.isoformat())\n        if clauses:\n            sql += \" WHERE \" + \" AND \".join(clauses)\n        sql += \" ORDER BY slot_start ASC, id ASC\"\n        rows = self.adapter.query(sql, params)\n        return [self._rowToBooking(row) for row in rows]\n\n    @staticmethod\n    def _rowToBooking(row: sqlite3.Row) -> Booking:\n        slot = datetime.fromisoformat(str(row[\"slot_start\"]))\n        if slot.tzinfo is None:\n            slot = slot.replace(tzinfo=timezone.utc)\n        raw_staff = row[\"staff_id\"]\n        return Booking(\n            id=int(row[\"id\"]),\n            slotStart=slot.astimezone(timezone.utc),\n            staff_id=int(raw_staff) if raw_staff is not None else None,\n            room_id=int(row[\"room_id\"]),\n        )\n",
-    "app/service.py": "from __future__ import annotations\n\nfrom datetime import date, datetime, timedelta, timezone\n\nfrom .models import (\n    Booking,\n    ConflictError,\n    NotFoundError,\n    Room,\n    SlotValidator,\n    Staff,\n    ValidationError,\n    parse_slot_start,\n)\nfrom .repository import BookingRepository\n\n\nclass StaffService:\n    \"\"\"Business logic for staff records.\"\"\"\n\n    def __init__(self, repository: BookingRepository) -> None:\n        self.repository = repository\n\n    def createStaff(self, email: str) -> Staff:\n        if not isinstance(email, str) or not email.strip():\n            raise ValidationError(\"email must be a non-empty string\")\n        return self.repository.insertStaff(email.strip())\n\n    def deleteStaff(self, staffId: int) -> None:\n        staff = self.repository.findStaff(staffId)\n        if staff is None:\n            raise NotFoundError(f\"staff {staffId} not found\")\n        if self.repository.hasFutureBookings(staffId, datetime.now(timezone.utc)):\n            raise ConflictError(\n                \"staff member has future bookings and cannot be deleted\"\n            )\n        self.repository.deleteStaff(staffId)\n\n    def getStaff(self, staffId: int) -> Staff:\n        staff = self.repository.findStaff(staffId)\n        if staff is None:\n            raise NotFoundError(f\"staff {staffId} not found\")\n        return staff\n\n\nclass RoomService:\n    \"\"\"Business logic for meeting rooms.\"\"\"\n\n    def __init__(self, repository: BookingRepository) -> None:\n        self.repository = repository\n\n    def createRoom(self, name: str) -> Room:\n        if not isinstance(name, str) or not name.strip():\n            raise ValidationError(\"name must be a non-empty string\")\n        return self.repository.insertRoom(name.strip())\n\n    def listRooms(self) -> list[Room]:\n        return self.repository.listRooms()\n\n\nclass BookingService:\n    \"\"\"Business logic for single hourly bookings.\"\"\"\n\n    MIN_CANCELLATION_NOTICE = timedelta(hours=2)\n\n    def __init__(\n        self, repository: BookingRepository, validator: SlotValidator | None = None\n    ) -> None:\n        self.repository = repository\n        self.validator = validator or SlotValidator()\n\n    def createBooking(\n        self, staffId: int, roomId: int, slotStart: datetime | str\n    ) -> Booking:\n        slot = self._coerceSlot(slotStart)\n        if not self.validator.isFullHour(slot):\n            raise ValidationError(\"slot_start must be on a full hour\")\n        now = datetime.now(timezone.utc)\n        if not self.validator.isFuture(slot, now):\n            raise ValidationError(\"slot_start must be in the future\")\n        if not self.validator.isWithin30Days(slot, now):\n            raise ValidationError(\"slot_start must be at most 30 days in the future\")\n\n        staff_id = self._coerceId(staffId, \"staff_id\")\n        room_id = self._coerceId(roomId, \"room_id\")\n\n        if self.repository.findStaff(staff_id) is None:\n            raise NotFoundError(f\"staff {staff_id} not found\")\n        if self.repository.findRoom(room_id) is None:\n            raise NotFoundError(f\"room {room_id} not found\")\n\n        return self.repository.insertBooking(staff_id, room_id, slot)\n\n    def cancelBooking(self, bookingId: int) -> None:\n        booking = self.repository.getBooking(bookingId)\n        if booking is None:\n            raise NotFoundError(f\"booking {bookingId} not found\")\n        if not booking.isFuture():\n            raise ConflictError(\"booking has already started and cannot be cancelled\")\n        now = datetime.now(timezone.utc)\n        slot = booking.slotStart\n        if slot is None or slot < now + self.MIN_CANCELLATION_NOTICE:\n            raise ConflictError(\n                \"booking starts in less than 2 hours and cannot be cancelled\"\n            )\n        self.repository.deleteBooking(bookingId)\n\n    def listBookings(\n        self, roomId: int | None = None, date: date | None = None\n    ) -> list[Booking]:\n        return self.repository.listBookings(roomId, date)\n\n    def deleteStaff(self, staffId: int) -> None:\n        staff = self.repository.findStaff(staffId)\n        if staff is None:\n            raise NotFoundError(f\"staff {staffId} not found\")\n        if self.repository.hasFutureBookings(staffId, datetime.now(timezone.utc)):\n            raise ConflictError(\n                \"staff member has future bookings and cannot be deleted\"\n            )\n        self.repository.deleteStaff(staffId)\n\n    @staticmethod\n    def _coerceSlot(value: datetime | str) -> datetime:\n        if isinstance(value, datetime):\n            slot = value\n        elif isinstance(value, str):\n            slot = parse_slot_start(value)\n        else:\n            raise ValidationError(\"slot_start must be an ISO-8601 UTC timestamp\")\n        if slot.tzinfo is None:\n            slot = slot.replace(tzinfo=timezone.utc)\n        return slot.astimezone(timezone.utc)\n\n    @staticmethod\n    def _coerceId(value: object, field: str) -> int:\n        if isinstance(value, bool) or not isinstance(value, int):\n            raise ValidationError(f\"{field} must be an integer\")\n        return value\n",
+    "app/__init__.py": "",
+    "app/models.py": "import hashlib, secrets\nfrom dataclasses import dataclass\nfrom datetime import date\nfrom enum import Enum\n\nclass RoomStatus(Enum):\n    Open = 'Open'\n    Closed = 'Closed'\n\ndef hash_token(token: str) -> str:\n    return hashlib.sha256(token.encode()).hexdigest()\n\n@dataclass\nclass Staff:\n    id: int | None = None\n    name: str = ''\n    email: str = ''\n    tokenHash: str = ''\n    role: str = 'staff'\n    def authenticate(self, token: str):\n        return self if self.tokenHash and self.tokenHash == hash_token(token) else None\n    def issueToken(self) -> str:\n        t = secrets.token_urlsafe(32)\n        self.tokenHash = hash_token(t)\n        return t\n    def delete(self) -> None:\n        self.id = None\n\n@dataclass\nclass Room:\n    id: int | None = None\n    name: str = ''\n    status: RoomStatus = RoomStatus.Open\n    def rename(self, newName: str) -> None:\n        self.name = newName\n    def close(self) -> None:\n        self.status = RoomStatus.Closed\n\n@dataclass\nclass Booking:\n    id: int | None = None\n    bookingDate: date | None = None\n    startHour: int = 0\n    endHour: int = 0\n    roomId: int | None = None\n    staffId: int | None = None\n    title: str = ''\n    def create(self):\n        return self\n    def cancel(self) -> None:\n        self.id = None\n    def overlaps(self, other) -> bool:\n        return self.bookingDate == other.bookingDate and self.startHour < other.endHour and other.startHour < self.endHour\n\n@dataclass\nclass BookingConflict:\n    code: str = 'ROOM_ALREADY_BOOKED'\n    message: str = 'room already booked'\n    nextFreeHour: int | None = None\n\nclass ApiError(Exception):\n    def __init__(self, status: int, code: str, message: str, next_free_hour: int | None = None):\n        super().__init__(message)\n        self.status = status\n        self.code = code\n        self.message = message\n        self.next_free_hour = next_free_hour\n",
+    "app/repository.py": "import sqlite3, threading\nfrom datetime import date, datetime, time\nfrom .models import Staff, Room, RoomStatus, Booking\n\nSCHEMA = '''\nCREATE TABLE IF NOT EXISTS staff(id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT NOT NULL, email TEXT NOT NULL, token_hash TEXT NOT NULL UNIQUE, role TEXT NOT NULL DEFAULT 'staff');\nCREATE TABLE IF NOT EXISTS rooms(id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT NOT NULL UNIQUE, status TEXT NOT NULL);\nCREATE TABLE IF NOT EXISTS bookings(id INTEGER PRIMARY KEY AUTOINCREMENT, room_id INTEGER NOT NULL, staff_id INTEGER, booking_date TEXT NOT NULL, start_hour INTEGER NOT NULL, end_hour INTEGER NOT NULL, title TEXT NOT NULL DEFAULT '');\nCREATE INDEX IF NOT EXISTS idx_bookings_room_date ON bookings(room_id, booking_date);\n'''\n\nclass SqliteRepository:\n    def __init__(self, path: str):\n        self.path = path\n        self.lock = threading.RLock()\n        self.conn = sqlite3.connect(path, check_same_thread=False, isolation_level=None)\n        self.conn.row_factory = sqlite3.Row\n        self.conn.execute('PRAGMA journal_mode=WAL')\n        self.conn.executescript(SCHEMA)\n        self._migrate()\n\n    def _migrate(self):\n        cols = [r['name'] for r in self.conn.execute('PRAGMA table_info(bookings)').fetchall()]\n        if 'title' not in cols:\n            self.conn.execute(\"ALTER TABLE bookings ADD COLUMN title TEXT NOT NULL DEFAULT ''\")\n\n    def _staff(self, r):\n        return Staff(id=r['id'], name=r['name'], email=r['email'], tokenHash=r['token_hash'], role=r['role']) if r else None\n    def _room(self, r):\n        return Room(id=r['id'], name=r['name'], status=RoomStatus(r['status'])) if r else None\n    def _booking(self, r):\n        if not r:\n            return None\n        title = r['title'] if 'title' in r.keys() else ''\n        return Booking(id=r['id'], bookingDate=date.fromisoformat(r['booking_date']), startHour=r['start_hour'], endHour=r['end_hour'], roomId=r['room_id'], staffId=r['staff_id'], title=title)\n\n    def findStaffByTokenHash(self, h):\n        with self.lock:\n            return self._staff(self.conn.execute('SELECT * FROM staff WHERE token_hash=?', (h,)).fetchone())\n    def findStaff(self, staffId):\n        with self.lock:\n            return self._staff(self.conn.execute('SELECT * FROM staff WHERE id=?', (staffId,)).fetchone())\n    def findRoom(self, roomId):\n        with self.lock:\n            return self._room(self.conn.execute('SELECT * FROM rooms WHERE id=?', (roomId,)).fetchone())\n    def findRoomByName(self, name):\n        with self.lock:\n            return self._room(self.conn.execute('SELECT * FROM rooms WHERE name=?', (name,)).fetchone())\n    def findBooking(self, bookingId):\n        with self.lock:\n            return self._booking(self.conn.execute('SELECT * FROM bookings WHERE id=?', (bookingId,)).fetchone())\n    def findOverlappingBookings(self, roomId, d, startHour, endHour):\n        with self.lock:\n            rows = self.conn.execute('SELECT * FROM bookings WHERE room_id=? AND booking_date=? AND start_hour < ? AND end_hour > ?', (roomId, d.isoformat(), endHour, startHour)).fetchall()\n            return [self._booking(r) for r in rows]\n    def listBookingsForRoom(self, roomId, d):\n        with self.lock:\n            rows = self.conn.execute('SELECT * FROM bookings WHERE room_id=? AND booking_date=? ORDER BY start_hour', (roomId, d.isoformat())).fetchall()\n            return [self._booking(r) for r in rows]\n    def insertBooking(self, b):\n        with self.lock:\n            cur = self.conn.execute('INSERT INTO bookings(room_id,staff_id,booking_date,start_hour,end_hour,title) VALUES(?,?,?,?,?,?)', (b.roomId, b.staffId, b.bookingDate.isoformat(), b.startHour, b.endHour, getattr(b, 'title', '') or ''))\n            return cur.lastrowid\n    def deleteBooking(self, bookingId):\n        with self.lock:\n            self.conn.execute('DELETE FROM bookings WHERE id=?', (bookingId,))\n    def listBookingsByStaff(self, staffId):\n        with self.lock:\n            rows = self.conn.execute('SELECT * FROM bookings WHERE staff_id=? ORDER BY booking_date,start_hour', (staffId,)).fetchall()\n            return [self._booking(r) for r in rows]\n    def insertRoom(self, r):\n        with self.lock:\n            cur = self.conn.execute('INSERT INTO rooms(name,status) VALUES(?,?)', (r.name, r.status.value))\n            return cur.lastrowid\n    def updateRoom(self, r):\n        with self.lock:\n            self.conn.execute('UPDATE rooms SET name=?, status=? WHERE id=?', (r.name, r.status.value, r.id))\n    def insertStaff(self, s):\n        with self.lock:\n            cur = self.conn.execute('INSERT INTO staff(name,email,token_hash,role) VALUES(?,?,?,?)', (s.name, s.email, s.tokenHash, s.role))\n            return cur.lastrowid\n    def deleteStaffAndFutureBookings(self, staffId):\n        self.beginImmediate()\n        try:\n            now = datetime.now()\n            today = now.date().isoformat()\n            self.conn.execute('DELETE FROM bookings WHERE staff_id=? AND (booking_date > ? OR (booking_date = ? AND start_hour > ?))', (staffId, today, today, now.hour))\n            self.conn.execute('UPDATE bookings SET staff_id=NULL WHERE staff_id=?', (staffId,))\n            self.conn.execute('DELETE FROM staff WHERE id=?', (staffId,))\n            self.commit()\n        except Exception:\n            self.rollback()\n            raise\n    def anonymizePastBookings(self, staffId):\n        with self.lock:\n            cur = self.conn.execute('UPDATE bookings SET staff_id=NULL WHERE staff_id=?', (staffId,))\n            return cur.rowcount\n    def deleteBookingsEndedBefore(self, cutoff):\n        with self.lock:\n            rows = self.conn.execute('SELECT * FROM bookings').fetchall()\n            ids = []\n            for r in rows:\n                b = self._booking(r)\n                if datetime.combine(b.bookingDate, time(b.endHour)) < cutoff:\n                    ids.append(b.id)\n            for i in ids:\n                self.conn.execute('DELETE FROM bookings WHERE id=?', (i,))\n            return len(ids)\n    def healthCheck(self):\n        try:\n            with self.lock:\n                self.conn.execute('SELECT 1').fetchone()\n            return True\n        except Exception:\n            return False\n    def listOpenRooms(self):\n        with self.lock:\n            rows = self.conn.execute(\"SELECT * FROM rooms WHERE status='Open' ORDER BY name\").fetchall()\n            return [self._room(r) for r in rows]\n    def listStaff(self):\n        with self.lock:\n            rows = self.conn.execute('SELECT * FROM staff ORDER BY id').fetchall()\n            return [self._staff(r) for r in rows]\n    def beginImmediate(self):\n        self.lock.acquire()\n        self.conn.execute('BEGIN IMMEDIATE')\n    def commit(self):\n        try:\n            self.conn.execute('COMMIT')\n        finally:\n            self.lock.release()\n    def rollback(self):\n        try:\n            self.conn.execute('ROLLBACK')\n        finally:\n            self.lock.release()\n",
+    "app/service.py": "import logging, secrets, threading, time\nfrom datetime import date as Date, datetime, time as dtime, timedelta\nfrom .models import Staff, Room, RoomStatus, Booking, ApiError, hash_token\n\nclass TokenAuthenticator:\n    def __init__(self, repo):\n        self.repo = repo\n    def hashToken(self, token: str) -> str:\n        return hash_token(token)\n    def authenticate(self, tokenHeader):\n        if not tokenHeader:\n            raise ApiError(401, 'UNAUTHORIZED', 'missing token')\n        token = tokenHeader.strip()\n        if token.lower().startswith('bearer '):\n            token = token[7:].strip()\n        staff = self.repo.findStaffByTokenHash(self.hashToken(token))\n        if not staff:\n            raise ApiError(401, 'UNAUTHORIZED', 'invalid token')\n        return staff\n    def requireRole(self, session, role: str) -> None:\n        if session.role != role:\n            raise ApiError(403, 'FORBIDDEN', 'forbidden')\n\nclass SessionStore:\n    def __init__(self, repo):\n        self.repo = repo\n        self.sessions = {}\n    def createSession(self, staffId: int) -> str:\n        sid = secrets.token_urlsafe(24)\n        self.sessions[sid] = staffId\n        return sid\n    def resolveSession(self, sessionId: str):\n        if not sessionId or sessionId not in self.sessions:\n            return None\n        return self.repo.findStaff(self.sessions[sessionId])\n    def destroySession(self, sessionId: str) -> None:\n        self.sessions.pop(sessionId, None)\n    def buildSetCookieHeader(self, sessionId: str) -> str:\n        return f'session={sessionId}; HttpOnly; SameSite=Strict; Path=/'\n\nclass BookingService:\n    def __init__(self, repo):\n        self.repo = repo\n    def validateRules(self, roomId, date, startHour, endHour) -> None:\n        if not isinstance(date, Date):\n            raise ApiError(400, 'VALIDATION_ERROR', 'invalid date')\n        if not isinstance(startHour, int) or not isinstance(endHour, int):\n            raise ApiError(400, 'VALIDATION_ERROR', 'hours must be integers')\n        if date.weekday() >= 5:\n            raise ApiError(400, 'VALIDATION_ERROR', 'booking must be on a weekday')\n        if startHour < 7 or endHour > 20:\n            raise ApiError(400, 'VALIDATION_ERROR', 'booking must be between 07:00 and 20:00')\n        if endHour <= startHour:\n            raise ApiError(400, 'VALIDATION_ERROR', 'end hour must be after start hour')\n        if endHour - startHour > 4:\n            raise ApiError(400, 'VALIDATION_ERROR', 'booking may last at most 4 hours')\n        start_dt = datetime.combine(date, dtime(startHour))\n        now = datetime.now()\n        if start_dt <= now:\n            raise ApiError(400, 'VALIDATION_ERROR', 'booking start must be in the future')\n        if date > now.date() + timedelta(days=30):\n            raise ApiError(400, 'VALIDATION_ERROR', 'booking may be at most 30 days ahead')\n    def createBooking(self, staff, roomId, date, startHour, endHour, title=''):\n        self.validateRules(roomId, date, startHour, endHour)\n        if title is None:\n            title = ''\n        if not isinstance(title, str):\n            raise ApiError(400, 'VALIDATION_ERROR', 'title must be text')\n        if len(title) > 60:\n            raise ApiError(400, 'VALIDATION_ERROR', 'title must be at most 60 characters')\n        room = self.repo.findRoom(roomId)\n        if not room:\n            raise ApiError(404, 'ROOM_NOT_FOUND', 'room not found')\n        if room.status == RoomStatus.Closed:\n            raise ApiError(409, 'ROOM_CLOSED', 'room is closed')\n        self.repo.beginImmediate()\n        try:\n            overlaps = self.repo.findOverlappingBookings(roomId, date, startHour, endHour)\n            if overlaps:\n                nxt = self.findNextFreeHour(roomId, date, startHour)\n                self.repo.rollback()\n                msg = 'room already booked' if nxt is not None else 'room already booked; no free hour remains'\n                raise ApiError(409, 'ROOM_ALREADY_BOOKED', msg, nxt)\n            b = Booking(bookingDate=date, startHour=startHour, endHour=endHour, roomId=roomId, staffId=staff.id, title=title)\n            b.id = self.repo.insertBooking(b)\n            self.repo.commit()\n            return b\n        except ApiError:\n            raise\n        except Exception:\n            self.repo.rollback()\n            raise\n    def cancelBooking(self, staff, bookingId) -> None:\n        b = self.repo.findBooking(bookingId)\n        if not b:\n            raise ApiError(404, 'BOOKING_NOT_FOUND', 'booking not found')\n        if b.staffId != staff.id:\n            raise ApiError(403, 'FORBIDDEN', 'not your booking')\n        self.repo.deleteBooking(bookingId)\n    def listOwnBookings(self, staff):\n        return self.repo.listBookingsByStaff(staff.id)\n    def findNextFreeHour(self, roomId, date, startHour):\n        booked = self.repo.listBookingsForRoom(roomId, date)\n        for h in range(startHour + 1, 20):\n            if not any(b.startHour < h + 1 and h < b.endHour for b in booked):\n                return h\n        return None\n\nclass RoomService:\n    def __init__(self, repo):\n        self.repo = repo\n    def createRoom(self, name: str):\n        if not name or not name.strip():\n            raise ApiError(400, 'VALIDATION_ERROR', 'room name required')\n        name = name.strip()\n        if self.repo.findRoomByName(name):\n            raise ApiError(409, 'DUPLICATE_NAME', 'room name already exists')\n        r = Room(name=name)\n        r.id = self.repo.insertRoom(r)\n        return r\n    def renameRoom(self, roomId, newName: str):\n        r = self.repo.findRoom(roomId)\n        if not r:\n            raise ApiError(404, 'ROOM_NOT_FOUND', 'room not found')\n        if not newName or not newName.strip():\n            raise ApiError(400, 'VALIDATION_ERROR', 'room name required')\n        newName = newName.strip()\n        other = self.repo.findRoomByName(newName)\n        if other and other.id != roomId:\n            raise ApiError(409, 'DUPLICATE_NAME', 'room name already exists')\n        r.rename(newName)\n        self.repo.updateRoom(r)\n        return r\n    def closeRoom(self, roomId) -> None:\n        r = self.repo.findRoom(roomId)\n        if not r:\n            raise ApiError(404, 'ROOM_NOT_FOUND', 'room not found')\n        r.close()\n        self.repo.updateRoom(r)\n    def listOpenRooms(self):\n        return self.repo.listOpenRooms()\n\nclass StaffService:\n    def __init__(self, repo):\n        self.repo = repo\n    def createStaff(self, name: str, email: str, role: str):\n        if not name or not email:\n            raise ApiError(400, 'VALIDATION_ERROR', 'name and email required')\n        if role not in ('staff', 'admin'):\n            raise ApiError(400, 'VALIDATION_ERROR', 'invalid role')\n        s = Staff(name=name, email=email, role=role)\n        token = s.issueToken()\n        s.id = self.repo.insertStaff(s)\n        s.token = token\n        return s\n    def deleteStaff(self, staffId) -> None:\n        s = self.repo.findStaff(staffId)\n        if not s:\n            raise ApiError(404, 'STAFF_NOT_FOUND', 'staff not found')\n        self.repo.deleteStaffAndFutureBookings(staffId)\n\nclass RetentionJob:\n    def __init__(self, repo):\n        self.repo = repo\n    def runOnce(self) -> int:\n        cutoff = datetime.now() - timedelta(days=365)\n        n = self.repo.deleteBookingsEndedBefore(cutoff)\n        logging.getLogger('retention').info('deleted %s bookings', n)\n        return n\n    def startScheduler(self) -> None:\n        def loop():\n            while True:\n                try:\n                    self.runOnce()\n                except Exception:\n                    logging.exception('retention failed')\n                time.sleep(86400)\n        threading.Thread(target=loop, daemon=True).start()\n",
+    "app/web.py": "import html, json\nfrom datetime import date as Date\nfrom http.server import BaseHTTPRequestHandler\nfrom urllib.parse import parse_qs, urlparse\nfrom .models import ApiError\n\nclass BookingHttpHandler:\n    def __init__(self, repo, auth, sessions, booking_service, room_service, staff_service):\n        self.repo = repo\n        self.auth = auth\n        self.sessions = sessions\n        self.booking_service = booking_service\n        self.room_service = room_service\n        self.staff_service = staff_service\n\n    def parseJsonBody(self, request):\n        try:\n            return json.loads(request.get('body') or b'{}')\n        except Exception:\n            raise ApiError(400, 'VALIDATION_ERROR', 'invalid JSON')\n\n    def readSessionCookie(self, request):\n        cookie = request.get('headers', {}).get('cookie', '')\n        for part in cookie.split(';'):\n            if '=' in part:\n                k, v = part.strip().split('=', 1)\n                if k == 'session':\n                    return v\n        return None\n\n    def setSessionCookie(self, response, sessionId):\n        response[1].append(('Set-Cookie', self.sessions.buildSetCookieHeader(sessionId)))\n\n    def healthCheck(self):\n        if self.repo.healthCheck():\n            return (200, [('Content-Type', 'application/json')], json.dumps({'status': 'ok'}).encode())\n        return (503, [('Content-Type', 'application/json')], json.dumps({'code': 'DB_UNAVAILABLE', 'message': 'database unavailable'}).encode())\n\n    def _json(self, status, obj):\n        return (status, [('Content-Type', 'application/json')], json.dumps(obj).encode())\n\n    def _auth(self, request):\n        token = request.get('headers', {}).get('x-api-token') or request.get('headers', {}).get('authorization')\n        return self.auth.authenticate(token)\n\n    def _booking_dict(self, b):\n        return {'id': b.id, 'roomId': b.roomId, 'date': b.bookingDate.isoformat(), 'startHour': b.startHour, 'endHour': b.endHour, 'title': getattr(b, 'title', '')}\n\n    def _room_dict(self, r):\n        return {'id': r.id, 'name': r.name, 'status': r.status.value}\n\n    def handleRequest(self, request):\n        method = request['method']\n        path = request['path']\n        try:\n            if method == 'GET' and path == '/health':\n                return self.healthCheck()\n            if method == 'GET' and path == '/':\n                return self._page(request)\n            if method == 'POST' and path == '/session':\n                return self._session(request)\n            if method == 'POST' and path == '/bookings':\n                if request.get('content_type', '').startswith('application/json'):\n                    return self._create_booking_json(request)\n                return self._create_booking_html(request)\n            if method == 'GET' and path == '/bookings':\n                staff = self._auth(request)\n                return self._json(200, [self._booking_dict(b) for b in self.booking_service.listOwnBookings(staff)])\n            if method == 'DELETE' and path.startswith('/bookings/'):\n                staff = self._auth(request)\n                bid = int(path.split('/')[-1])\n                self.booking_service.cancelBooking(staff, bid)\n                return (204, [], b'')\n            if method == 'POST' and path.startswith('/bookings/') and path.endswith('/cancel'):\n                return self._cancel_html(request)\n            if method == 'POST' and path == '/rooms':\n                staff = self._auth(request)\n                self.auth.requireRole(staff, 'admin')\n                data = self.parseJsonBody(request)\n                r = self.room_service.createRoom(data.get('name', ''))\n                return self._json(201, self._room_dict(r))\n            if method == 'PATCH' and path.startswith('/rooms/'):\n                staff = self._auth(request)\n                self.auth.requireRole(staff, 'admin')\n                rid = int(path.split('/')[2])\n                data = self.parseJsonBody(request)\n                r = self.room_service.renameRoom(rid, data.get('name', ''))\n                return self._json(200, self._room_dict(r))\n            if method == 'POST' and path.startswith('/rooms/') and path.endswith('/close'):\n                staff = self._auth(request)\n                self.auth.requireRole(staff, 'admin')\n                rid = int(path.split('/')[2])\n                self.room_service.closeRoom(rid)\n                return (204, [], b'')\n            if method == 'POST' and path == '/staff':\n                staff = self._auth(request)\n                self.auth.requireRole(staff, 'admin')\n                data = self.parseJsonBody(request)\n                s = self.staff_service.createStaff(data.get('name', ''), data.get('email', ''), data.get('role', 'staff'))\n                return self._json(201, {'id': s.id, 'name': s.name, 'email': s.email, 'role': s.role, 'token': getattr(s, 'token', None)})\n            if method == 'DELETE' and path.startswith('/staff/'):\n                staff = self._auth(request)\n                self.auth.requireRole(staff, 'admin')\n                sid = int(path.split('/')[-1])\n                self.staff_service.deleteStaff(sid)\n                return (204, [], b'')\n            raise ApiError(404, 'NOT_FOUND', 'not found')\n        except ApiError as e:\n            body = {'code': e.code, 'message': e.message}\n            if e.code == 'ROOM_ALREADY_BOOKED':\n                body['next_free_hour'] = e.next_free_hour\n            return self._json(e.status, body)\n\n    def _page(self, request):\n        sid = self.readSessionCookie(request)\n        staff = self.sessions.resolveSession(sid) if sid else None\n        rooms = self.room_service.listOpenRooms()\n        bookings = self.booking_service.listOwnBookings(staff) if staff else []\n        return (200, [('Content-Type', 'text/html; charset=utf-8')], self.renderHtmlPage(staff, rooms, bookings).encode())\n\n    def _session(self, request):\n        data = parse_qs(request.get('body', b'').decode())\n        token = data.get('token', [''])[0]\n        try:\n            staff = self.auth.authenticate(token)\n        except ApiError as e:\n            return (401, [('Content-Type', 'text/html; charset=utf-8')], self.renderHtmlPage(None, self.room_service.listOpenRooms(), [], error=e.message).encode())\n        sid = self.sessions.createSession(staff.id)\n        resp = (303, [('Location', '/')], b'')\n        self.setSessionCookie(resp, sid)\n        return resp\n\n    def _create_booking_json(self, request):\n        staff = self._auth(request)\n        data = self.parseJsonBody(request)\n        if 'recurrence' in data or 'recurring' in data:\n            raise ApiError(400, 'VALIDATION_ERROR', 'recurring bookings not supported')\n        try:\n            d = Date.fromisoformat(data['date'])\n            roomId = int(data['roomId'])\n            sh = int(data['startHour'])\n            eh = int(data['endHour'])\n        except Exception:\n            raise ApiError(400, 'VALIDATION_ERROR', 'invalid booking fields')\n        title = data.get('title', '')\n        b = self.booking_service.createBooking(staff, roomId, d, sh, eh, title)\n        return self._json(201, self._booking_dict(b))\n\n    def _create_booking_html(self, request):\n        sid = self.readSessionCookie(request)\n        staff = self.sessions.resolveSession(sid) if sid else None\n        if not staff:\n            return (401, [('Content-Type', 'text/html; charset=utf-8')], self.renderHtmlPage(None, self.room_service.listOpenRooms(), [], error='sign in required').encode())\n        data = parse_qs(request.get('body', b'').decode())\n        if 'recurrence' in data or 'recurring' in data:\n            return (400, [('Content-Type', 'text/html; charset=utf-8')], self.renderHtmlPage(staff, self.room_service.listOpenRooms(), self.booking_service.listOwnBookings(staff), error='recurring bookings not supported').encode())\n        try:\n            d = Date.fromisoformat(data['date'][0])\n            roomId = int(data['roomId'][0])\n            sh = int(data['startHour'][0])\n            eh = int(data['endHour'][0])\n            title = data.get('title', [''])[0]\n            b = self.booking_service.createBooking(staff, roomId, d, sh, eh, title)\n            return (201, [('Content-Type', 'text/html; charset=utf-8')], self.renderHtmlPage(staff, self.room_service.listOpenRooms(), self.booking_service.listOwnBookings(staff), message=f'Booking confirmed: {b.bookingDate} {b.startHour}:00-{b.endHour}:00').encode())\n        except ApiError as e:\n            return (e.status, [('Content-Type', 'text/html; charset=utf-8')], self.renderHtmlPage(staff, self.room_service.listOpenRooms(), self.booking_service.listOwnBookings(staff), error=e.message, next_free=e.next_free_hour).encode())\n        except Exception:\n            return (400, [('Content-Type', 'text/html; charset=utf-8')], self.renderHtmlPage(staff, self.room_service.listOpenRooms(), self.booking_service.listOwnBookings(staff), error='invalid booking fields').encode())\n\n    def _cancel_html(self, request):\n        sid = self.readSessionCookie(request)\n        staff = self.sessions.resolveSession(sid) if sid else None\n        if not staff:\n            return (401, [('Content-Type', 'text/html; charset=utf-8')], self.renderHtmlPage(None, self.room_service.listOpenRooms(), [], error='sign in required').encode())\n        bid = int(request['path'].split('/')[2])\n        try:\n            self.booking_service.cancelBooking(staff, bid)\n            return (303, [('Location', '/')], b'')\n        except ApiError as e:\n            return (e.status, [('Content-Type', 'text/html; charset=utf-8')], self.renderHtmlPage(staff, self.room_service.listOpenRooms(), self.booking_service.listOwnBookings(staff), error=e.message).encode())\n\n    def renderHtmlPage(self, staff, rooms, bookings, error=None, message=None, next_free=None):\n        e = f'<p class=err>{html.escape(error)}</p>' if error else ''\n        if next_free is not None:\n            e += f'<p>Next free hour: {next_free}:00</p>'\n        m = f'<p class=ok>{html.escape(message)}</p>' if message else ''\n        if staff:\n            head = f'<p>Signed in as {html.escape(staff.name)} ({html.escape(staff.role)})</p>'\n            room_opts = ''.join(f\"<option value='{r.id}'>{html.escape(r.name)}</option>\" for r in rooms)\n            today = Date.today()\n            free = ''\n            for r in rooms:\n                booked = self.booking_service.repo.listBookingsForRoom(r.id, today)\n                hours = [h for h in range(7, 20) if not any(b.startHour < h + 1 and h < b.endHour for b in booked)]\n                free += f\"<li>{html.escape(r.name)}: {', '.join(f'{h}:00' for h in hours) or 'none'}</li>\"\n            booking_form = f\"<h2>Book</h2><form method=post action=/bookings><select name=roomId>{room_opts}</select><input type=date name=date value={today.isoformat()}><input type=number name=startHour min=7 max=19 value=7><input type=number name=endHour min=8 max=20 value=8><input name=title maxlength=60 placeholder='Title'><button>Book</button></form>\"\n            rows = ''\n            for b in bookings:\n                title_text = f' {html.escape(getattr(b, \"title\", \"\") or \"\")}'\n                rows += f\"<li>{b.bookingDate} {b.startHour}:00-{b.endHour}:00{title_text} room {b.roomId} <form method=post action=/bookings/{b.id}/cancel><button>Cancel</button></form></li>\"\n            body = f'{head}{booking_form}<h2>Rooms</h2><ul>{free}</ul><h2>My bookings</h2><ul>{rows}</ul>'\n        else:\n            room_list = ''.join(f'<li>{html.escape(r.name)}</li>' for r in rooms)\n            body = f\"<h2>Sign in</h2><form method=post action=/session><input name=token placeholder='API token'><button>Sign in</button></form><h2>Rooms</h2><ul>{room_list}</ul>\"\n        return f'<!doctype html><html><head><meta charset=utf-8><title>Booking</title></head><body><h1>Meeting rooms</h1>{e}{m}{body}</body></html>'\n\nclass Handler(BaseHTTPRequestHandler):\n    app = None\n    def _handle(self):\n        length = int(self.headers.get('Content-Length', '0') or 0)\n        body = self.rfile.read(length) if length else b''\n        req = {'method': self.command, 'path': urlparse(self.path).path, 'headers': {k.lower(): v for k, v in self.headers.items()}, 'body': body, 'content_type': self.headers.get('Content-Type', '')}\n        status, headers, out = self.app.handleRequest(req)\n        self.send_response(status)\n        for k, v in headers:\n            self.send_header(k, v)\n        self.send_header('Content-Length', str(len(out)))\n        self.end_headers()\n        if out:\n            self.wfile.write(out)\n    do_GET = _handle\n    do_POST = _handle\n    do_DELETE = _handle\n    do_PATCH = _handle\n    def log_message(self, *args):\n        pass\n",
+    "app/__main__.py": "import logging, os, sys\nfrom http.server import ThreadingHTTPServer\nfrom .models import Staff, hash_token\nfrom .repository import SqliteRepository\nfrom .service import TokenAuthenticator, SessionStore, BookingService, RoomService, StaffService, RetentionJob\nfrom .web import BookingHttpHandler, Handler\n\ndef main():\n    logging.basicConfig(level=logging.INFO)\n    db_path = os.environ.get('DB_PATH', 'bookings.sqlite3')\n    os.makedirs(os.path.dirname(os.path.abspath(db_path)), exist_ok=True)\n    repo = SqliteRepository(db_path)\n    auth = TokenAuthenticator(repo)\n    sessions = SessionStore(repo)\n    bs = BookingService(repo)\n    rs = RoomService(repo)\n    ss = StaffService(repo)\n    if not repo.listStaff():\n        token = os.environ.get('ADMIN_TOKEN')\n        s = Staff(name=os.environ.get('ADMIN_NAME', 'Admin'), email=os.environ.get('ADMIN_EMAIL', 'admin@example.com'), role='admin')\n        if token:\n            s.tokenHash = hash_token(token)\n        else:\n            token = s.issueToken()\n        s.id = repo.insertStaff(s)\n        print(f'admin token: {token}', file=sys.stderr)\n    app = BookingHttpHandler(repo, auth, sessions, bs, rs, ss)\n    Handler.app = app\n    RetentionJob(repo).startScheduler()\n    port = int(os.environ.get('PORT', '8000'))\n    server = ThreadingHTTPServer(('0.0.0.0', port), Handler)\n    print(f'listening on {port}', file=sys.stderr)\n    server.serve_forever()\n\nif __name__ == '__main__':\n    main()\n",
     "requirements.txt": ""
   },
   "is_approved": true,
@@ -20,16 +20,34 @@
             "visibility": "+"
           },
           {
+            "name": "name",
+            "type": "str",
+            "visibility": "+"
+          },
+          {
             "name": "email",
+            "type": "str",
+            "visibility": "+"
+          },
+          {
+            "name": "tokenHash",
             "type": "str",
             "visibility": "+"
           }
         ],
         "methods": [
           {
-            "name": "create",
+            "name": "authenticate",
+            "parameters": [
+              "token"
+            ],
+            "return_type": "Staff",
+            "visibility": "+"
+          },
+          {
+            "name": "issueToken",
             "parameters": [],
-            "return_type": "None",
+            "return_type": "str",
             "visibility": "+"
           },
           {
@@ -54,17 +72,24 @@
             "name": "name",
             "type": "str",
             "visibility": "+"
+          },
+          {
+            "name": "status",
+            "type": "RoomStatus",
+            "visibility": "+"
           }
         ],
         "methods": [
           {
-            "name": "create",
-            "parameters": [],
+            "name": "rename",
+            "parameters": [
+              "newName"
+            ],
             "return_type": "None",
             "visibility": "+"
           },
           {
-            "name": "list",
+            "name": "close",
             "parameters": [],
             "return_type": "None",
             "visibility": "+"
@@ -82,8 +107,28 @@
             "visibility": "+"
           },
           {
-            "name": "slotStart",
-            "type": "datetime",
+            "name": "staffId",
+            "type": "int",
+            "visibility": "+"
+          },
+          {
+            "name": "bookingDate",
+            "type": "date",
+            "visibility": "+"
+          },
+          {
+            "name": "startHour",
+            "type": "int",
+            "visibility": "+"
+          },
+          {
+            "name": "endHour",
+            "type": "int",
+            "visibility": "+"
+          },
+          {
+            "name": "title",
+            "type": "str",
             "visibility": "+"
           }
         ],
@@ -91,7 +136,7 @@
           {
             "name": "create",
             "parameters": [],
-            "return_type": "None",
+            "return_type": "Booking",
             "visibility": "+"
           },
           {
@@ -101,8 +146,164 @@
             "visibility": "+"
           },
           {
-            "name": "isFuture",
+            "name": "overlaps",
+            "parameters": [
+              "other"
+            ],
+            "return_type": "bool",
+            "visibility": "+"
+          }
+        ],
+        "is_enumeration": false,
+        "enum_values": []
+      },
+      {
+        "name": "BookingConflict",
+        "attributes": [
+          {
+            "name": "code",
+            "type": "str",
+            "visibility": "+"
+          },
+          {
+            "name": "message",
+            "type": "str",
+            "visibility": "+"
+          },
+          {
+            "name": "nextFreeHour",
+            "type": "int",
+            "visibility": "+"
+          }
+        ],
+        "methods": [],
+        "is_enumeration": false,
+        "enum_values": []
+      },
+      {
+        "name": "BookingHttpHandler",
+        "attributes": [],
+        "methods": [
+          {
+            "name": "handleRequest",
+            "parameters": [
+              "request"
+            ],
+            "return_type": "Response",
+            "visibility": "+"
+          },
+          {
+            "name": "renderHtmlPage",
+            "parameters": [
+              "staff",
+              "rooms",
+              "bookings",
+              "freeHours"
+            ],
+            "return_type": "str",
+            "visibility": "+"
+          },
+          {
+            "name": "parseJsonBody",
+            "parameters": [
+              "request"
+            ],
+            "return_type": "dict",
+            "visibility": "+"
+          },
+          {
+            "name": "readSessionCookie",
+            "parameters": [
+              "request"
+            ],
+            "return_type": "str",
+            "visibility": "+"
+          },
+          {
+            "name": "setSessionCookie",
+            "parameters": [
+              "response",
+              "sessionId"
+            ],
+            "return_type": "None",
+            "visibility": "+"
+          },
+          {
+            "name": "healthCheck",
             "parameters": [],
+            "return_type": "Response",
+            "visibility": "+"
+          }
+        ],
+        "is_enumeration": false,
+        "enum_values": []
+      },
+      {
+        "name": "SessionStore",
+        "attributes": [],
+        "methods": [
+          {
+            "name": "createSession",
+            "parameters": [
+              "staffId"
+            ],
+            "return_type": "str",
+            "visibility": "+"
+          },
+          {
+            "name": "resolveSession",
+            "parameters": [
+              "sessionId"
+            ],
+            "return_type": "Session",
+            "visibility": "+"
+          },
+          {
+            "name": "destroySession",
+            "parameters": [
+              "sessionId"
+            ],
+            "return_type": "None",
+            "visibility": "+"
+          },
+          {
+            "name": "buildSetCookieHeader",
+            "parameters": [
+              "sessionId"
+            ],
+            "return_type": "str",
+            "visibility": "+"
+          }
+        ],
+        "is_enumeration": false,
+        "enum_values": []
+      },
+      {
+        "name": "TokenAuthenticator",
+        "attributes": [],
+        "methods": [
+          {
+            "name": "authenticate",
+            "parameters": [
+              "tokenHeader"
+            ],
+            "return_type": "Session",
+            "visibility": "+"
+          },
+          {
+            "name": "hashToken",
+            "parameters": [
+              "token"
+            ],
+            "return_type": "str",
+            "visibility": "+"
+          },
+          {
+            "name": "requireRole",
+            "parameters": [
+              "session",
+              "role"
+            ],
             "return_type": "None",
             "visibility": "+"
           }
@@ -111,31 +312,59 @@
         "enum_values": []
       },
       {
-        "name": "StaffService",
+        "name": "BookingService",
         "attributes": [],
         "methods": [
           {
-            "name": "createStaff",
+            "name": "createBooking",
             "parameters": [
-              "email"
+              "staff",
+              "roomId",
+              "date",
+              "startHour",
+              "endHour",
+              "title"
+            ],
+            "return_type": "Booking",
+            "visibility": "+"
+          },
+          {
+            "name": "cancelBooking",
+            "parameters": [
+              "staff",
+              "bookingId"
             ],
             "return_type": "None",
             "visibility": "+"
           },
           {
-            "name": "deleteStaff",
+            "name": "listOwnBookings",
             "parameters": [
-              "staffId"
+              "staff"
+            ],
+            "return_type": "Booking[]",
+            "visibility": "+"
+          },
+          {
+            "name": "validateRules",
+            "parameters": [
+              "roomId",
+              "date",
+              "startHour",
+              "endHour",
+              "title"
             ],
             "return_type": "None",
             "visibility": "+"
           },
           {
-            "name": "getStaff",
+            "name": "findNextFreeHour",
             "parameters": [
-              "staffId"
+              "roomId",
+              "date",
+              "startHour"
             ],
-            "return_type": "None",
+            "return_type": "int",
             "visibility": "+"
           }
         ],
@@ -151,13 +380,30 @@
             "parameters": [
               "name"
             ],
+            "return_type": "Room",
+            "visibility": "+"
+          },
+          {
+            "name": "renameRoom",
+            "parameters": [
+              "roomId",
+              "newName"
+            ],
+            "return_type": "Room",
+            "visibility": "+"
+          },
+          {
+            "name": "closeRoom",
+            "parameters": [
+              "roomId"
+            ],
             "return_type": "None",
             "visibility": "+"
           },
           {
-            "name": "listRooms",
+            "name": "listOpenRooms",
             "parameters": [],
-            "return_type": "None",
+            "return_type": "Room[]",
             "visibility": "+"
           }
         ],
@@ -165,34 +411,17 @@
         "enum_values": []
       },
       {
-        "name": "BookingService",
+        "name": "StaffService",
         "attributes": [],
         "methods": [
           {
-            "name": "createBooking",
+            "name": "createStaff",
             "parameters": [
-              "staffId",
-              "roomId",
-              "slotStart"
+              "name",
+              "email",
+              "role"
             ],
-            "return_type": "None",
-            "visibility": "+"
-          },
-          {
-            "name": "cancelBooking",
-            "parameters": [
-              "bookingId"
-            ],
-            "return_type": "None",
-            "visibility": "+"
-          },
-          {
-            "name": "listBookings",
-            "parameters": [
-              "roomId",
-              "date"
-            ],
-            "return_type": "None",
+            "return_type": "Staff",
             "visibility": "+"
           },
           {
@@ -208,47 +437,23 @@
         "enum_values": []
       },
       {
-        "name": "SlotValidator",
+        "name": "SqliteRepository",
         "attributes": [],
         "methods": [
           {
-            "name": "isFullHour",
+            "name": "findStaffByTokenHash",
             "parameters": [
-              "slotStart"
+              "hash"
             ],
-            "return_type": "None",
+            "return_type": "Staff",
             "visibility": "+"
           },
-          {
-            "name": "isFuture",
-            "parameters": [
-              "slotStart"
-            ],
-            "return_type": "None",
-            "visibility": "+"
-          },
-          {
-            "name": "isWithin30Days",
-            "parameters": [
-              "slotStart"
-            ],
-            "return_type": "None",
-            "visibility": "+"
-          }
-        ],
-        "is_enumeration": false,
-        "enum_values": []
-      },
-      {
-        "name": "BookingRepository",
-        "attributes": [],
-        "methods": [
           {
             "name": "findStaff",
             "parameters": [
               "staffId"
             ],
-            "return_type": "None",
+            "return_type": "Staff",
             "visibility": "+"
           },
           {
@@ -256,25 +461,51 @@
             "parameters": [
               "roomId"
             ],
-            "return_type": "None",
+            "return_type": "Room",
+            "visibility": "+"
+          },
+          {
+            "name": "findRoomByName",
+            "parameters": [
+              "name"
+            ],
+            "return_type": "Room",
+            "visibility": "+"
+          },
+          {
+            "name": "findBooking",
+            "parameters": [
+              "bookingId"
+            ],
+            "return_type": "Booking",
+            "visibility": "+"
+          },
+          {
+            "name": "findOverlappingBookings",
+            "parameters": [
+              "roomId",
+              "date",
+              "startHour",
+              "endHour"
+            ],
+            "return_type": "Booking[]",
+            "visibility": "+"
+          },
+          {
+            "name": "listBookingsForRoom",
+            "parameters": [
+              "roomId",
+              "date"
+            ],
+            "return_type": "Booking[]",
             "visibility": "+"
           },
           {
             "name": "insertBooking",
             "parameters": [
-              "staffId",
-              "roomId",
-              "slotStart"
+              "booking"
             ],
-            "return_type": "None",
-            "visibility": "+"
-          },
-          {
-            "name": "getBooking",
-            "parameters": [
-              "bookingId"
-            ],
-            "return_type": "None",
+            "return_type": "int",
             "visibility": "+"
           },
           {
@@ -286,35 +517,25 @@
             "visibility": "+"
           },
           {
-            "name": "listBookings",
-            "parameters": [
-              "roomId",
-              "date"
-            ],
-            "return_type": "None",
-            "visibility": "+"
-          },
-          {
-            "name": "hasFutureBookings",
-            "parameters": [
-              "staffId",
-              "now"
-            ],
-            "return_type": "None",
-            "visibility": "+"
-          },
-          {
-            "name": "deleteStaff",
+            "name": "listBookingsByStaff",
             "parameters": [
               "staffId"
             ],
-            "return_type": "None",
+            "return_type": "Booking[]",
             "visibility": "+"
           },
           {
             "name": "insertRoom",
             "parameters": [
-              "name"
+              "room"
+            ],
+            "return_type": "int",
+            "visibility": "+"
+          },
+          {
+            "name": "updateRoom",
+            "parameters": [
+              "room"
             ],
             "return_type": "None",
             "visibility": "+"
@@ -322,13 +543,67 @@
           {
             "name": "insertStaff",
             "parameters": [
-              "email"
+              "staff"
+            ],
+            "return_type": "int",
+            "visibility": "+"
+          },
+          {
+            "name": "deleteStaffAndFutureBookings",
+            "parameters": [
+              "staffId"
             ],
             "return_type": "None",
             "visibility": "+"
           },
           {
-            "name": "listRooms",
+            "name": "anonymizePastBookings",
+            "parameters": [
+              "staffId"
+            ],
+            "return_type": "int",
+            "visibility": "+"
+          },
+          {
+            "name": "deleteBookingsEndedBefore",
+            "parameters": [
+              "cutoff"
+            ],
+            "return_type": "int",
+            "visibility": "+"
+          },
+          {
+            "name": "healthCheck",
+            "parameters": [],
+            "return_type": "bool",
+            "visibility": "+"
+          },
+          {
+            "name": "beginImmediate",
+            "parameters": [],
+            "return_type": "None",
+            "visibility": "+"
+          },
+          {
+            "name": "commit",
+            "parameters": [],
+            "return_type": "None",
+            "visibility": "+"
+          },
+          {
+            "name": "rollback",
+            "parameters": [],
+            "return_type": "None",
+            "visibility": "+"
+          },
+          {
+            "name": "listOpenRooms",
+            "parameters": [],
+            "return_type": "None",
+            "visibility": "+"
+          },
+          {
+            "name": "listStaff",
             "parameters": [],
             "return_type": "None",
             "visibility": "+"
@@ -338,24 +613,18 @@
         "enum_values": []
       },
       {
-        "name": "SqliteAdapter",
+        "name": "RetentionJob",
         "attributes": [],
         "methods": [
           {
-            "name": "query",
-            "parameters": [
-              "sql",
-              "params"
-            ],
-            "return_type": "None",
+            "name": "runOnce",
+            "parameters": [],
+            "return_type": "int",
             "visibility": "+"
           },
           {
-            "name": "execute",
-            "parameters": [
-              "sql",
-              "params"
-            ],
+            "name": "startScheduler",
+            "parameters": [],
             "return_type": "None",
             "visibility": "+"
           }
@@ -364,39 +633,47 @@
         "enum_values": []
       },
       {
-        "name": "BookingRequestHandler",
+        "name": "RoomStatus",
+        "attributes": [],
+        "methods": [],
+        "is_enumeration": true,
+        "enum_values": [
+          "Open",
+          "Closed"
+        ]
+      },
+      {
+        "name": "Handler",
         "attributes": [
           {
-            "name": "protocol_version",
+            "name": "app",
             "type": "Any",
-            "visibility": "+"
-          },
-          {
-            "name": "server_version",
-            "type": "Any",
-            "visibility": "+"
-          },
-          {
-            "name": "services",
-            "type": "Any",
-            "visibility": "+"
-          }
-        ],
-        "methods": [
-          {
-            "name": "do_GET",
-            "parameters": [],
-            "return_type": "None",
-            "visibility": "+"
-          },
-          {
-            "name": "do_POST",
-            "parameters": [],
-            "return_type": "None",
             "visibility": "+"
           },
           {
             "name": "do_DELETE",
+            "type": "Any",
+            "visibility": "+"
+          },
+          {
+            "name": "do_GET",
+            "type": "Any",
+            "visibility": "+"
+          },
+          {
+            "name": "do_PATCH",
+            "type": "Any",
+            "visibility": "+"
+          },
+          {
+            "name": "do_POST",
+            "type": "Any",
+            "visibility": "+"
+          }
+        ],
+        "methods": [
+          {
+            "name": "log_message",
             "parameters": [],
             "return_type": "None",
             "visibility": "+"
@@ -408,11 +685,11 @@
     ],
     "relations": [
       {
-        "source": "Booking",
-        "target": "Staff",
-        "label": "reserved by",
-        "left_multiplicity": "0..*",
-        "right_multiplicity": "0..1"
+        "source": "Staff",
+        "target": "Booking",
+        "label": "owns (nullable after staff deletion)",
+        "left_multiplicity": "0..1",
+        "right_multiplicity": "0..*"
       },
       {
         "source": "Room",
@@ -422,58 +699,128 @@
         "right_multiplicity": "0..*"
       },
       {
+        "source": "Room",
+        "target": "RoomStatus",
+        "label": "has",
+        "left_multiplicity": "1",
+        "right_multiplicity": "1"
+      },
+      {
+        "source": "Booking",
+        "target": "BookingConflict",
+        "label": "reports",
+        "left_multiplicity": "0..1",
+        "right_multiplicity": "0..1"
+      },
+      {
+        "source": "BookingHttpHandler",
+        "target": "TokenAuthenticator",
+        "label": "authenticates via",
+        "left_multiplicity": "",
+        "right_multiplicity": ""
+      },
+      {
+        "source": "BookingHttpHandler",
+        "target": "SessionStore",
+        "label": "keeps HTML sessions",
+        "left_multiplicity": "",
+        "right_multiplicity": ""
+      },
+      {
+        "source": "BookingHttpHandler",
+        "target": "BookingService",
+        "label": "delegates booking calls",
+        "left_multiplicity": "",
+        "right_multiplicity": ""
+      },
+      {
+        "source": "BookingHttpHandler",
+        "target": "RoomService",
+        "label": "delegates room admin calls",
+        "left_multiplicity": "",
+        "right_multiplicity": ""
+      },
+      {
+        "source": "BookingHttpHandler",
+        "target": "StaffService",
+        "label": "delegates staff admin calls",
+        "left_multiplicity": "",
+        "right_multiplicity": ""
+      },
+      {
+        "source": "TokenAuthenticator",
+        "target": "SqliteRepository",
+        "label": "looks up staff",
+        "left_multiplicity": "",
+        "right_multiplicity": ""
+      },
+      {
+        "source": "SessionStore",
+        "target": "Staff",
+        "label": "resolves",
+        "left_multiplicity": "",
+        "right_multiplicity": ""
+      },
+      {
+        "source": "BookingService",
+        "target": "SqliteRepository",
+        "label": "reads and writes bookings",
+        "left_multiplicity": "",
+        "right_multiplicity": ""
+      },
+      {
+        "source": "RoomService",
+        "target": "SqliteRepository",
+        "label": "reads and writes rooms",
+        "left_multiplicity": "",
+        "right_multiplicity": ""
+      },
+      {
+        "source": "StaffService",
+        "target": "SqliteRepository",
+        "label": "creates staff, deletes staff and future bookings, anonymizes past bookings",
+        "left_multiplicity": "",
+        "right_multiplicity": ""
+      },
+      {
         "source": "StaffService",
         "target": "Staff",
-        "label": "manages",
-        "left_multiplicity": "1",
-        "right_multiplicity": "0..*"
+        "label": "creates and deletes",
+        "left_multiplicity": "",
+        "right_multiplicity": ""
+      },
+      {
+        "source": "StaffService",
+        "target": "TokenAuthenticator",
+        "label": "hashes issued token",
+        "left_multiplicity": "",
+        "right_multiplicity": ""
+      },
+      {
+        "source": "RetentionJob",
+        "target": "SqliteRepository",
+        "label": "deletes expired bookings",
+        "left_multiplicity": "",
+        "right_multiplicity": ""
+      },
+      {
+        "source": "BookingService",
+        "target": "Booking",
+        "label": "creates",
+        "left_multiplicity": "",
+        "right_multiplicity": ""
+      },
+      {
+        "source": "BookingService",
+        "target": "BookingConflict",
+        "label": "returns",
+        "left_multiplicity": "",
+        "right_multiplicity": ""
       },
       {
         "source": "RoomService",
         "target": "Room",
         "label": "manages",
-        "left_multiplicity": "1",
-        "right_multiplicity": "0..*"
-      },
-      {
-        "source": "BookingService",
-        "target": "Booking",
-        "label": "manages",
-        "left_multiplicity": "1",
-        "right_multiplicity": "0..*"
-      },
-      {
-        "source": "BookingService",
-        "target": "SlotValidator",
-        "label": "uses",
-        "left_multiplicity": "",
-        "right_multiplicity": ""
-      },
-      {
-        "source": "BookingService",
-        "target": "BookingRepository",
-        "label": "uses",
-        "left_multiplicity": "",
-        "right_multiplicity": ""
-      },
-      {
-        "source": "StaffService",
-        "target": "BookingRepository",
-        "label": "uses",
-        "left_multiplicity": "",
-        "right_multiplicity": ""
-      },
-      {
-        "source": "RoomService",
-        "target": "BookingRepository",
-        "label": "uses",
-        "left_multiplicity": "",
-        "right_multiplicity": ""
-      },
-      {
-        "source": "BookingRepository",
-        "target": "SqliteAdapter",
-        "label": "uses",
         "left_multiplicity": "",
         "right_multiplicity": ""
       }

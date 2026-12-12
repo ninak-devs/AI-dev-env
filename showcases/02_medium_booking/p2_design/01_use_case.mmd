@@ -1,43 +1,52 @@
 flowchart LR
-    Staff(["Staff Member"])
-    Operator(["Operator"])
-
-    subgraph SystemBoundary["Room Booking System"]
-        UC1(["Create Staff Record"])
-        UC2(["Delete Staff Record"])
-        UC3(["View Staff Record"])
-        UC4(["Create Room"])
-        UC5(["List Rooms"])
-        UC6(["Create Booking"])
-        UC7(["List Bookings"])
-        UC8(["View Booking"])
-        UC9(["Cancel Booking"])
-        UC10(["View Overview Page"])
-        UC11(["Submit Booking Form"])
-        UC12(["Check Service Health"])
-        UC13(["Validate Slot Window"])
-        UC14(["Enforce Unique Room Slot"])
-        UC15(["Check Future Bookings"])
-        UC16(["Filter Bookings"])
-    end
-
-    Staff --> UC1
-    Staff --> UC2
-    Staff --> UC3
-    Staff --> UC4
-    Staff --> UC5
-    Staff --> UC6
-    Staff --> UC7
-    Staff --> UC8
-    Staff --> UC9
-    Staff --> UC10
-    Staff --> UC11
-    Operator --> UC12
-
-    UC6 -.->|"<<include>>"| UC13
-    UC6 -.->|"<<include>>"| UC14
-    UC11 -.->|"<<include>>"| UC6
-    UC2 -.->|"<<include>>"| UC15
-    UC16 -.->|"<<extend>>"| UC7
-    UC10 -.->|"<<include>>"| UC5
-    UC10 -.->|"<<include>>"| UC7
+  Staff(["Staff Member"])
+  Admin(["Room Administrator"])
+  Proxy(["Company Reverse Proxy"])
+  Clock(["Scheduler / Clock"])
+  Admin -.->|"inherits staff permissions"| Staff
+  subgraph SystemBoundary["Room Booking System"]
+    UC1(["Book Room"])
+    UC2(["Cancel Own Booking"])
+    UC3(["List Own Bookings"])
+    UC4(["Use HTML Booking Page"])
+    UC5(["Authenticate with API Token"])
+    UC6(["Enforce Role and Ownership Permission"])
+    UC7(["Create Room"])
+    UC8(["Rename Room"])
+    UC9(["Close Room"])
+    UC10(["Delete Staff Member"])
+    UC11(["Purge Bookings Older Than One Year"])
+    UC12(["Check Health"])
+    UC13(["Suggest Next Free Hour"])
+    UC14(["Validate Booking Rules"])
+    UC15(["Manage Session Cookie"])
+    UC16(["Create Staff Member"])
+  end
+  Staff --> UC1
+  Staff --> UC2
+  Staff --> UC3
+  Staff --> UC4
+  Admin --> UC7
+  Admin --> UC8
+  Admin --> UC9
+  Admin --> UC10
+  Admin --> UC16
+  Clock --> UC11
+  Proxy --> UC12
+  Proxy --> UC4
+  UC1 -.->|"<<include>>"| UC5
+  UC1 -.->|"<<include>>"| UC14
+  UC1 -.->|"<<include>>"| UC6
+  UC2 -.->|"<<include>>"| UC5
+  UC2 -.->|"<<include>>"| UC6
+  UC3 -.->|"<<include>>"| UC5
+  UC4 -.->|"<<include>>"| UC5
+  UC4 -.->|"<<include>>"| UC14
+  UC4 -.->|"<<include>>"| UC15
+  UC7 -.->|"<<include>>"| UC6
+  UC8 -.->|"<<include>>"| UC6
+  UC9 -.->|"<<include>>"| UC6
+  UC10 -.->|"<<include>>"| UC6
+  UC16 -.->|"<<include>>"| UC6
+  UC13 -.->|"<<extend>>"| UC1
+  UC13 -.->|"<<extend>>"| UC4

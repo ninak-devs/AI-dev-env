@@ -1,14 +1,18 @@
 #!/bin/sh
 set -eu
 
-export PORT="${PORT:-8000}"
-export BOOKING_DB_PATH="${BOOKING_DB_PATH:-/tmp/booking.db}"
+export PYTHONPATH=/app
 
-DB_DIR=$(dirname "$BOOKING_DB_PATH")
-mkdir -p "$DB_DIR" 2>/dev/null || true
+# Defaults for standalone/verification runs; compose supplies production values.
+: "${PORT:=8000}"
+: "${DB_PATH:=/tmp/bookings.sqlite3}"
+: "${ADMIN_EMAIL:=admin@example.com}"
+: "${ADMIN_NAME:=Administrator}"
+: "${ADMIN_TOKEN:=}"
+export PORT DB_PATH ADMIN_EMAIL ADMIN_NAME ADMIN_TOKEN
 
-if python3 -c "import app.cli" >/dev/null 2>&1; then
-    exec python3 -m app.cli
-else
-    exec python3 app/cli.py
-fi
+# Ensure the SQLite directory exists and is writable by the current user.
+DB_DIR=$(dirname "$DB_PATH")
+mkdir -p "$DB_DIR"
+
+exec python3 -m app

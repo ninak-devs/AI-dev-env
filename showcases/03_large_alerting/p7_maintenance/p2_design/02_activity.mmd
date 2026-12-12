@@ -1,100 +1,98 @@
 flowchart TD
-  subgraph LConfig["Configuration"]
-    G0["Load COLLECTION_INTERVAL_SECONDS, RETRY_BACKOFF_SECONDS, FRONTEND_REFRESH_SECONDS"] --> G1{"Unset, empty or invalid?"}
-    G1 -->|yes| G2["Use defaults 10s, 1/2/4s, 10s"]
-    G1 -->|no| G3["Use configured values"]
-    G2 --> G4["Config ready"]
-    G3 --> G4
+  Start([Start]) --> C0
+  Start --> E0
+  Start --> W0
+  Start --> U1
+  Start --> P0
+  subgraph LCollector["Collector Worker"]
+    C0{"Service running?"}
+    C0 -->|yes| C1["Read collection interval from environment"]
+    C1 --> CW1["Request weather measurements from weather adapter"]
+    CW1 --> CWD{"Weather provider responded with fresh data?"}
+    CWD -->|no| CWR["Wait configured backoff and retry"]
+    CWR --> CWC{"Attempts < 3?"}
+    CWC -->|yes| CW1
+    CWC -->|no| CWS["Mark weather Metrics Stale and suppress alerts"]
+    CWS --> CWS2["Persist weather Metric stale status in SQLite"]
+    CWS2 --> CM1
+    CWD -->|yes| CWF["Mark weather Metrics Fresh if previously stale"]
+    CWF --> CWSave["Persist weather measurements with staleFlag copied from Metric (now Fresh)"]
+    CWSave --> CWE["Insert weather measurement events into queue table"]
+    CWE --> CM1["Request market measurements from market adapter"]
+    CM1 --> CMD{"Market provider responded with fresh data?"}
+    CMD -->|no| CMR["Wait configured backoff and retry"]
+    CMR --> CMC{"Attempts < 3?"}
+    CMC -->|yes| CM1
+    CMC -->|no| CMS["Mark market Metrics Stale and suppress alerts"]
+    CMS --> CMS2["Persist market Metric stale status in SQLite"]
+    CMS2 --> C0
+    CMD -->|yes| CMF["Mark market Metrics Fresh if previously stale"]
+    CMF --> CMSave["Persist market measurements with staleFlag copied from Metric (now Fresh)"]
+    CMSave --> CME["Insert market measurement events into queue table"]
+    CME --> C0
+    C0 -->|no| EndC([End])
   end
-  subgraph LInit["Database Initialisation"]
-    I0["Open SQLite connection"] --> I1["Set busy timeout before schema/WAL"]
-    I1 --> I2["Create schema (retry on lock error)"]
-    I2 --> I3{"Lock error?"}
-    I3 -->|yes| I4["Wait short delay and retry within budget"]
-    I4 --> I2
-    I3 -->|no| I5["Enable WAL journal mode (retry on lock error)"]
-    I5 --> I6{"Lock error?"}
-    I6 -->|yes| I7["Wait short delay and retry within budget"]
-    I7 --> I5
-    I6 -->|no| I8["Initialisation complete"]
+  subgraph LEvaluator["Evaluator Worker"]
+    E0{"Service running?"}
+    E0 -->|yes| E1["Poll queue table at configured interval"]
+    E1 --> E2{"Unconsumed measurement event?"}
+    E2 -->|no| E0
+    E2 -->|yes| E4{"Metric stale?"}
+    E4 -->|yes| E5["Skip evaluation, no alert"]
+    E5 --> E5b["Mark measurement event consumed"]
+    E5b --> E0
+    E4 -->|no| E6["RuleRepository.findActive(metric) (excludes Paused rules)"]
+    E6 --> E7["Compute latest value or window average"]
+    E7 --> E8{"All conditions true (AND)?"}
+    E8 -->|no| E9["Set Rule.lastResult = false and persist"]
+    E9 --> E9b["Mark measurement event consumed"]
+    E9b --> E0
+    E8 -->|yes| E10{"Rule.lastResult == false?"}
+    E10 -->|no| E12["Set Rule.lastResult = true and persist"]
+    E12 --> E12b["Mark measurement event consumed"]
+    E12b --> E0
+    E10 -->|yes| E11["Insert alert and alert event into queue"]
+    E11 --> E12
+    E0 -->|no| EndE([End])
   end
-  subgraph LUser["User / Web Frontend"]
-    A0(["Start"]) --> A1["Enter username"]
-    A1 --> A2["Submit rule definition"]
-    A2 --> A3{"Rule valid? metric exists, numeric value, X>0, N>0, single metric class"}
-    A3 -->|no| A4["Show validation error"]
-    A4 --> A2
-    A3 -->|yes| A5["Persist rule with state Armed"]
-    A5 --> A6["Frontend polls API every FRONTEND_REFRESH_SECONDS"]
-    A6 --> A7{"New alert in history?"}
-    A7 -->|yes| A8["Display alert and set status Delivered"]
-    A7 -->|no| A9["Show metrics with stale indicators"]
-    A8 --> A10(["End"])
-    A9 --> A10
-    A11["Read rules"] --> A12["Show rules"]
-    A13["Update rule"] --> A14["Validate and persist updated rule"]
-    A15["Delete rule"] --> A16["Remove rule"]
-    A17["Delete user"] --> A18["Cascade delete user's rules and alerts"]
-    A12 --> A10
-    A14 --> A10
-    A16 --> A10
-    A18 --> A10
+  subgraph LWeb["Web Server / Frontend"]
+    W0{"Service running?"}
+    W0 -->|yes| W1["Serve metrics, stale badges, alert history and rule list (RuleRepository.findVisible)"]
+    W1 --> W2{"Pending alert event?"}
+    W2 -->|yes| W3["Deliver alert to frontend"]
+    W3 --> W4["Mark alert delivered in AlertRepository"]
+    W4 --> W5["Mark alert event consumed in queue"]
+    W5 --> W0
+    W2 -->|no| W0
+    V1{"Valid rule: max 2 conditions, AND only, above/below, window 5-60 min?"}
+    V1 -->|no| U5["Return validation error"]
+    V1 -->|yes| U6["Persist rule change in SQLite"]
+    W0 -->|no| EndW([End])
   end
-  subgraph LOp["Operator"]
-    O0(["Start"]) --> O1["docker compose up or run.sh"]
-    O1 --> O2["GET /health"]
-    O2 --> O3{"HTTP 200?"}
-    O3 -->|yes| O4["Services healthy"]
-    O3 -->|no| O5["Report unhealthy service"]
-    O5 --> O2
-    O4 --> O6(["End"])
+  subgraph LUser["User"]
+    U1["Open web frontend"] --> U2["View metrics, badges, rule list and alert history"]
+    U2 --> U3{"Create, edit, delete, pause or resume rule?"}
+    U3 -->|no| U7([End])
+    U3 -->|create or edit| U4["Submit rule definition"]
+    U4 --> V1
+    U5 --> U2
+    U6 --> U2
+    U3 -->|delete| UD1["Submit DELETE /rules/{id}"]
+    UD1 --> UD2["RuleRepository.delete(ruleId) without validation"]
+    UD2 --> U2
+    U3 -->|pause| UP1["Submit POST /rules/{id}/pause"]
+    UP1 --> UP2["RuleRepository.findById(ruleId), then updateStatus(ruleId, Paused)"]
+    UP2 --> U2
+    U3 -->|resume| UR1["Submit POST /rules/{id}/resume"]
+    UR1 --> UR2["RuleRepository.findById(ruleId), then updateStatus(ruleId, Active)"]
+    UR2 --> UR3["Reset Rule.lastResult = false and persist"]
+    UR3 --> U2
   end
-  subgraph LTimer["Scheduler (timer)"]
-    T0["Collection tick every COLLECTION_INTERVAL_SECONDS"] --> B0
-    T1["Evaluation tick"] --> C0
-    T2["Purge tick"] --> B8
+  subgraph LPurge["Scheduler purge cycle"]
+    P0{"Service running?"}
+    P0 -->|yes| P1["Read purge interval from environment"]
+    P1 --> P2["MeasurementRepository.purgeOlderThan(48 hours)"]
+    P2 --> P3["AlertRepository.purgeOlderThan(30 days)"]
+    P3 --> P0
+    P0 -->|no| EndP([End])
   end
-  subgraph LProv["Simulated Provider (external)"]
-    P0["Return value or provider error"] --> P1["Provider response"]
-  end
-  subgraph LCol["Collector Worker"]
-    B0["Wait COLLECTION_INTERVAL_SECONDS"] --> B1["Fetch value via provider adapter"]
-    B1 --> P0
-    P1 --> B2{"Fetch succeeded?"}
-    B2 -->|yes| B3["Persist measurement Fresh and clear metric stale flag"]
-    B2 -->|no| B4{"Retry attempt <= 3?"}
-    B4 -->|yes| B5["Sleep RETRY_BACKOFF_SECONDS for this attempt"]
-    B5 --> B1
-    B4 -->|no| B6["Persist measurement Stale and set metric stale flag"]
-    B3 --> B7["Insert measurement event Pending into event queue"]
-    B6 --> B7
-    B7 --> B8["Purge measurements and events older than 24h, alerts older than 30d"]
-    B8 --> B0
-  end
-  subgraph LEval["Evaluator Worker"]
-    C0["Consume next Pending event with at-least-once delivery"] --> C1{"Metric stale?"}
-    C1 -->|yes| C2["Skip evaluation and mark event Processed"]
-    C1 -->|no| C3["Evaluate rules on the metric"]
-    C3 --> C3b{"Percent-change rule without baseline measurement?"}
-    C3b -->|yes| C5["Keep rule Armed and mark event Processed"]
-    C3b -->|no| C4{"Condition false to true and rule Armed?"}
-    C4 -->|yes| C6["Create alert Pending and set rule Triggered"]
-    C4 -->|no| C4b{"Rule Triggered and condition now false?"}
-    C4b -->|yes| C9["Rearm: set rule Armed"]
-    C4b -->|no| C5
-    C6 --> C6b["Insert alert event Pending into event queue"]
-    C6b --> C7["Mark event Processed"]
-    C9 --> C7
-    C2 --> C8(["End"])
-    C5 --> C8
-    C7 --> C8
-  end
-  G4 --> B0
-  G4 --> C0
-  G4 --> A6
-  O1 --> I0
-  I8 --> B0
-  I8 --> C0
-  I8 --> A6
-  B7 --> C0
-  C6 --> A6
